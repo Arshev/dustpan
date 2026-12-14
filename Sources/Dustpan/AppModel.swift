@@ -24,9 +24,25 @@ enum SettingsKey {
     /// Items as they were when cleaned: the rescan drops the removed ones, the result still names them.
     private(set) var cleanedItems: [URL: WorktreeItem] = [:]
 
-    private let home = URL.homeDirectory
+    private let home: URL
+    private let environment: [String: String]
+    private let scanner: any WorktreeScanning
+    private let cleaner: any WorktreeCleaning
+    private let freeSpace: @MainActor () -> Int64?
 
-    init() {
+    /// The defaults are the real services; tests inject fakes.
+    init(
+        scanner: any WorktreeScanning = LiveWorktreeScanner(),
+        cleaner: any WorktreeCleaning = LiveWorktreeCleaner(home: .homeDirectory),
+        freeSpace: @escaping @MainActor () -> Int64? = { try? FreeSpace.available(at: .homeDirectory) },
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        home: URL = .homeDirectory
+    ) {
+        self.scanner = scanner
+        self.cleaner = cleaner
+        self.freeSpace = freeSpace
+        self.environment = environment
+        self.home = home
         refreshFreeSpace()
     }
 
@@ -45,7 +61,7 @@ enum SettingsKey {
 
     /// `DUSTPAN_ROOTS` (paths separated by ":", for debugging only) or the default project folders.
     var roots: [URL] {
-        let custom = (ProcessInfo.processInfo.environment["DUSTPAN_ROOTS"] ?? "")
+        let custom = (environment["DUSTPAN_ROOTS"] ?? "")
             .split(separator: ":").map { URL(filePath: String($0), directoryHint: .isDirectory) }
         return custom.isEmpty ? RepoScanner.defaultRoots(home: home) : custom
     }
@@ -59,15 +75,7 @@ enum SettingsKey {
 
     private func runScan(keepSelection: Bool) async {
         phase = .scanning
-        let runner = ProcessRunner()
-        let tools = ToolLocator()
-        let service = WorktreeScanService(
-            tools: tools, runner: runner, usage: usageProbe(runner: runner, tools: tools),
-            sizer: SizeCalculator(), policy: policy,
-            checkPullRequests: UserDefaults.standard.object(forKey: SettingsKey.checkPullRequests) as? Bool ?? true,
-            now: { Date() })
-        // The service is nonisolated and offloads its blocking work: the main actor stays free.
-        let report = await service.scan(roots: roots)
+        let report = await scanner.scan(roots: roots)
         self.report = report
         selection =
             keepSelection
@@ -109,20 +117,7 @@ enum SettingsKey {
 
     private func perform(_ chosen: [WorktreeItem], confirmed: Set<URL>) async {
         phase = .cleaning
-        let runner = ProcessRunner()
-        let tools = ToolLocator()
-        let result: CleanupReport
-        if let git = tools.find("git") {
-            let remover = WorktreeRemover(
-                git: GitClient(runner: runner, git: git), usage: usageProbe(runner: runner, tools: tools),
-                trash: FileManagerTrash(), policy: policy, now: { Date() })
-            result = await CleanupExecutor(remover: remover, freeSpaceAt: home).clean(chosen, confirmed: confirmed)
-        } else {
-            let free = freeBytes
-            result = CleanupReport(
-                results: chosen.map { CleanupResult(id: $0.id, error: .gitNotFound) },
-                freeBefore: free, freeAfter: free, trashedBytes: 0)
-        }
+        let result = await cleaner.clean(chosen, confirmed: confirmed, freeBytes: freeBytes)
         cleanedItems = Dictionary(chosen.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         cleanupReport = result
         await runScan(keepSelection: true)
@@ -134,24 +129,9 @@ enum SettingsKey {
         selection = WorktreeSelection.toggle(id, in: selection, items: items)
     }
 
-    /// A missing lsof makes the probe fail, which the scan treats as "everything in use" (nothing preselected).
-    private func usageProbe(runner: ProcessRunner, tools: ToolLocator) -> UsageProbing {
-        guard let lsof = tools.find("lsof") else { return UnavailableUsageProbe() }
-        return LsofUsageProbe(runner: runner, lsof: lsof)
-    }
-
-    private var policy: WorktreePolicy {
-        WorktreePolicy(staleAfterDays: UserDefaults.standard.object(forKey: SettingsKey.staleAfterDays) as? Int ?? 14)
-    }
-
     private func refreshFreeSpace() {
-        if let bytes = try? FreeSpace.available(at: home) { freeBytes = bytes }
+        if let bytes = freeSpace() { freeBytes = bytes }
     }
-}
-
-private struct UnavailableUsageProbe: UsageProbing {
-    struct Missing: Error {}
-    func pathsInUse() async throws -> Set<String> { throw Missing() }
 }
 
 /// Kilobytes and up, numeric only: "0 KB", never "Zero KB" or "0 bytes".

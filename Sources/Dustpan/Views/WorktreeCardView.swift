@@ -94,38 +94,38 @@ struct WorktreeCardView: View {
         }
     }
 
+    /// What the scan could not do or judge, in display order.
+    enum Note: Equatable {
+        case gitMissing, prCheckOff, ghMissing, prCheckFailed(String), remoteDataAge(days: Int)
+        case remoteDataNeverFetched, usageCheckFailed, skipped(Int)
+    }
+
+    static func notes(for report: WorktreeScanReport, now: Date) -> [Note] {
+        var notes: [Note] = []
+        if report.missingTool != nil { notes.append(.gitMissing) }
+        switch report.prCheck {
+        case .checked: break
+        case .disabled: notes.append(.prCheckOff)
+        case .ghMissing: notes.append(.ghMissing)
+        case .failed(let reason): notes.append(.prCheckFailed(reason))
+        }
+        if let fetched = report.remoteRefsFetchedAt {
+            let days = Int(now.timeIntervalSince(fetched) / 86_400)
+            if days >= 1 { notes.append(.remoteDataAge(days: days)) }
+        } else if report.items.contains(where: { if case .registered = $0.kind { true } else { false } }) {
+            // Merged and pushed are judged by the remote refs on disk: say they were never fetched.
+            notes.append(.remoteDataNeverFetched)
+        }
+        if report.usageCheckFailed { notes.append(.usageCheckFailed) }
+        if !report.skipped.isEmpty { notes.append(.skipped(report.skipped.count)) }
+        return notes
+    }
+
     @ViewBuilder private var notes: some View {
         if let report = model.report {
             VStack(alignment: .leading, spacing: 6) {
-                if report.missingTool != nil {
-                    note("xmark.octagon", Text("git not found", bundle: .module))
-                }
-                switch report.prCheck {
-                case .checked: EmptyView()
-                case .disabled: note("info.circle", Text("Pull request check is off", bundle: .module))
-                case .ghMissing:
-                    note("info.circle", Text("Pull requests not checked: gh is not installed", bundle: .module))
-                case .failed(let reason):
-                    note("exclamationmark.triangle", Text("Pull requests not checked: \(reason)", bundle: .module))
-                }
-                if let fetched = report.remoteRefsFetchedAt {
-                    let days = Int(Date().timeIntervalSince(fetched) / 86_400)
-                    if days >= 1 {
-                        note("clock.arrow.circlepath", Text("Remote data is \(days) days old", bundle: .module))
-                    }
-                } else if hasRegisteredItems {
-                    // Merged and pushed are judged by the remote refs on disk: say they were never fetched.
-                    note("clock.arrow.circlepath", Text("Remote data was never fetched", bundle: .module))
-                }
-                if report.usageCheckFailed {
-                    note(
-                        "exclamationmark.triangle",
-                        Text("Could not check running processes, so nothing was preselected", bundle: .module))
-                }
-                if !report.skipped.isEmpty {
-                    note(
-                        "exclamationmark.triangle",
-                        Text("\(report.skipped.count) repositories or worktrees could not be read", bundle: .module))
+                ForEach(Array(Self.notes(for: report, now: Date()).enumerated()), id: \.offset) { _, note in
+                    self.note(note)
                 }
             }
             .font(.callout)
@@ -135,8 +135,27 @@ struct WorktreeCardView: View {
         }
     }
 
-    private var hasRegisteredItems: Bool {
-        items.contains { if case .registered = $0.kind { true } else { false } }
+    @ViewBuilder private func note(_ note: Note) -> some View {
+        switch note {
+        case .gitMissing: self.note("xmark.octagon", Text("git not found", bundle: .module))
+        case .prCheckOff: self.note("info.circle", Text("Pull request check is off", bundle: .module))
+        case .ghMissing:
+            self.note("info.circle", Text("Pull requests not checked: gh is not installed", bundle: .module))
+        case .prCheckFailed(let reason):
+            self.note("exclamationmark.triangle", Text("Pull requests not checked: \(reason)", bundle: .module))
+        case .remoteDataAge(let days):
+            self.note("clock.arrow.circlepath", Text("Remote data is \(days) days old", bundle: .module))
+        case .remoteDataNeverFetched:
+            self.note("clock.arrow.circlepath", Text("Remote data was never fetched", bundle: .module))
+        case .usageCheckFailed:
+            self.note(
+                "exclamationmark.triangle",
+                Text("Could not check running processes, so nothing was preselected", bundle: .module))
+        case .skipped(let count):
+            self.note(
+                "exclamationmark.triangle",
+                Text("\(count) repositories or worktrees could not be read", bundle: .module))
+        }
     }
 
     private func note(_ symbol: String, _ text: Text) -> some View {

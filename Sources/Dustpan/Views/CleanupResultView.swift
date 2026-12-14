@@ -12,15 +12,17 @@ struct CleanupResultView: View {
 
     private static let counterSteps = 14
 
-    private enum Headline { case allRemoved, someFailed, nothingRemoved }
+    enum Headline { case allRemoved, someFailed, nothingRemoved }
 
     /// Partly removed items (problems after the move) count as failures for the headline, not as success.
-    private var headline: Headline {
+    static func headline(of report: CleanupReport) -> Headline {
         let removed = report.results.filter { $0.outcome != nil }
         if removed.isEmpty && !report.results.isEmpty { return .nothingRemoved }
         let clean = removed.filter { $0.outcome?.problems.isEmpty == true }
         return clean.count == report.results.count ? .allRemoved : .someFailed
     }
+
+    private var headline: Headline { Self.headline(of: report) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {

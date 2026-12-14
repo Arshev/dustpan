@@ -13,5 +13,6 @@ let package = Package(
             resources: [.process("Resources")]
         ),
         .testTarget(name: "DustpanCoreTests", dependencies: ["DustpanCore"]),
+        .testTarget(name: "DustpanTests", dependencies: ["Dustpan", "DustpanCore"]),
     ]
 )
