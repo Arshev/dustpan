@@ -65,7 +65,7 @@ public func parsePRList(_ data: Data) throws -> [String: PullRequestInfo] {
         let headRefName: String
         let state: String
         let headRefOid: String
-        let isCrossRepository: Bool?
+        let isCrossRepository: Bool
     }
     func rank(_ state: PRState) -> Int {
         switch state {
@@ -76,7 +76,7 @@ public func parsePRList(_ data: Data) throws -> [String: PullRequestInfo] {
     }
     var result: [String: PullRequestInfo] = [:]
     for item in try JSONDecoder().decode([Item].self, from: data) {
-        if item.isCrossRepository == true { continue }
+        if item.isCrossRepository { continue }
         guard let state = PRState(rawValue: item.state.lowercased()) else { continue }
         if let existing = result[item.headRefName], rank(existing.state) >= rank(state) { continue }
         result[item.headRefName] = PullRequestInfo(state: state, headOid: item.headRefOid)

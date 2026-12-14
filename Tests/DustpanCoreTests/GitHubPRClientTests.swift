@@ -90,6 +90,11 @@ private let repo = URL(fileURLWithPath: "/tmp/synthetic-repo")
             try parsePRList(Data(json.utf8)) == ["b": PullRequestInfo(state: .open, headOid: "2")])
     }
 
+    @Test func missingIsCrossRepositoryFailsDecoding() {
+        let json = #"[{"headRefName":"a","state":"OPEN","headRefOid":"1"}]"#
+        #expect(throws: (any Error).self) { try parsePRList(Data(json.utf8)) }
+    }
+
     @Test func malformedJSONThrows() {
         #expect(throws: (any Error).self) { try parsePRList(Data("not json".utf8)) }
         #expect(throws: (any Error).self) { try parsePRList(Data(#"{"a":1}"#.utf8)) }
