@@ -1,0 +1,55 @@
+import Foundation
+import Testing
+
+@testable import DustpanCore
+
+struct UsageProbeTests {
+    @Test func parsesLsofCwd() {
+        let data = Data("p123\nfcwd\nn/Users/x/dev/a b\np124\nfcwd\nn/\n".utf8)
+        #expect(parseLsofCwd(data) == ["/Users/x/dev/a b", "/"])
+    }
+
+    @Test func inUseBoundary() {
+        #expect(isInUse(URL(filePath: "/a/b"), inUse: ["/a/b/c"]))
+        #expect(isInUse(URL(filePath: "/a/b"), inUse: ["/a/b"]))
+        #expect(!isInUse(URL(filePath: "/a/b"), inUse: ["/a/bc"]))
+        #expect(!isInUse(URL(filePath: "/a/b"), inUse: ["/a"]))
+    }
+
+    @Test func inUseCanonicalizesSymlinkedPath() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appending(path: "dustpan-probe-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let real = try #require(canonicalURL(tmp))
+        #expect(isInUse(tmp, inUse: [real.path(percentEncoded: false) + "/sub"]))
+        #expect(isInUse(tmp, inUse: [real.path(percentEncoded: false) + "/"]))
+    }
+
+    private struct StubRunner: CommandRunning {
+        let result: ProcessResult
+        func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws -> ProcessResult {
+            result
+        }
+    }
+
+    @Test func nonZeroWithOutputStillParsed() async throws {
+        let stub = StubRunner(result: ProcessResult(status: 1, stdout: Data("n/x/y\n".utf8), stderr: Data()))
+        let probe = LsofUsageProbe(runner: stub, lsof: URL(filePath: "/usr/sbin/lsof"))
+        #expect(try await probe.pathsInUse() == ["/x/y"])
+    }
+
+    @Test func nonZeroWithoutOutputThrows() async {
+        let stub = StubRunner(result: ProcessResult(status: 1, stdout: Data(), stderr: Data("boom".utf8)))
+        let probe = LsofUsageProbe(runner: stub, lsof: URL(filePath: "/usr/sbin/lsof"))
+        await #expect(throws: ProcessError.self) { try await probe.pathsInUse() }
+    }
+
+    @Test func realLsofSeesOwnCwd() async throws {
+        let probe = LsofUsageProbe(runner: ProcessRunner(), lsof: URL(filePath: "/usr/sbin/lsof"))
+        let paths = try await probe.pathsInUse()
+        #expect(!paths.isEmpty)
+        let cwd = try #require(canonicalURL(URL(filePath: FileManager.default.currentDirectoryPath)))
+        #expect(paths.contains(cwd.path(percentEncoded: false)))
+    }
+}
