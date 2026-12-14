@@ -45,7 +45,7 @@ private struct Setup {
     }
 
     func remove(
-        _ dir: URL, usage: Set<String> = [], pr: PRState? = nil, confirmed: Bool = false,
+        _ dir: URL, usage: Set<String> = [], pr: MatchedPR? = nil, confirmed: Bool = false,
         shownUnsaved: UnsavedSnapshot? = nil, now: Date = Date()
     ) async throws -> RemovalOutcome {
         let e = try await entry(for: dir)
@@ -597,5 +597,73 @@ private struct Setup {
         #expect(FileManager.default.fileExists(atPath: inner.appending(path: "only-here.txt").path))
         #expect(FileManager.default.fileExists(atPath: late.path))
         #expect(s.trash.trashedOriginals.isEmpty)
+    }
+
+    // MARK: - Squash-merged pull requests
+
+    private func squashMerged(_ s: Setup, _ branch: String) throws -> (dir: URL, tip: String) {
+        let dir = try s.fixture.addWorktree(branch: branch)
+        try s.fixture.commit(in: dir, file: "s.txt", message: "work")
+        try s.fixture.push(branch: branch, in: dir)
+        try s.fixture.merge(branch: branch, squash: true)
+        try s.fixture.git(["push", "origin", "--delete", branch], in: dir)
+        return (dir, try s.fixture.git(["rev-parse", "HEAD"], in: dir))
+    }
+
+    @Test func squashMergedBranchCoveredByThePRIsRemovedAndDeleted() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let (dir, tip) = try squashMerged(s, "feature/sq")
+
+        let outcome = try await s.remove(dir, pr: MatchedPR(state: .merged, headOid: tip, coversTip: true))
+
+        #expect(outcome.trashedTo != nil)
+        #expect(outcome.pruned)
+        #expect(outcome.branchDeleted == "feature/sq")
+        #expect(try !s.branches().contains("feature/sq"))
+    }
+
+    @Test func tipMovedPastThePRHeadIsUnsavedAgain() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let (dir, tip) = try squashMerged(s, "feature/sq-ahead")
+        // The scan saw the tip covered; a commit made since is on no server.
+        let scanned = MatchedPR(state: .merged, headOid: tip, coversTip: true)
+        try s.fixture.commit(in: dir, file: "after.txt", message: "after the scan")
+
+        await #expect(throws: RemovalError.confirmationRequired) { _ = try await s.remove(dir, pr: scanned) }
+
+        #expect(FileManager.default.fileExists(atPath: dir.appending(path: "after.txt").path))
+        #expect(try s.branches().contains("feature/sq-ahead"))
+        #expect(s.trash.trashedOriginals.isEmpty)
+    }
+
+    @Test func coverageClaimIsCheckedNotTrusted() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let (dir, _) = try squashMerged(s, "feature/sq-claim")
+        let foreign = MatchedPR(state: .merged, headOid: String(repeating: "a", count: 40), coversTip: true)
+
+        await #expect(throws: RemovalError.confirmationRequired) { _ = try await s.remove(dir, pr: foreign) }
+
+        #expect(FileManager.default.fileExists(atPath: dir.path))
+        #expect(try s.branches().contains("feature/sq-claim"))
+    }
+
+    @Test func mergedPRNoLongerMatchingTheTipDoesNotDeleteTheBranch() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let (dir, tip) = try squashMerged(s, "feature/sq-reused")
+        let scanned = MatchedPR(state: .merged, headOid: tip, coversTip: true)
+        // The branch name is reused for new work starting from today's main (pushed, so nothing is unsaved).
+        try s.fixture.git(["fetch", "origin"], in: dir)
+        try s.fixture.git(["reset", "--hard", "origin/main"], in: dir)
+
+        let outcome = try await s.remove(dir, pr: scanned)
+
+        #expect(outcome.trashedTo != nil)
+        #expect(outcome.branchDeleted == nil)
+        #expect(outcome.branchKept == "feature/sq-reused")
+        #expect(try s.branches().contains("feature/sq-reused"))
     }
 }

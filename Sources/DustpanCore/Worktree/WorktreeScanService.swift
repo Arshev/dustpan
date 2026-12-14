@@ -13,8 +13,8 @@ public struct WorktreeItem: Identifiable, Equatable, Sendable {
     public var repoName: String
     public var kind: Kind
     public var size: Int64
-    /// The state of the pull request matched to this worktree's branch and tip; nil when none matched.
-    public var pr: PRState?
+    /// The pull request matched to this worktree's branch and tip; nil when none matched.
+    public var pr: MatchedPR?
     public var verdict: WorktreeVerdict
 }
 
@@ -166,25 +166,26 @@ public struct WorktreeScanService: Sendable {
             for entry in linked {
                 // One failing worktree is skipped and reported; its siblings are unaffected.
                 guard
-                    let facts = try? await git.facts(
+                    let rawFacts = try? await git.facts(
                         for: entry, commonGitDir: commonDir, baseRef: baseRef, localBaseBranch: localBase)
                 else {
                     outcome.skipped.append(
                         (canonicalURL(entry.path) ?? entry.path).path(percentEncoded: false))
                     continue
                 }
-                if let date = facts.remoteRefsFetchedAt {
+                if let date = rawFacts.remoteRefsFetchedAt {
                     outcome.fetchedAt = min(outcome.fetchedAt ?? date, date)
                 }
                 let id = canonicalURL(entry.path) ?? entry.path
-                let pr = await matchedPR(for: facts, states: prStates, git: gitURL)
+                let pr = await matchedPR(for: rawFacts, states: prStates, git: gitURL)
+                let facts = applyPRCoverage(rawFacts, pr: pr)
                 let busy = inUse.map { isInUse(id, inUse: $0) } ?? true
                 outcome.items.append(
                     WorktreeItem(
                         id: id, repoName: repoName,
                         kind: .registered(facts, baseRef: baseRef, localBaseBranch: localBase),
                         size: entry.isPrunable ? 0 : await size(of: id), pr: pr,
-                        verdict: evaluate(facts, pr: pr, inUse: busy, now: at, policy: policy)))
+                        verdict: evaluate(facts, pr: pr?.state, inUse: busy, now: at, policy: policy)))
             }
             return outcome
         } catch {
@@ -199,17 +200,14 @@ public struct WorktreeScanService: Sendable {
 
     /// A PR applies when it is open, or the local tip equals its head, or the tip is an ancestor of it.
     /// Branch names get reused; a merged PR for an unrelated earlier branch must not mark this one.
-    private func matchedPR(for facts: WorktreeFacts, states: [String: PullRequestInfo], git: URL) async -> PRState? {
+    private func matchedPR(
+        for facts: WorktreeFacts, states: [String: PullRequestInfo], git: URL
+    ) async -> MatchedPR? {
         let entry = facts.entry
         guard !entry.isDetached, let branch = entry.branch, let info = states[branch] else { return nil }
-        if info.state == .open { return .open }
-        guard let head = entry.head else { return nil }
-        if head == info.headOid { return info.state }
-        let result = try? await runner.run(
-            git,
-            ["--git-dir=" + facts.commonGitDir.path(percentEncoded: false), "merge-base", "--is-ancestor",
-             head, info.headOid])
-        return result?.status == 0 ? info.state : nil
+        let covers = await prHead(info.headOid, covers: entry.head, commonGitDir: facts.commonGitDir, runner: runner, git: git)
+        if info.state != .open && !covers { return nil }
+        return MatchedPR(state: info.state, headOid: info.headOid, coversTip: covers)
     }
 
     /// Runs the slow synchronous walk off the cooperative pool. A failure gives 0, not a dropped item.
@@ -224,4 +222,17 @@ public struct WorktreeScanService: Sendable {
             DispatchQueue.global(qos: .utility).async { continuation.resume(returning: work()) }
         }
     }
+}
+
+/// True when `tip` is `headOid` or an ancestor of it. Unknown (no tip, the head not in the repository, git
+/// failing) is false.
+func prHead(
+    _ headOid: String, covers tip: String?, commonGitDir: URL, runner: CommandRunning, git: URL
+) async -> Bool {
+    guard let tip else { return false }
+    if tip == headOid { return true }
+    let result = try? await runner.run(
+        git,
+        ["--git-dir=" + commonGitDir.path(percentEncoded: false), "merge-base", "--is-ancestor", tip, headOid])
+    return result?.status == 0
 }

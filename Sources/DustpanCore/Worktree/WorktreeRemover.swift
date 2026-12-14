@@ -96,12 +96,13 @@ public struct WorktreeRemover: Sendable {
         self.now = now
     }
 
-    /// - Parameter pr: the pull request state already matched to this worktree by the caller.
+    /// - Parameter pr: the pull request matched to this worktree by the scan; whether its head still contains the
+    ///   tip is checked again here.
     /// - Parameter shownUnsaved: the unsaved work the confirmation showed; a confirmed removal is refused when
     ///   the fresh facts hold more than that.
     public func remove(
         _ entry: GitWorktreeEntry, commonGitDir: URL, baseRef: String?, localBaseBranch: String?,
-        pr: PRState?, confirmed: Bool, shownUnsaved: UnsavedSnapshot? = nil
+        pr: MatchedPR?, confirmed: Bool, shownUnsaved: UnsavedSnapshot? = nil
     ) async throws -> RemovalOutcome {
         let common = canonicalURL(commonGitDir) ?? normalizedPath(commonGitDir.path(percentEncoded: false))
         // Scan data may be stale: re-read the list, the facts and the usage.
@@ -111,10 +112,13 @@ public struct WorktreeRemover: Sendable {
             let fresh = listed.first(where: { resolved($0.path) == target })
         else { throw RemovalError.outsideObject }
 
-        let facts = try await git.facts(
+        let rawFacts = try await git.facts(
             for: fresh, commonGitDir: common, baseRef: baseRef, localBaseBranch: localBaseBranch)
+        // The tip may have moved since the scan: the PR applies only as the scan's matching would apply it now.
+        let matched = await rematched(pr, tip: fresh.head, common: common)
+        let facts = applyPRCoverage(rawFacts, pr: matched)
         let busy = isInUse(fresh.path, inUse: try await usage.pathsInUse())
-        let verdict = evaluate(facts, pr: pr, inUse: busy, now: now(), policy: policy)
+        let verdict = evaluate(facts, pr: matched?.state, inUse: busy, now: now(), policy: policy)
 
         if verdict.action == .none { throw RemovalError.notDeletable(verdict.badges) }
         if verdict.requiresConfirmation && !confirmed { throw RemovalError.confirmationRequired }
@@ -190,6 +194,14 @@ public struct WorktreeRemover: Sendable {
             }
         }
         return outcome
+    }
+
+    /// `pr` with `coversTip` checked against the fresh tip; a merged or closed PR whose head no longer contains
+    /// the tip does not apply (as in the scan's matching).
+    private func rematched(_ pr: MatchedPR?, tip: String?, common: URL) async -> MatchedPR? {
+        guard var pr else { return nil }
+        pr.coversTip = await prHead(pr.headOid, covers: tip, commonGitDir: common, runner: git.runner, git: git.git)
+        return pr.state == .open || pr.coversTip ? pr : nil
     }
 
     /// Pins `sha` under a name no earlier pin can have: create-only, `-2`, `-3`... on a clash.

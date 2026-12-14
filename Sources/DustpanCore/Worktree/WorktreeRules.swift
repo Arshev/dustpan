@@ -2,6 +2,30 @@ import Foundation
 
 public enum PRState: String, Sendable, Codable { case open, merged, closed }
 
+/// The pull request matched to a worktree's branch.
+public struct MatchedPR: Equatable, Sendable {
+    public var state: PRState
+    public var headOid: String
+    /// The local tip is the PR head or an ancestor of it: the branch's commits are on the server
+    /// (`refs/pull/N/head`) even after the PR branch was deleted.
+    public var coversTip: Bool
+
+    public init(state: PRState, headOid: String, coversTip: Bool) {
+        self.state = state
+        self.headOid = headOid
+        self.coversTip = coversTip
+    }
+}
+
+/// A merged PR whose head contains the tip: its commits are on the server and in the base, so none of them is
+/// unpushed (a squash merge leaves them on no remote branch). Pure.
+public func applyPRCoverage(_ facts: WorktreeFacts, pr: MatchedPR?) -> WorktreeFacts {
+    guard let pr, pr.state == .merged, pr.coversTip else { return facts }
+    var covered = facts
+    covered.unpushedCommits = []
+    return covered
+}
+
 public enum WorktreeBadge: Hashable, Sendable {
     case merged, prMerged, prClosed, prOpen, stale(days: Int), unsavedWork, inUse, detached, locked
     case missingDirectory, unknownToGit

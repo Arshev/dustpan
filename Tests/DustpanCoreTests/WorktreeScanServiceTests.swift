@@ -257,7 +257,7 @@ private struct StubUsage: UsageProbing {
         let report = await service(tools: gh.tools, checkPR: true).scan(roots: [fixture.root])
         #expect(report.prCheck == .checked)
         let found = try #require(item(report, "ft-pr"))
-        #expect(found.pr == .merged)
+        #expect(found.pr == MatchedPR(state: .merged, headOid: tip, coversTip: true))
         #expect(found.verdict.badges.contains(.prMerged))
     }
 
@@ -290,7 +290,8 @@ private struct StubUsage: UsageProbing {
         let gh2 = try fakeGh(json: prJSON(branch: "ft-anc", state: "MERGED", oid: newer))
         defer { gh2.cleanup() }
         report = await service(tools: gh2.tools, checkPR: true).scan(roots: [fixture.root])
-        #expect(item(report, "ft-anc")?.pr == .merged)
+        #expect(item(report, "ft-anc")?.pr?.state == .merged)
+        #expect(item(report, "ft-anc")?.pr?.coversTip == true)
     }
 
     @Test func failingGhIsReported() async throws {
@@ -301,5 +302,58 @@ private struct StubUsage: UsageProbing {
         defer { gh.cleanup() }
         let report = await service(tools: gh.tools, checkPR: true).scan(roots: [fixture.root])
         #expect(report.prCheck == .failed("gh returned unexpected output"))
+    }
+
+    // MARK: - Squash-merged pull requests
+
+    /// A branch with one commit, pushed, squash-merged into main, its remote branch deleted afterwards.
+    private func squashMergedTree(_ fixture: GitFixture, _ branch: String) throws -> (dir: URL, tip: String) {
+        let wt = try fixture.addWorktree(branch: branch)
+        try fixture.commit(in: wt, file: "\(branch).txt", message: "work on \(branch)")
+        try fixture.push(branch: branch, in: wt)
+        try fixture.merge(branch: branch, squash: true)
+        try fixture.git(["push", "origin", "--delete", branch], in: wt)
+        return (wt, try fixture.git(["rev-parse", "HEAD"], in: wt))
+    }
+
+    private func registeredFacts(_ item: WorktreeItem?) -> WorktreeFacts? {
+        if case .registered(let facts, _, _)? = item?.kind { return facts }
+        return nil
+    }
+
+    @Test func squashMergedPRCoveringTheTipLeavesNothingUnpushed() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let (_, tip) = try squashMergedTree(fixture, "ft-squash")
+        let gh = try fakeGh(json: prJSON(branch: "ft-squash", state: "MERGED", oid: tip))
+        defer { gh.cleanup() }
+
+        let report = await service(tools: gh.tools, checkPR: true).scan(roots: [fixture.root])
+
+        let found = try #require(item(report, "ft-squash"))
+        #expect(found.pr == MatchedPR(state: .merged, headOid: tip, coversTip: true))
+        #expect(registeredFacts(found)?.unpushedCommits.isEmpty == true)
+        #expect(!found.verdict.badges.contains(.unsavedWork))
+        #expect(found.verdict.preselected)
+        #expect(!found.verdict.requiresConfirmation)
+        #expect(found.verdict.deletesBranch)
+    }
+
+    @Test func localCommitPastTheMergedPRHeadStaysUnsaved() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let (dir, tip) = try squashMergedTree(fixture, "ft-ahead")
+        try fixture.commit(in: dir, file: "after.txt", message: "after the merge")
+        let gh = try fakeGh(json: prJSON(branch: "ft-ahead", state: "MERGED", oid: tip))
+        defer { gh.cleanup() }
+
+        let report = await service(tools: gh.tools, checkPR: true).scan(roots: [fixture.root])
+
+        let found = try #require(item(report, "ft-ahead"))
+        #expect(found.pr == nil)
+        #expect(registeredFacts(found)?.unpushedCommits.map(\.subject) == ["after the merge", "work on ft-ahead"])
+        #expect(found.verdict.badges.contains(.unsavedWork))
+        #expect(!found.verdict.preselected)
+        #expect(!found.verdict.deletesBranch)
     }
 }

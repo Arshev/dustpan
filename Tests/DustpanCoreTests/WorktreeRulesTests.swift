@@ -177,3 +177,16 @@ private let cases: [Case] = [
     let v = evaluate(facts(daysAgo: 0), pr: nil, inUse: false, now: now, policy: WorktreePolicy(staleAfterDays: 0))
     #expect(!v.preselected)
 }
+
+@Test func prCoverageClearsUnpushedOnlyForAMergedPRContainingTheTip() {
+    let f = facts(unpushed: 2)
+    func cover(_ state: PRState, _ covers: Bool) -> MatchedPR { MatchedPR(state: state, headOid: "abc123", coversTip: covers) }
+    #expect(applyPRCoverage(f, pr: cover(.merged, true)).unpushedCommits.isEmpty)
+    #expect(applyPRCoverage(f, pr: cover(.merged, false)).unpushedCommits.count == 2)
+    #expect(applyPRCoverage(f, pr: cover(.closed, true)).unpushedCommits.count == 2)
+    #expect(applyPRCoverage(f, pr: cover(.open, true)).unpushedCommits.count == 2)
+    #expect(applyPRCoverage(f, pr: nil) == f)
+    var rest = applyPRCoverage(f, pr: cover(.merged, true))
+    rest.unpushedCommits = f.unpushedCommits
+    #expect(rest == f)
+}
