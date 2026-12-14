@@ -21,25 +21,19 @@ final class GitFixture: @unchecked Sendable {
     var commonGitDir: URL { repo.appending(path: ".git", directoryHint: .isDirectory) }
     var gitURL: URL { gitTool }
 
-    /// Compares paths ignoring trailing slashes and symlinks.
-    static func samePath(_ a: URL, _ b: URL) -> Bool {
-        func norm(_ u: URL) -> String {
-            var p = u.resolvingSymlinksInPath().path(percentEncoded: false)
-            while p.count > 1 && p.hasSuffix("/") { p.removeLast() }
-            return p
-        }
-        return norm(a) == norm(b)
-    }
-
     /// - Parameter parentDirName: name of the folder holding everything (may contain spaces or Cyrillic).
     /// - Parameter withRemote: when false, `repo` is a plain `git init` repository with no remote.
     init(parentDirName: String = "dustpan-fixture", withRemote: Bool = true) throws {
         guard let git = ToolLocator().find("git") else { throw FixtureError.gitNotFound }
         gitTool = git
-        let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        // Foundation's resolvingSymlinksInPath keeps /var; git reports the real /private/var.
+        let tmp = FileManager.default.temporaryDirectory.path(percentEncoded: false)
+        guard let real = realpath(tmp, nil) else { throw FixtureError.gitNotFound }
+        defer { free(real) }
+        let base = URL(filePath: String(cString: real), directoryHint: .isDirectory)
         root = base.appending(path: "\(parentDirName)-\(UUID().uuidString)", directoryHint: .isDirectory)
         remote = root.appending(path: "remote.git", directoryHint: .isDirectory)
-        repo = root.appending(path: "repo", directoryHint: .isDirectory)
+        repo = root.appending(path: "repo", directoryHint: .notDirectory)
         worktreesDir = root.appending(path: "repo-wt", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         do {
@@ -125,7 +119,7 @@ final class GitFixture: @unchecked Sendable {
     func addWorktree(branch: String, from: String = "main") throws -> URL {
         try FileManager.default.createDirectory(at: worktreesDir, withIntermediateDirectories: true)
         let dir = worktreesDir.appending(
-            path: branch.replacingOccurrences(of: "/", with: "-"), directoryHint: .isDirectory)
+            path: branch.replacingOccurrences(of: "/", with: "-"), directoryHint: .notDirectory)
         try sh(["worktree", "add", "-b", branch, dir.path(percentEncoded: false), from], in: repo)
         try configure(dir)
         return dir

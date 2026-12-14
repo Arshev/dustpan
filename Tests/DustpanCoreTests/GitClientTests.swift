@@ -17,9 +17,9 @@ struct GitClientTests {
         #expect(entries.count == 2)
         #expect(entries[0].isMain)
         #expect(entries[0].branch == "main")
-        #expect(GitFixture.samePath(entries[0].path, fixture.repo))
+        #expect(entries[0].path == fixture.repo)
         #expect(entries[1].branch == "feature/x")
-        #expect(GitFixture.samePath(entries[1].path, wt))
+        #expect(entries[1].path == wt)
         #expect(!entries[1].isMain)
     }
 
@@ -56,5 +56,18 @@ struct GitClientTests {
         try fixture.merge(branch: "feature/y", into: "main", squash: true)
         #expect(try fixture.git(["log", "-1", "--format=%ct", "feature/y"], in: fixture.repo) == "1700000000")
         #expect(try fixture.git(["ls-tree", "--name-only", "origin/main"], in: fixture.repo).contains("y.txt"))
+    }
+
+    @Test func baseRefThrowsForNonRepository() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let notRepo = fixture.root.appending(path: "plain", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: notRepo, withIntermediateDirectories: true)
+        await #expect(throws: ProcessError.self) {
+            _ = try await client(fixture).baseRef(commonGitDir: notRepo)
+        }
+        await #expect(throws: ProcessError.self) {
+            _ = try await client(fixture).localBaseBranch(commonGitDir: notRepo)
+        }
     }
 }

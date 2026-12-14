@@ -38,17 +38,29 @@ public struct GitClient: Sendable {
         return nil
     }
 
+    /// Status 1 means "absent" (with `-q`); any other failure, e.g. 128 for a bad git dir, throws.
     private func originHead(_ dir: URL) async throws -> String? {
         let result = try await runner.run(
-            git, [gitDirArg(dir), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
-        guard result.status == 0 else { return nil }
+            git, [gitDirArg(dir), "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"])
+        if result.status == 1 { return nil }
+        try Self.requireSuccess(result)
         let name = result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? nil : name
     }
 
+    /// `rev-parse --verify --quiet` exits 1 when the ref does not exist; other failures throw.
     private func refExists(_ ref: String, _ dir: URL) async throws -> Bool {
         let result = try await runner.run(
             git, [gitDirArg(dir), "rev-parse", "--verify", "--quiet", ref])
-        return result.status == 0
+        if result.status == 1 { return false }
+        try Self.requireSuccess(result)
+        return true
+    }
+
+    private static func requireSuccess(_ result: ProcessResult) throws {
+        guard result.status == 0 else {
+            throw ProcessError.nonZeroExit(
+                status: result.status, stderr: String(decoding: result.stderr, as: UTF8.self))
+        }
     }
 }

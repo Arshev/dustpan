@@ -48,7 +48,7 @@ public func parseWorktreePorcelain(_ data: Data) -> [GitWorktreeEntry] {
         } else if line.hasPrefix("worktree ") {
             flush()
             let path = String(line.dropFirst("worktree ".count))
-            current = GitWorktreeEntry(path: URL(filePath: path))
+            current = GitWorktreeEntry(path: normalizedPath(path))
         } else if current != nil {
             if line.hasPrefix("HEAD ") {
                 current?.head = String(line.dropFirst("HEAD ".count))
@@ -69,4 +69,11 @@ public func parseWorktreePorcelain(_ data: Data) -> [GitWorktreeEntry] {
     }
     flush()
     return entries
+}
+
+/// Same URL whether or not the directory exists: no filesystem lookup, no trailing slash (except "/").
+private func normalizedPath(_ path: String) -> URL {
+    var trimmed = path
+    while trimmed.count > 1 && trimmed.hasSuffix("/") { trimmed.removeLast() }
+    return URL(filePath: trimmed, directoryHint: .notDirectory)
 }

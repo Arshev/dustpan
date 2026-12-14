@@ -34,4 +34,19 @@ struct WorktreePorcelainTests {
     @Test func emptyInputGivesNoEntries() {
         #expect(parseWorktreePorcelain(Data()).isEmpty)
     }
+
+    @Test func existingAndMissingPathsNormalizeTheSame() throws {
+        let dir = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appending(path: "porcelain-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let existing = String(dir.path(percentEncoded: false).dropLast())  // drop the directory slash
+        let missing = existing + "-missing"
+        let raw = "worktree \(existing)\0HEAD a\0\0worktree \(missing)\0HEAD b\0\0worktree /\0HEAD c\0\0"
+        let e = parseWorktreePorcelain(Data(raw.utf8))
+        #expect(e[0].path.path(percentEncoded: false) == existing)
+        #expect(e[1].path.path(percentEncoded: false) == missing)
+        #expect(e[2].path.path(percentEncoded: false) == "/")
+        #expect(e[0].path == URL(filePath: existing, directoryHint: .notDirectory))
+    }
 }
