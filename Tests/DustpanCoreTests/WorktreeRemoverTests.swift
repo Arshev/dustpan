@@ -334,8 +334,82 @@ private struct Setup {
 
         #expect(outcome.trashedTo != nil)
         let ref = try #require(outcome.keptRef)
-        #expect(ref == "refs/dustpan/kept/feature-k")
+        #expect(ref == "refs/dustpan/kept/feature-k-\(sha.prefix(12))")
         #expect(try s.fixture.git(["rev-parse", ref], in: s.fixture.repo) == sha)
         #expect(outcome.pruned)
+    }
+
+    private func detachedWithLocalCommit(_ s: Setup, _ branch: String, file: String) throws -> (URL, String) {
+        let dir = try s.fixture.addWorktree(branch: branch)
+        try s.fixture.git(["checkout", "--detach"], in: dir)
+        try s.fixture.commit(in: dir, file: file, message: "only here \(file)")
+        return (dir, try s.fixture.git(["rev-parse", "HEAD"], in: dir))
+    }
+
+    @Test func reusedIdsDoNotOverwriteEarlierPins() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let (d1, sha1) = try detachedWithLocalCommit(s, "feature/r", file: "one.txt")
+        let first = try await s.remove(d1, confirmed: true)
+        // The record is gone, so git reuses the id for the next worktree of the same name.
+        let (d2, sha2) = try detachedWithLocalCommit(s, "feature-r", file: "two.txt")
+        let second = try await s.remove(d2, confirmed: true)
+
+        #expect(sha1 != sha2)
+        let r1 = try #require(first.keptRef)
+        let r2 = try #require(second.keptRef)
+        #expect(r1 != r2)
+        #expect(try s.fixture.git(["rev-parse", r1], in: s.fixture.repo) == sha1)
+        #expect(try s.fixture.git(["rev-parse", r2], in: s.fixture.repo) == sha2)
+    }
+
+    @Test func branchConfigIsRemovedWithTheBranch() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let dir = try mergedWorktree(s, "feature/c")
+        #expect(try s.fixture.git(["config", "--get", "branch.feature/c.merge"], in: s.fixture.repo) != "")
+
+        let outcome = try await s.remove(dir)
+
+        #expect(outcome.branchDeleted == "feature/c")
+        #expect(outcome.problems.isEmpty)
+        let r = try await ProcessRunner().run(
+            s.fixture.gitURL, ["--git-dir=" + s.fixture.commonGitDir.path, "config", "--get", "branch.feature/c.merge"])
+        #expect(r.status == 1)
+    }
+
+    @Test func relativeWorktreePathsAreUnderstood() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let dir = try mergedWorktree(s, "feature/rel")
+        let record = s.fixture.commonGitDir.appending(path: "worktrees/feature-rel")
+        // Rewrite both links by hand in the relative form git >= 2.48 writes.
+        try "gitdir: ../../repo/.git/worktrees/feature-rel\n".write(
+            to: dir.appending(path: ".git"), atomically: true, encoding: .utf8)
+        try "../../../../repo-wt/feature-rel/.git\n".write(
+            to: record.appending(path: "gitdir"), atomically: true, encoding: .utf8)
+        #expect(try s.listed().contains("feature-rel"))
+
+        let outcome = try await s.remove(dir)
+
+        #expect(outcome.pruned)
+        #expect(outcome.trashedTo != nil)
+        #expect(try !s.listed().contains("feature-rel"))
+    }
+
+    @Test func relativeLinkOfMissingWorktreeIsMatched() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let dir = try s.fixture.addWorktree(branch: "feature/relgone")
+        let record = s.fixture.commonGitDir.appending(path: "worktrees/feature-relgone")
+        try "../../../../repo-wt/feature-relgone/.git\n".write(
+            to: record.appending(path: "gitdir"), atomically: true, encoding: .utf8)
+        try FileManager.default.removeItem(at: dir)
+
+        let outcome = try await s.remove(dir)
+
+        #expect(outcome.pruned)
+        #expect(outcome.trashedTo == nil)
+        #expect(try !s.listed().contains("feature-relgone"))
     }
 }

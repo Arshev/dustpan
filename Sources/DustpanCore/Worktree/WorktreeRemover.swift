@@ -109,9 +109,7 @@ public struct WorktreeRemover: Sendable {
         let gitDir = "--git-dir=" + common.path(percentEncoded: false)
         // A detached commit no branch holds lives only in this record: pin it before anything moves.
         if fresh.isDetached, !facts.detachedCommitReachable, let head = fresh.head {
-            let ref = "refs/dustpan/kept/" + record.lastPathComponent
-            _ = try await git.runner.runChecked(git.git, [gitDir, "update-ref", ref, head])
-            outcome.keptRef = ref
+            outcome.keptRef = try await pin(head, id: record.lastPathComponent, gitDir: gitDir)
         }
         if verdict.action == .trashAndPrune {
             outcome.trashedTo = try trash.trash(target)
@@ -141,11 +139,36 @@ public struct WorktreeRemover: Sendable {
                     git.git, [gitDir, "update-ref", "-d", "refs/heads/" + branch, tip])
                 outcome.branchDeleted = branch
                 outcome.branchKept = nil
+                // A future branch of the same name must not inherit this one's upstream.
+                let cfg = try await git.runner.run(
+                    git.git, [gitDir, "config", "--remove-section", "branch." + branch])
+                let err = String(decoding: cfg.stderr, as: UTF8.self)
+                if cfg.status != 0 && !err.contains("no such section") {
+                    outcome.problems.append(
+                        "branch config \(branch): \(err.split(whereSeparator: \.isNewline).first.map(String.init) ?? "git failed")"
+                    )
+                }
             } catch {
                 outcome.problems.append("branch \(branch): \(describe(error))")
             }
         }
         return outcome
+    }
+
+    /// Pins `sha` under a name no earlier pin can have: create-only, `-2`, `-3`... on a clash.
+    private func pin(_ sha: String, id: String, gitDir: String) async throws -> String {
+        let base = "refs/dustpan/kept/\(id)-\(sha.prefix(12))"
+        let zero = String(repeating: "0", count: sha.count)
+        for n in 1...1000 {
+            let ref = n == 1 ? base : "\(base)-\(n)"
+            let made = try await git.runner.run(git.git, [gitDir, "update-ref", ref, sha, zero])
+            if made.status == 0 { return ref }
+            let there = try await git.runner.run(git.git, [gitDir, "rev-parse", "--verify", "-q", ref])
+            if there.status == 0 && there.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines) == sha {
+                return ref
+            }
+        }
+        throw RemovalError.outsideObject
     }
 
     /// A directory git does not know about: Trash only, always confirmed.
@@ -222,13 +245,12 @@ private func fileText(_ url: URL) -> String? {
 private func liveRecord(of target: URL, common: URL) throws -> URL {
     let link = target.appending(path: ".git", directoryHint: .notDirectory)
     guard let text = fileText(link), text.hasPrefix("gitdir:") else { throw RemovalError.outsideObject }
-    var path = text.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
-    if !path.hasPrefix("/") { path = target.path(percentEncoded: false) + "/" + path }
+    let path = absolutePath(String(text.dropFirst("gitdir:".count)).trimmingCharacters(in: .whitespaces), base: target)
     guard let record = canonicalURL(URL(filePath: path)),
         let worktrees = canonicalURL(common.appending(path: "worktrees", directoryHint: .isDirectory)),
         normalizedPath(record.deletingLastPathComponent().path(percentEncoded: false)) == worktrees,
         let back = fileText(record.appending(path: "gitdir", directoryHint: .notDirectory)),
-        canonicalURL(URL(filePath: back)) == canonicalURL(link)
+        canonicalURL(URL(filePath: absolutePath(back, base: record))) == canonicalURL(link)
     else { throw RemovalError.outsideObject }
     return record
 }
@@ -240,7 +262,8 @@ private func missingRecord(of path: URL, common: URL) throws -> URL {
     let ids = (try? FileManager.default.contentsOfDirectory(atPath: root.path(percentEncoded: false))) ?? []
     let matches = ids.compactMap { id -> URL? in
         let dir = root.appending(path: id, directoryHint: .isDirectory)
-        return fileText(dir.appending(path: "gitdir", directoryHint: .notDirectory)) == wanted ? dir : nil
+        guard let text = fileText(dir.appending(path: "gitdir", directoryHint: .notDirectory)) else { return nil }
+        return absolutePath(text, base: dir) == wanted ? dir : nil
     }
     guard matches.count == 1, let record = matches.first else { throw RemovalError.outsideObject }
     return record
@@ -260,4 +283,11 @@ private func containsNestedGit(_ dir: URL, depth: Int = 0) -> Bool {
         if containsNestedGit(child, depth: depth + 1) { return true }
     }
     return false
+}
+
+/// An absolute path as is; a relative one (`worktree.useRelativePaths`) resolved lexically against `base`.
+private func absolutePath(_ path: String, base: URL) -> String {
+    if path.hasPrefix("/") { return path }
+    return URL(filePath: base.path(percentEncoded: false) + "/" + path).standardizedFileURL
+        .path(percentEncoded: false)
 }
