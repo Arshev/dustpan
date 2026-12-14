@@ -73,9 +73,9 @@ extension GitClient {
     /// inside folders the nested-repository walk skips: status does not look into them (see `dirtyFiles`).
     private func submodules(_ path: String, root: URL) async throws -> [String] {
         let result = try await runChecked(.directory(path), ["ls-files", "--stage", "-z"])
-        return result.stdout.split(separator: 0).compactMap { field in
-            // "<mode> <object> <stage>\t<path>"
-            let record = String(decoding: field, as: UTF8.self)
+        return try result.stdout.split(separator: 0).compactMap { field in
+            // "<mode> <object> <stage>\t<path>"; a path that is not UTF-8 could name another folder.
+            guard let record = String(bytes: field, encoding: .utf8) else { throw GitOutputError.notUTF8 }
             guard record.hasPrefix("160000 "), let tab = record.firstIndex(of: "\t") else { return nil }
             let dir = root.appending(path: String(record[record.index(after: tab)...]), directoryHint: .isDirectory)
             var info = stat()

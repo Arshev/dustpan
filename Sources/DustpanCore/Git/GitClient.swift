@@ -13,6 +13,11 @@ enum GitLocation: Sendable {
     }
 }
 
+/// git printed a name that is not UTF-8: it cannot be passed on exactly, so nothing that depends on it runs.
+public enum GitOutputError: Error, Equatable {
+    case notUTF8
+}
+
 /// The only way DustpanCore runs git. dustpan runs git inside any repository found under the user's folders,
 /// and a copied (not cloned) project brings its own `.git/config`: every command is hardened so that config
 /// cannot make git run a program.
@@ -50,8 +55,14 @@ public struct GitClient: Sendable {
         "--no-optional-locks",
     ]
 
+    /// `GIT_NO_LAZY_FETCH` and `GIT_ALLOW_PROTOCOL` matter because config cannot be trusted here: a partial clone
+    /// (`extensions.partialClone`) fetches a missing object from its promisor remote on first use (status, log,
+    /// merge-base, for-each-ref), and a repository's own `protocol.<name>.allow=always` outranks
+    /// `-c protocol.allow=never`, so `ext::<command>` or `remote.<name>.uploadpack` would run. The environment wins
+    /// over every config file.
     static let hardeningEnv: [String: String] = [
         "GIT_TERMINAL_PROMPT": "0", "GIT_PAGER": "cat", "GIT_OPTIONAL_LOCKS": "0", "GIT_ATTR_NOSYSTEM": "1",
+        "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none",
     ]
 
     /// Subcommands that never run a filter driver or a hook. Any other one (`status` runs clean filters on
@@ -88,14 +99,17 @@ public struct GitClient: Sendable {
     /// Keys travel apart from values, so a name holding "=" stays intact. Command-scope config also reaches the
     /// git processes git starts itself.
     private func switchedOffDrivers(_ location: GitLocation) async throws -> [String: String] {
-        let result = try await run(location, ["config", "-z", "--name-only", "--get-regexp", "^(filter|hook)\\."])
-        if result.status == 1 { return [:] }  // no such key
-        try Self.requireSuccess(result)
+        // Every name, matched here byte by byte: in a UTF-8 locale git's `--get-regexp` silently skips a name that
+        // is not valid UTF-8, while status still runs that driver.
+        let result = try await runChecked(location, ["config", "-z", "--name-only", "--list"])
         var overrides: [(String, String)] = []
         var seen = Set<String>()
-        for field in result.stdout.split(separator: 0) {
+        for field in result.stdout.split(separator: 0)
+        where field.starts(with: Data("filter.".utf8)) || field.starts(with: Data("hook.".utf8)) {
             // section.subsection.variable: the subsection is everything between the first and the last dot.
-            let key = String(decoding: field, as: UTF8.self)
+            // A name that is not UTF-8 cannot be named back exactly (a replacement character would name another
+            // driver): nothing runs.
+            guard let key = String(bytes: field, encoding: .utf8) else { throw GitOutputError.notUTF8 }
             guard let first = key.firstIndex(of: "."), let last = key.lastIndex(of: "."), first < last else {
                 continue
             }

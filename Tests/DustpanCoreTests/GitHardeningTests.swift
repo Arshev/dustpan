@@ -26,6 +26,15 @@ private final class RecordingRunner: CommandRunning, @unchecked Sendable {
     }
 }
 
+/// Runs everything for real in the given locale.
+private struct LocaleRunner: CommandRunning {
+    let locale: String
+    let inner = ProcessRunner()
+    func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws -> ProcessResult {
+        try await inner.run(tool, args, cwd: cwd, env: env.merging(["LC_ALL": locale]) { _, new in new })
+    }
+}
+
 /// A fixture plus probe programs: each probe touches its own marker file when something runs it.
 private struct HardeningSetup {
     let fixture: GitFixture
@@ -52,6 +61,9 @@ private struct HardeningSetup {
 
     /// A shell one-liner that touches the marker `name`; arguments git appends go to `:`.
     func probeCommand(_ name: String) -> String { "touch '\(marker(name))'; :" }
+
+    /// `touch <marker>` for an `ext::` URL, where "% " stands for a space inside one argument.
+    func probeExtCommand(_ name: String) -> String { "touch% " + marker(name) }
 
     /// A clean filter that touches the marker `name` and passes its input through.
     func probeFilter(_ name: String) -> String { probeCommand(name) + "; cat" }
@@ -305,5 +317,88 @@ private struct HardeningSetup {
 
         #expect(try s.fired() == [])
         #expect(facts.unpushedCommits.map(\.sha) == [sha])
+    }
+
+    @Test func lazyFetchNeverRunsEvenWhenTheRepositoryAllowsTheProtocol() async throws {
+        let s = try HardeningSetup()
+        defer { s.cleanup() }
+        let dir = try s.fixture.addWorktree(branch: "ft-lazy")
+        try s.fixture.git(["checkout", "--detach"], in: dir)
+        // A HEAD the object store lacks: a partial clone fetches it from the promisor remote on first use.
+        try "1111111111111111111111111111111111111111\n".write(
+            to: s.fixture.commonGitDir.appending(path: "worktrees/\(dir.lastPathComponent)/HEAD"), atomically: true,
+            encoding: .utf8)
+        try s.config("core.repositoryformatversion", "1")
+        try s.config("extensions.partialClone", "origin")
+        try s.config("remote.origin.promisor", "true")
+        // A repository-level policy outranks `-c protocol.allow=never`.
+        try s.config("protocol.ext.allow", "always")
+        try s.config("remote.origin.url", "ext::sh -c " + s.probeExtCommand("ext"))
+        _ = try? s.fixture.git(["status"], in: dir)
+        try #require(try s.fired() == ["ext"])  // the attack works on plain git
+
+        let report = await s.scan()
+        _ = try? await s.facts(dir)
+        _ = await s.client.prHead(
+            "2222222222222222222222222222222222222222", covers: "3333333333333333333333333333333333333333",
+            commonGitDir: s.fixture.commonGitDir)
+
+        #expect(try s.fired() == [])
+        // The commit cannot be read without the fetch: the tree is skipped, not judged.
+        #expect(report.items.isEmpty)
+        #expect(report.skipped == [try #require(canonicalURL(dir)).path(percentEncoded: false)])
+    }
+
+    /// git's own regex matching depends on the locale; the result must not.
+    @Test(arguments: ["C", "C.UTF-8"])
+    func filterNameThatIsNotUTF8FailsClosed(locale: String) async throws {
+        let s = try HardeningSetup()
+        defer { s.cleanup() }
+        let dir = try s.fixture.addWorktree(branch: "ft-latin")
+        try s.fixture.commit(in: dir, file: "a.txt", message: "a")
+        let attributes = s.fixture.commonGitDir.appending(path: "info/attributes", directoryHint: .notDirectory)
+        try (Data("a.txt filter=".utf8) + [0xFF] + Data("\n".utf8)).write(to: attributes)
+        // Decoded with a replacement character, the override would name another driver.
+        let config = s.fixture.commonGitDir.appending(path: "config", directoryHint: .notDirectory)
+        let handle = try FileHandle(forWritingTo: config)
+        try handle.seekToEnd()
+        try handle.write(
+            contentsOf: Data("[filter \"".utf8) + [0xFF] + Data("\"]\n\tclean = \(s.probeFilter("latin"))\n".utf8))
+        try handle.close()
+        try s.touch(dir.appending(path: "a.txt"), secondsAgo: 100)
+        _ = try? s.fixture.git(["status"], in: dir)
+        try #require(try s.fired() == ["latin"])  // the attack works on plain git
+        try s.touch(dir.appending(path: "a.txt"), secondsAgo: 200)
+
+        let client = GitClient(runner: LocaleRunner(locale: locale), git: s.fixture.gitURL)
+        await #expect(throws: GitOutputError.notUTF8) {
+            _ = try await client.facts(
+                for: try await s.entry(for: dir), commonGitDir: s.fixture.commonGitDir, baseRef: "origin/main",
+                localBaseBranch: "main")
+        }
+
+        #expect(try s.fired() == [])
+    }
+
+    @Test func gitlinkPathThatIsNotUTF8FailsClosed() async throws {
+        let s = try HardeningSetup()
+        defer { s.cleanup() }
+        let dir = try s.fixture.addWorktree(branch: "ft-latin-link")
+        let sha = try s.fixture.git(["rev-parse", "HEAD"], in: dir)
+        // Process arguments are Strings: the raw byte goes in through the index on stdin.
+        let shell = Process()
+        shell.executableURL = URL(filePath: "/bin/sh")
+        shell.arguments = [
+            "-c", "printf '160000 %s\\t\\377lib\\0' \"$1\" | \"$2\" update-index -z --index-info", "sh", sha,
+            s.fixture.gitURL.path(percentEncoded: false),
+        ]
+        shell.currentDirectoryURL = dir
+        shell.environment = ProcessInfo.processInfo.environment.merging(GitFixture.isolatedEnv) { _, new in new }
+        try shell.run()
+        shell.waitUntilExit()
+        try #require(shell.terminationStatus == 0)
+        try #require(try s.fixture.git(["ls-files", "--stage"], in: dir).contains("160000"))
+
+        await #expect(throws: GitOutputError.notUTF8) { _ = try await s.facts(dir) }
     }
 }

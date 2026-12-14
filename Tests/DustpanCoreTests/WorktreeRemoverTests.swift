@@ -50,7 +50,8 @@ private struct NoPinNameRunner: CommandRunning {
     let inner = ProcessRunner()
     func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws -> ProcessResult {
         let refused = ProcessResult(status: 1, stdout: Data(), stderr: Data())
-        if args.contains("--get-regexp") { return refused }  // no filter or hook names: keeps 2000 calls quick
+        // No filter or hook names: keeps the 2000 calls quick.
+        if args.contains("--list") { return ProcessResult(status: 0, stdout: Data(), stderr: Data()) }
         if args.contains("update-ref") { return refused }
         if args.contains("rev-parse") && args.contains(where: { $0.hasPrefix("refs/dustpan/kept/") }) {
             return refused
