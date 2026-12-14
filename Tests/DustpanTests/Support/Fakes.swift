@@ -1,5 +1,4 @@
 import Foundation
-import Testing
 
 @testable import Dustpan
 @testable import DustpanCore
@@ -9,27 +8,21 @@ import Testing
 actor FakeScanner: WorktreeScanning {
     private var reports: [WorktreeScanReport]
     private(set) var calls: [[URL]] = []
-    private var holdNext = false
-    private var gate: CheckedContinuation<Void, Never>?
+    private let hold = Hold()
 
     init(_ reports: WorktreeScanReport...) { self.reports = reports }
 
     var callCount: Int { calls.count }
-    var isHeld: Bool { gate != nil }
 
-    func holdNextScan() { holdNext = true }
-    func release() {
-        gate?.resume()
-        gate = nil
-    }
+    func holdNextScan() async { await hold.arm() }
+    /// Returns once a scan is waiting in the held state.
+    func waitUntilHeld() async { await hold.waitUntilHeld() }
+    func release() async { await hold.release() }
     func enqueue(_ report: WorktreeScanReport) { reports.append(report) }
 
     func scan(roots: [URL]) async -> WorktreeScanReport {
         calls.append(roots)
-        if holdNext {
-            holdNext = false
-            await withCheckedContinuation { gate = $0 }
-        }
+        await hold.passOrWait()
         return reports.count > 1 ? reports.removeFirst() : reports[0]
     }
 }
@@ -43,27 +36,50 @@ actor FakeCleaner: WorktreeCleaning {
     }
 
     private(set) var calls: [Call] = []
-    private var answer: (@Sendable ([WorktreeItem]) -> CleanupReport)?
-    private var holdNext = false
-    private var gate: CheckedContinuation<Void, Never>?
+    private let answer: (@Sendable ([WorktreeItem]) -> CleanupReport)?
+    private let hold = Hold()
 
     init(answer: (@Sendable ([WorktreeItem]) -> CleanupReport)? = nil) { self.answer = answer }
 
-    var isHeld: Bool { gate != nil }
-
-    func holdNextClean() { holdNext = true }
-    func release() {
-        gate?.resume()
-        gate = nil
-    }
+    func holdNextClean() async { await hold.arm() }
+    /// Returns once a cleanup is waiting in the held state.
+    func waitUntilHeld() async { await hold.waitUntilHeld() }
+    func release() async { await hold.release() }
 
     func clean(_ items: [WorktreeItem], confirmed: Set<URL>, freeBytes: Int64) async -> CleanupReport {
         calls.append(Call(items: items, confirmed: confirmed, freeBytes: freeBytes))
-        if holdNext {
-            holdNext = false
-            await withCheckedContinuation { gate = $0 }
-        }
+        await hold.passOrWait()
         return answer?(items) ?? Fixture.removedAll(items)
+    }
+}
+
+/// Holds the next call until released, and tells a waiting test when that call has arrived. Event-driven: no
+/// polling and no wall-clock bound (the suites carry a time limit in case a call never comes).
+actor Hold {
+    private var armed = false
+    private var held: CheckedContinuation<Void, Never>?
+    private var watchers: [CheckedContinuation<Void, Never>] = []
+
+    func arm() { armed = true }
+
+    func passOrWait() async {
+        guard armed else { return }
+        armed = false
+        await withCheckedContinuation { continuation in
+            held = continuation
+            watchers.forEach { $0.resume() }
+            watchers = []
+        }
+    }
+
+    func waitUntilHeld() async {
+        if held != nil { return }
+        await withCheckedContinuation { watchers.append($0) }
+    }
+
+    func release() {
+        held?.resume()
+        held = nil
     }
 }
 
@@ -78,17 +94,4 @@ actor FakeCleaner: WorktreeCleaning {
         reads += 1
         return readings.count > 1 ? readings.removeFirst() : readings[0]
     }
-}
-
-/// Polls until `condition` holds; records an issue after `seconds`.
-@MainActor func waitUntil(
-    _ what: String, seconds: Double = 5, sourceLocation: SourceLocation = #_sourceLocation,
-    _ condition: () async -> Bool
-) async {
-    let deadline = Date().addingTimeInterval(seconds)
-    while Date() < deadline {
-        if await condition() { return }
-        try? await Task.sleep(for: .milliseconds(2))
-    }
-    Issue.record("timed out waiting until \(what)", sourceLocation: sourceLocation)
 }

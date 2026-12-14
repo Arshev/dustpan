@@ -26,7 +26,7 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
     return (model, scanner)
 }
 
-@MainActor @Suite struct AppModelTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct AppModelTests {
     // MARK: Start and scan
 
     @Test func initialStateIsIdleAndEmpty() async {
@@ -101,7 +101,7 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         await scanner.holdNextScan()
         let model = makeModel(scanner)
         let first = Task { await model.scan() }
-        await waitUntil("the scan is held") { await scanner.isHeld }
+        await scanner.waitUntilHeld()
         #expect(model.phase == .scanning)
 
         await model.scan()
@@ -132,7 +132,7 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         await model.scan()
         await scanner.holdNextScan()
         let rescan = Task { await model.scan() }
-        await waitUntil("the rescan is held") { await scanner.isHeld }
+        await scanner.waitUntilHeld()
 
         let before = model.selection
         model.toggle(Fixture.fresh.id)
@@ -148,7 +148,7 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         let (model, _) = await scannedModel(cleaner: cleaner)
         await cleaner.holdNextClean()
         let clean = Task { await model.clean() }
-        await waitUntil("the cleanup is held") { await cleaner.isHeld }
+        await cleaner.waitUntilHeld()
         #expect(model.phase == .cleaning)
 
         let before = model.selection
@@ -206,7 +206,7 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         let (model, scanner) = await scannedModel(cleaner: cleaner)
         await cleaner.holdNextClean()
         let first = Task { await model.clean() }
-        await waitUntil("the cleanup is held") { await cleaner.isHeld }
+        await cleaner.waitUntilHeld()
 
         await model.clean()
         await model.scan()
@@ -224,7 +224,7 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         let (model, scanner) = await scannedModel(cleaner: cleaner)
         await scanner.holdNextScan()
         let rescan = Task { await model.scan() }
-        await waitUntil("the rescan is held") { await scanner.isHeld }
+        await scanner.waitUntilHeld()
         #expect(!model.selection.isEmpty)
 
         await model.clean()
@@ -328,7 +328,7 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         await cleaner.holdNextClean()
 
         let first = Task { await model.confirmClean() }
-        await waitUntil("the cleanup is held") { await cleaner.isHeld }
+        await cleaner.waitUntilHeld()
         await model.confirmClean()
         await cleaner.release()
         await first.value
