@@ -22,6 +22,14 @@ public struct WorktreeFacts: Equatable, Sendable {
     public var unpushedCommits: [CommitSummary]
     public var lastActivity: Date
     public var remoteRefsFetchedAt: Date?
+    /// Canonical paths of directories below the worktree that hold their own `.git` (clones, worktrees of
+    /// other repositories, submodules): `git status` of this tree does not see their work.
+    public var nestedRepos: [String] = []
+}
+
+public enum FactsError: Error, Equatable {
+    /// A folder inside the worktree could not be listed, so other repositories in it cannot be ruled out.
+    case unreadableDirectory(String)
 }
 
 extension GitClient {
@@ -53,6 +61,11 @@ extension GitClient {
         facts.unpushedCommits = try await unpushed
         facts.lastActivity = try await activity
         facts.detachedCommitReachable = try await reachable
+        let root = canonicalURL(entry.path) ?? entry.path
+        guard let nested = nestedRepositories(in: root) else {
+            throw FactsError.unreadableDirectory(root.path(percentEncoded: false))
+        }
+        facts.nestedRepos = nested
         return facts
     }
 

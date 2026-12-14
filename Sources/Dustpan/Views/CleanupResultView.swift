@@ -89,6 +89,11 @@ struct CleanupResultView: View {
             if let ref = outcome.keptRef {
                 line("bookmark", Text("Commits kept in \(ref)", bundle: .module))
             }
+            if !outcome.nestedRepos.isEmpty {
+                line(
+                    "shippingbox",
+                    Text("Other repositories inside \(title) went to the Trash with it", bundle: .module))
+            }
             ForEach(Array(outcome.problems.enumerated()), id: \.offset) { _, problem in
                 line(
                     "exclamationmark.triangle", Text("Problem after removing \(title): \(problem)", bundle: .module),
@@ -114,6 +119,7 @@ struct CleanupResultView: View {
         case .refused: String(localized: "refused: not the selected worktree's own files", bundle: .module)
         case .notDeletable: String(localized: "it can no longer be removed", bundle: .module)
         case .changedSinceConfirmation: String(localized: "Changed since you confirmed — scan again", bundle: .module)
+        case .unreadable: String(localized: "a folder inside could not be read", bundle: .module)
         case .gitNotFound: String(localized: "git not found", bundle: .module)
         case .gitFailed(let detail?): detail
         case .gitFailed(nil): String(localized: "git reported an error", bundle: .module)

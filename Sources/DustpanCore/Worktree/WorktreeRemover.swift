@@ -27,20 +27,26 @@ public enum RemovalError: Error, Equatable {
 public struct UnsavedSnapshot: Equatable, Sendable {
     public var dirtyFiles: Set<String>
     public var unpushedShas: Set<String>
+    /// Canonical paths of the other repositories inside the tree.
+    public var nestedRepos: Set<String>
 
-    public init(dirtyFiles: Set<String>, unpushedShas: Set<String>) {
+    public init(dirtyFiles: Set<String>, unpushedShas: Set<String>, nestedRepos: Set<String> = []) {
         self.dirtyFiles = dirtyFiles
         self.unpushedShas = unpushedShas
+        self.nestedRepos = nestedRepos
     }
 
     public init(_ facts: WorktreeFacts) {
-        self.init(dirtyFiles: Set(facts.dirtyFiles), unpushedShas: Set(facts.unpushedCommits.map(\.sha)))
+        self.init(
+            dirtyFiles: Set(facts.dirtyFiles), unpushedShas: Set(facts.unpushedCommits.map(\.sha)),
+            nestedRepos: Set(facts.nestedRepos))
     }
 
-    /// True when `facts` hold a dirty file or an unpushed commit that is not in this snapshot.
+    /// True when `facts` hold a dirty file, an unpushed commit or a nested repository not in this snapshot.
     func isExceeded(by facts: WorktreeFacts) -> Bool {
         !Set(facts.dirtyFiles).isSubset(of: dirtyFiles)
             || !Set(facts.unpushedCommits.map(\.sha)).isSubset(of: unpushedShas)
+            || !Set(facts.nestedRepos).isSubset(of: nestedRepos)
     }
 }
 
@@ -53,6 +59,8 @@ public struct RemovalOutcome: Equatable, Sendable {
     public var keptRef: String?
     /// Failures after the directory was trashed; the removal itself still happened.
     public var problems: [String]
+    /// Canonical paths of the other repositories that went to the Trash inside the directory.
+    public var nestedRepos: [String] = []
 
     public init(
         trashedTo: URL? = nil, pruned: Bool = false, branchDeleted: String? = nil, branchKept: String? = nil,
@@ -141,6 +149,7 @@ public struct WorktreeRemover: Sendable {
         }
         if verdict.action == .trashAndPrune {
             outcome.trashedTo = try trash.trash(target)
+            outcome.nestedRepos = facts.nestedRepos
         }
 
         // From here the directory is gone: report failures instead of throwing.
@@ -204,7 +213,7 @@ public struct WorktreeRemover: Sendable {
         guard let target = canonicalURL(dir) else { throw RemovalError.outsideObject }
         let home = resolved(FileManager.default.homeDirectoryForCurrentUser)
         guard isOutsideProtectedObjects(target, main: nil, commonGitDir: nil, home: home),
-            !hasLiveGitLink(target), !containsNestedGit(target)
+            !hasLiveGitLink(target), nestedRepositories(in: target, skipping: []) == []
         else { throw RemovalError.outsideObject }
         // Re-probe right before acting; a failed probe counts as in use.
         let busy = (try? await usage.pathsInUse()).map { isInUse(target, inUse: $0) } ?? true
@@ -298,22 +307,6 @@ private func missingRecord(of path: URL, common: URL) throws -> URL {
     }
     guard matches.count == 1, let record = matches.first else { throw RemovalError.outsideObject }
     return record
-}
-
-/// True when any `.git` entry lies below `dir` (depth 4, symlinks not followed); unreadable counts as yes.
-private func containsNestedGit(_ dir: URL, depth: Int = 0) -> Bool {
-    let fm = FileManager.default
-    guard let names = try? fm.contentsOfDirectory(atPath: dir.path(percentEncoded: false)) else { return true }
-    for name in names {
-        let child = dir.appending(path: name, directoryHint: .notDirectory)
-        if depth > 0 && name == ".git" { return true }
-        guard depth < 4,
-            let type = try? fm.attributesOfItem(atPath: child.path(percentEncoded: false))[.type] as? FileAttributeType,
-            type == .typeDirectory
-        else { continue }
-        if containsNestedGit(child, depth: depth + 1) { return true }
-    }
-    return false
 }
 
 /// An absolute path as is; a relative one (`worktree.useRelativePaths`) resolved lexically against `base`.

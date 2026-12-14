@@ -241,5 +241,36 @@ struct WorktreeFactsTests {
         }
     }
 
+    @Test func nestedRepositoriesAreFoundBoundedAndCanonical() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let wt = try fixture.addWorktree(branch: "ft-115")
+        let fm = FileManager.default
+        func mk(_ rel: String) throws { try fm.createDirectory(at: wt.appending(path: rel), withIntermediateDirectories: true) }
+        try mk("a/clone/.git")  // a nested clone
+        try mk("b")
+        try "gitdir: ../../.git/modules/sub\n".write(to: wt.appending(path: "b/.git"), atomically: true, encoding: .utf8)
+        try mk("a/clone/deeper/.git")  // inside a reported repo: not walked again
+        try mk("node_modules/pkg/.git")  // skipped folder
+        try mk("1/2/3/4/.git")  // depth 4: found
+        try mk("x/2/3/4/5/.git")  // below the bound
+        try fm.createSymbolicLink(at: wt.appending(path: "link"), withDestinationURL: fixture.repo)  // not followed
+        let excludeFile = fixture.commonGitDir.appending(path: "info/exclude")
+        try "a/\nb/\nnode_modules/\n1/\nx/\nlink\n".write(to: excludeFile, atomically: true, encoding: .utf8)
+
+        let result = try await facts(fixture, branch: "ft-115")
+
+        let root = try #require(canonicalURL(wt)).path(percentEncoded: false)
+        #expect(result.nestedRepos == [root + "/1/2/3/4", root + "/a/clone", root + "/b"])
+        #expect(result.dirtyFiles.isEmpty)
+    }
+
+    @Test func treeWithoutNestedRepositoriesReportsNone() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        try fixture.addWorktree(branch: "ft-116")
+        #expect(try await facts(fixture, branch: "ft-116").nestedRepos.isEmpty)
+    }
+
     private func at(_ url: URL) -> String { url.path(percentEncoded: false) }
 }

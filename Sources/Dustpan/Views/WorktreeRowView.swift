@@ -73,6 +73,7 @@ private struct BadgeView: View {
         case .locked: Text("locked", bundle: .module)
         case .missingDirectory: Text("directory missing", bundle: .module)
         case .unknownToGit: Text("unknown to git", bundle: .module)
+        case .containsRepos: Text("other repositories inside", bundle: .module)
         }
     }
 }
@@ -104,16 +105,17 @@ extension WorktreeBadge {
     fileprivate var rank: Int {
         switch self {
         case .unsavedWork: 0
-        case .inUse: 1
-        case .locked: 2
-        case .missingDirectory: 3
-        case .unknownToGit: 4
-        case .merged: 5
-        case .prMerged: 6
-        case .prClosed: 7
-        case .prOpen: 8
-        case .stale: 9
-        case .detached: 10
+        case .containsRepos: 1
+        case .inUse: 2
+        case .locked: 3
+        case .missingDirectory: 4
+        case .unknownToGit: 5
+        case .merged: 6
+        case .prMerged: 7
+        case .prClosed: 8
+        case .prOpen: 9
+        case .stale: 10
+        case .detached: 11
         }
     }
 
@@ -130,12 +132,13 @@ extension WorktreeBadge {
         case .locked: "lock.fill"
         case .missingDirectory: "folder.badge.questionmark"
         case .unknownToGit: "questionmark.folder"
+        case .containsRepos: "shippingbox"
         }
     }
 
     fileprivate var tone: BadgeTone {
         switch self {
-        case .unsavedWork: .warning
+        case .unsavedWork, .containsRepos: .warning
         case .inUse, .locked: .busy
         case .missingDirectory, .unknownToGit: .absent
         case .merged, .prMerged, .prClosed, .prOpen, .stale, .detached: .neutral

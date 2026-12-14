@@ -32,10 +32,10 @@ private struct Setup {
         client = GitClient(runner: runner, git: fixture.gitURL)
     }
 
-    func remover(usage: Set<String> = []) -> WorktreeRemover {
+    func remover(usage: Set<String> = [], now: Date = Date()) -> WorktreeRemover {
         WorktreeRemover(
             git: client, usage: FixedUsage(paths: usage), trash: trash, policy: WorktreePolicy(),
-            now: { Date() })
+            now: { now })
     }
 
     func entry(for dir: URL) async throws -> GitWorktreeEntry {
@@ -46,12 +46,27 @@ private struct Setup {
 
     func remove(
         _ dir: URL, usage: Set<String> = [], pr: PRState? = nil, confirmed: Bool = false,
-        shownUnsaved: UnsavedSnapshot? = nil
+        shownUnsaved: UnsavedSnapshot? = nil, now: Date = Date()
     ) async throws -> RemovalOutcome {
         let e = try await entry(for: dir)
-        return try await remover(usage: usage).remove(
+        return try await remover(usage: usage, now: now).remove(
             e, commonGitDir: fixture.commonGitDir, baseRef: "origin/main", localBaseBranch: "main", pr: pr,
             confirmed: confirmed, shownUnsaved: shownUnsaved)
+    }
+
+    func facts(_ dir: URL) async throws -> WorktreeFacts {
+        try await client.facts(
+            for: try await entry(for: dir), commonGitDir: fixture.commonGitDir, baseRef: "origin/main",
+            localBaseBranch: "main")
+    }
+
+    /// Hides `pattern` from the outer repository's `git status` (as a gitignored folder would be).
+    func exclude(_ pattern: String) throws {
+        let file = fixture.commonGitDir.appending(path: "info/exclude")
+        try FileManager.default.createDirectory(
+            at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let old = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+        try (old + pattern + "\n").write(to: file, atomically: true, encoding: .utf8)
     }
 
     func listed() throws -> String { try fixture.git(["worktree", "list", "--porcelain"], in: fixture.repo) }
@@ -484,5 +499,103 @@ private struct Setup {
         #expect(outcome.pruned)
         #expect(outcome.trashedTo == nil)
         #expect(try !s.listed().contains("feature-relgone"))
+    }
+
+    // MARK: - Other repositories inside the tree
+
+    private static let monthLater = Date().addingTimeInterval(30 * 86_400)
+
+    /// A clean worktree (idle a month by the remover's clock) holding a gitignored clone with an unpushed commit.
+    private func treeWithNestedClone(_ s: Setup, _ branch: String) throws -> (dir: URL, inner: URL) {
+        let dir = try s.fixture.addWorktree(branch: branch)
+        let inner = dir.appending(path: "libs/inner", directoryHint: .isDirectory)
+        try s.fixture.git(["clone", s.fixture.remote.path, inner.path], in: s.fixture.root)
+        try s.fixture.git(["config", "user.name", "Fixture"], in: inner)
+        try s.fixture.git(["config", "user.email", "fixture@example.com"], in: inner)
+        try s.fixture.git(["config", "commit.gpgsign", "false"], in: inner)
+        try s.fixture.commit(in: inner, file: "only-here.txt", message: "unpushed in the nested clone")
+        try s.exclude("libs/")
+        return (dir, inner)
+    }
+
+    /// A clean worktree holding a worktree of another repository, with an uncommitted file in it.
+    private func treeWithForeignWorktree(_ s: Setup, _ branch: String) throws -> (dir: URL, inner: URL) {
+        let dir = try s.fixture.addWorktree(branch: branch)
+        let other = s.fixture.root.appending(path: "other", directoryHint: .isDirectory)
+        try s.fixture.git(["init", "--initial-branch=main", other.path], in: s.fixture.root)
+        try s.fixture.git(["config", "user.name", "Fixture"], in: other)
+        try s.fixture.git(["config", "user.email", "fixture@example.com"], in: other)
+        try s.fixture.git(["config", "commit.gpgsign", "false"], in: other)
+        try s.fixture.commit(in: other, file: "o.txt", message: "other initial")
+        let inner = dir.appending(path: "libs/foreign", directoryHint: .isDirectory)
+        try s.fixture.git(["worktree", "add", "-b", "ft-foreign", inner.path, "main"], in: other)
+        try "unsaved".write(to: inner.appending(path: "draft.txt"), atomically: true, encoding: .utf8)
+        try s.exclude("libs/")
+        return (dir, inner)
+    }
+
+    private func expectRefusedUntouched(_ s: Setup, dir: URL, inner: URL, marker: String) async throws {
+        let facts = try await s.facts(dir)
+        #expect(facts.dirtyFiles.isEmpty)
+        #expect(facts.unpushedCommits.isEmpty)
+        #expect(facts.nestedRepos == [try #require(canonicalURL(inner)).path(percentEncoded: false)])
+        let verdict = evaluate(facts, pr: nil, inUse: false, now: Self.monthLater, policy: WorktreePolicy())
+        #expect(verdict.badges.contains(.containsRepos))
+        #expect(verdict.badges.contains { if case .stale = $0 { true } else { false } })
+        #expect(!verdict.preselected)
+        #expect(verdict.requiresConfirmation)
+
+        await #expect(throws: RemovalError.confirmationRequired) {
+            _ = try await s.remove(dir, now: Self.monthLater)
+        }
+        #expect(FileManager.default.fileExists(atPath: inner.appending(path: marker).path))
+        #expect(FileManager.default.fileExists(atPath: inner.appending(path: ".git").path))
+        #expect(s.trash.trashedOriginals.isEmpty)
+        #expect(try s.listed().contains(dir.lastPathComponent))
+    }
+
+    @Test func nestedCloneWithUnpushedCommitIsNotPreselectedNorRemovedUnconfirmed() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let (dir, inner) = try treeWithNestedClone(s, "feature/nest")
+        try await expectRefusedUntouched(s, dir: dir, inner: inner, marker: "only-here.txt")
+    }
+
+    @Test func nestedForeignWorktreeWithDirtyFileIsNotPreselectedNorRemovedUnconfirmed() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let (dir, inner) = try treeWithForeignWorktree(s, "feature/foreign")
+        try await expectRefusedUntouched(s, dir: dir, inner: inner, marker: "draft.txt")
+    }
+
+    @Test func confirmedNestedReposMatchingWhatWasShownAreRemovedAndReported() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let (dir, _) = try treeWithNestedClone(s, "feature/nest-ok")
+        let root = try #require(canonicalURL(dir)).path(percentEncoded: false)
+        let shown = UnsavedSnapshot(try await s.facts(dir))
+
+        let outcome = try await s.remove(dir, confirmed: true, shownUnsaved: shown, now: Self.monthLater)
+
+        let trashed = try #require(outcome.trashedTo)
+        #expect(outcome.nestedRepos == [root + "/libs/inner"])
+        #expect(!FileManager.default.fileExists(atPath: dir.path))
+        #expect(FileManager.default.fileExists(atPath: trashed.appending(path: "libs/inner/only-here.txt").path))
+    }
+
+    @Test func confirmationIsRefusedWhenANestedRepoAppearedSinceShown() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let (dir, inner) = try treeWithNestedClone(s, "feature/nest-grew")
+        let shown = UnsavedSnapshot(try await s.facts(dir))
+        let late = dir.appending(path: "libs/late", directoryHint: .isDirectory)
+        try s.fixture.git(["init", late.path], in: s.fixture.root)
+
+        await #expect(throws: RemovalError.changedSinceConfirmation) {
+            _ = try await s.remove(dir, confirmed: true, shownUnsaved: shown, now: Self.monthLater)
+        }
+        #expect(FileManager.default.fileExists(atPath: inner.appending(path: "only-here.txt").path))
+        #expect(FileManager.default.fileExists(atPath: late.path))
+        #expect(s.trash.trashedOriginals.isEmpty)
     }
 }

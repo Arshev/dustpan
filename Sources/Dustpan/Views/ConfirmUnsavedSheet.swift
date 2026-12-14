@@ -10,12 +10,14 @@ struct ConfirmUnsavedSheet: View {
 
     private static let shownLimit = 20
 
-    private enum Reason { case unsaved, unknownToGit, keptCommits }
+    private enum Reason { case unsaved, nestedRepos, unknownToGit, keptCommits }
 
-    /// Why an item asks for confirmation; unsaved work outweighs a detached commit to keep.
+    /// Why an item asks for confirmation; unsaved work outweighs other repositories inside, which outweigh a
+    /// detached commit to keep.
     private static func reason(_ item: WorktreeItem) -> Reason {
         guard case .registered(let facts, _, _) = item.kind else { return .unknownToGit }
-        return facts.dirtyFiles.isEmpty && facts.unpushedCommits.isEmpty ? .keptCommits : .unsaved
+        if !facts.dirtyFiles.isEmpty || !facts.unpushedCommits.isEmpty { return .unsaved }
+        return facts.nestedRepos.isEmpty ? .keptCommits : .nestedRepos
     }
 
     /// The title follows what the sheet lists; a mix gets a neutral one.
@@ -26,6 +28,7 @@ struct ConfirmUnsavedSheet: View {
         }
         switch only {
         case .unsaved: return Text("These worktrees have unsaved work", bundle: .module)
+        case .nestedRepos: return Text("Other repositories are inside these worktrees", bundle: .module)
         case .unknownToGit: return Text("git does not know these folders", bundle: .module)
         case .keptCommits: return Text("The commits of these worktrees will be kept", bundle: .module)
         }
@@ -99,12 +102,29 @@ private struct ItemDetails: View {
                     section(
                         Text("Commits not on the server", bundle: .module),
                         lines: facts.unpushedCommits.map { "\($0.sha.prefix(7)) \($0.subject)" })
+                    if facts.entry.branch != nil {
+                        note(
+                            "arrow.triangle.branch",
+                            Text("The branch and these commits stay in the repository", bundle: .module))
+                    }
+                }
+                if !facts.nestedRepos.isEmpty {
+                    section(
+                        Text("Other repositories inside — moved to the Trash with it", bundle: .module),
+                        lines: facts.nestedRepos.map(relativeToItem))
                 }
                 if facts.entry.isDetached && !facts.detachedCommitReachable {
                     note("bookmark", Text("Its commits will be kept in a git reference", bundle: .module))
                 }
             }
         }
+    }
+
+    /// `path` relative to the worktree folder; the full path when it is not inside.
+    private func relativeToItem(_ path: String) -> String {
+        let root = item.id.path(percentEncoded: false)
+        let prefix = root.hasSuffix("/") ? root : root + "/"
+        return path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : path
     }
 
     private func section(_ heading: Text, lines: [String]) -> some View {

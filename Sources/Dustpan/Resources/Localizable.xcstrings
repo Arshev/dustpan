@@ -167,6 +167,16 @@
         }
       }
     },
+    "a folder inside could not be read": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "не удалось прочитать папку внутри"
+          }
+        }
+      }
+    },
     "a running program is using the folder": {
       "localizations": {
         "ru": {
@@ -591,6 +601,46 @@
         }
       }
     },
+    "Other repositories are inside these worktrees": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Внутри этих деревьев есть другие репозитории"
+          }
+        }
+      }
+    },
+    "other repositories inside": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "внутри другие репозитории"
+          }
+        }
+      }
+    },
+    "Other repositories inside %@ went to the Trash with it": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Другие репозитории внутри %@ ушли в Корзину вместе с ним"
+          }
+        }
+      }
+    },
+    "Other repositories inside — moved to the Trash with it": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Внутри другие репозитории — уйдут в Корзину вместе с ним"
+          }
+        }
+      }
+    },
     "PR closed": {
       "localizations": {
         "ru": {
@@ -749,6 +799,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Настройки"
+          }
+        }
+      }
+    },
+    "The branch and these commits stay in the repository": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ветка и эти коммиты останутся в репозитории"
           }
         }
       }

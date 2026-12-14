@@ -5,6 +5,8 @@ public enum PRState: String, Sendable, Codable { case open, merged, closed }
 public enum WorktreeBadge: Hashable, Sendable {
     case merged, prMerged, prClosed, prOpen, stale(days: Int), unsavedWork, inUse, detached, locked
     case missingDirectory, unknownToGit
+    /// Other repositories live inside the tree and would go to the Trash with it.
+    case containsRepos
 }
 
 public enum WorktreeAction: Equatable, Sendable { case trashAndPrune, pruneOnly, trashOnly, none }
@@ -66,11 +68,14 @@ public func evaluate(
     let idleDays = Int(now.timeIntervalSince(f.lastActivity) / 86_400)
     let stale = idleDays >= policy.staleAfterDays
     let unreachable = entry.isDetached && !f.detachedCommitReachable
+    // Their unsaved work and unpushed commits are invisible to this tree's git: never chosen silently.
+    let holdsRepos = !f.nestedRepos.isEmpty
 
     if unsaved { badges.insert(.unsavedWork) }
     if merged { badges.insert(.merged) }
     if stale { badges.insert(.stale(days: idleDays)) }
     if entry.isDetached { badges.insert(.detached) }
+    if holdsRepos { badges.insert(.containsRepos) }
     switch pr {
     case .merged: badges.insert(.prMerged)
     case .closed: badges.insert(.prClosed)
@@ -81,13 +86,14 @@ public func evaluate(
     if blocked {
         return WorktreeVerdict(badges: badges, preselected: false, action: .none)
     }
-    let preselected = !unsaved && !unreachable && (merged || pr == .merged || pr == .closed || stale)
+    let preselected =
+        !unsaved && !unreachable && !holdsRepos && (merged || pr == .merged || pr == .closed || stale)
     let deletesBranch =
         entry.branch != nil && !f.isOnBaseBranch && (merged || pr == .merged)
         && f.unpushedCommits.isEmpty
     return WorktreeVerdict(
         badges: badges, preselected: preselected, action: .trashAndPrune,
-        requiresConfirmation: unsaved || unreachable, deletesBranch: deletesBranch)
+        requiresConfirmation: unsaved || unreachable || holdsRepos, deletesBranch: deletesBranch)
 }
 
 /// A directory git does not know about: only the Trash action, always confirmed.

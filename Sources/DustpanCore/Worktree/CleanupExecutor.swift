@@ -12,6 +12,8 @@ public enum CleanupFailure: Equatable, Sendable {
     case notDeletable
     /// The worktree gained unsaved work after the user confirmed what was shown.
     case changedSinceConfirmation
+    /// A folder inside the worktree could not be read, so repositories in it could not be ruled out.
+    case unreadable
     /// The git executable could not be run.
     case gitNotFound
     /// git exited with an error before the directory moved: its first stderr line, nil when it printed none.
@@ -101,6 +103,7 @@ public struct CleanupExecutor: Sendable {
         case RemovalError.confirmationRequired: .notConfirmed
         case RemovalError.outsideObject: .refused
         case RemovalError.changedSinceConfirmation: .changedSinceConfirmation
+        case FactsError.unreadableDirectory: .unreadable
         case ProcessError.toolNotFound: .gitNotFound
         case ProcessError.nonZeroExit(_, let stderr):
             .gitFailed(stderr.split(whereSeparator: \.isNewline).first.map(String.init))

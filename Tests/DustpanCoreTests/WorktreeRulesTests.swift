@@ -9,7 +9,7 @@ private func facts(
     daysAgo: Double = 0, branch: String? = "feature-x", upstream: Bool = false, merged: Bool = false,
     dirty: [String] = [], unpushed: Int = 0, detached: Bool = false, reachable: Bool = true,
     locked: Bool = false, prunable: Bool = false, main: Bool = false, bare: Bool = false,
-    onBase: Bool = false, lastActivity: Date? = nil
+    onBase: Bool = false, lastActivity: Date? = nil, nested: [String] = []
 ) -> WorktreeFacts {
     WorktreeFacts(
         entry: GitWorktreeEntry(
@@ -23,7 +23,7 @@ private func facts(
         dirtyFiles: dirty,
         unpushedCommits: (0..<unpushed).map { CommitSummary(sha: "sha\($0)", subject: "wip \($0)") },
         lastActivity: lastActivity ?? now.addingTimeInterval(-daysAgo * 86_400),
-        remoteRefsFetchedAt: nil)
+        remoteRefsFetchedAt: nil, nestedRepos: nested)
 }
 
 private struct Case: Sendable, CustomTestStringConvertible {
@@ -129,6 +129,14 @@ private let cases: [Case] = [
     Case(
         name: "future lastActivity is never stale", facts: facts(daysAgo: -3), preselected: false,
         badges: []),
+    Case(
+        name: "other repositories inside a merged, idle tree: never preselected, confirmed",
+        facts: facts(daysAgo: 30, upstream: true, merged: true, nested: ["/tmp/dustpan-rules/feature-x/lib"]),
+        pr: .merged, preselected: false, action: .trashAndPrune, confirmation: true, deletesBranch: true,
+        has: [.containsRepos, .merged, .stale(days: 30)]),
+    Case(
+        name: "no other repositories inside: no badge", facts: facts(daysAgo: 30), preselected: true,
+        confirmation: false, lacks: [.containsRepos]),
     Case(
         name: "detached has no branch to delete", facts: facts(daysAgo: 30, detached: true), pr: .merged,
         deletesBranch: false),
