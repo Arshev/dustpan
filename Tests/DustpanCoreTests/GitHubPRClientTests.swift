@@ -35,22 +35,49 @@ private let gh = URL(fileURLWithPath: "/opt/homebrew/bin/gh")
 private let repo = URL(fileURLWithPath: "/tmp/synthetic-repo")
 
 @Suite struct GitHubPRClientTests {
-    @Test func parsePicksOpenOverMergedOverClosed() throws {
-        let json = """
-            [{"headRefName":"feature/x","state":"MERGED"},
-             {"headRefName":"ft-101","state":"CLOSED"},
-             {"headRefName":"ft-101","state":"OPEN"}]
-            """
-        let parsed = try parsePRList(Data(json.utf8))
-        #expect(parsed == ["feature/x": .merged, "ft-101": .open])
+    private func pr(_ b: String, _ st: String, _ oid: String, cross: Bool = false) -> String {
+        #"{"headRefName":"\#(b)","state":"\#(st)","headRefOid":"\#(oid)","isCrossRepository":\#(cross)}"#
     }
 
-    @Test func mergedBeatsClosedRegardlessOfOrder() throws {
-        let json = """
-            [{"headRefName":"b","state":"MERGED"},{"headRefName":"b","state":"CLOSED"},
-             {"headRefName":"c","state":"CLOSED"},{"headRefName":"c","state":"MERGED"}]
-            """
-        #expect(try parsePRList(Data(json.utf8)) == ["b": .merged, "c": .merged])
+    @Test func parsePicksOpenOverMergedOverClosed() throws {
+        let json = "[" + [pr("feature/x", "MERGED", "a1"), pr("ft-101", "CLOSED", "b1"),
+                          pr("ft-101", "OPEN", "b2")].joined(separator: ",") + "]"
+        let parsed = try parsePRList(Data(json.utf8))
+        #expect(
+            parsed == [
+                "feature/x": PullRequestInfo(state: .merged, headOid: "a1"),
+                "ft-101": PullRequestInfo(state: .open, headOid: "b2"),
+            ])
+    }
+
+    @Test func reusedBranchMergedThenOpenGivesOpen() throws {
+        let json = "[" + [pr("ft-1", "MERGED", "m1"), pr("ft-1", "OPEN", "o1")]
+            .joined(separator: ",") + "]"
+        #expect(
+            try parsePRList(Data(json.utf8)) == [
+                "ft-1": PullRequestInfo(state: .open, headOid: "o1")
+            ])
+    }
+
+    @Test func tieKeepsFirstInGhOrder() throws {
+        let json = "[" + [pr("b", "MERGED", "new"), pr("b", "MERGED", "old"),
+                          pr("c", "CLOSED", "x1"), pr("c", "MERGED", "x2")]
+            .joined(separator: ",") + "]"
+        #expect(
+            try parsePRList(Data(json.utf8)) == [
+                "b": PullRequestInfo(state: .merged, headOid: "new"),
+                "c": PullRequestInfo(state: .merged, headOid: "x2"),
+            ])
+    }
+
+    @Test func crossRepositoryPRIsIgnored() throws {
+        let json = "[" + [pr("main", "MERGED", "f1", cross: true),
+                          pr("fix", "CLOSED", "f2", cross: true),
+                          pr("ft-2", "OPEN", "k1")].joined(separator: ",") + "]"
+        #expect(
+            try parsePRList(Data(json.utf8)) == [
+                "ft-2": PullRequestInfo(state: .open, headOid: "k1")
+            ])
     }
 
     @Test func emptyArrayGivesEmptyMap() throws {
@@ -58,8 +85,9 @@ private let repo = URL(fileURLWithPath: "/tmp/synthetic-repo")
     }
 
     @Test func unknownStateIsSkipped() throws {
-        let json = #"[{"headRefName":"a","state":"DRAFT"},{"headRefName":"b","state":"OPEN"}]"#
-        #expect(try parsePRList(Data(json.utf8)) == ["b": .open])
+        let json = "[" + [pr("a", "DRAFT", "1"), pr("b", "OPEN", "2")].joined(separator: ",") + "]"
+        #expect(
+            try parsePRList(Data(json.utf8)) == ["b": PullRequestInfo(state: .open, headOid: "2")])
     }
 
     @Test func malformedJSONThrows() {
@@ -68,17 +96,16 @@ private let repo = URL(fileURLWithPath: "/tmp/synthetic-repo")
     }
 
     @Test func successRunsExactCommandAndReturnsChecked() async {
-        let runner = StubRunner(
-            .success(result(0, out: #"[{"headRefName":"ft-101","state":"MERGED"}]"#)))
+        let runner = StubRunner(.success(result(0, out: "[" + pr("ft-101", "MERGED", "abc") + "]")))
         let out = await GitHubPRClient(runner: runner, gh: gh).states(repoDir: repo)
-        #expect(out.states == ["ft-101": .merged])
+        #expect(out.states == ["ft-101": PullRequestInfo(state: .merged, headOid: "abc")])
         #expect(out.status == .checked)
         #expect(
             runner.calls == [
                 .init(
                     tool: gh,
                     args: ["pr", "list", "--state", "all", "--limit", "500", "--json",
-                           "headRefName,state"],
+                           "headRefName,state,headRefOid,isCrossRepository"],
                     cwd: repo,
                     env: ["GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"])
             ])
@@ -112,10 +139,7 @@ private let repo = URL(fileURLWithPath: "/tmp/synthetic-repo")
     @Test func malformedOutputBecomesFailed() async {
         let runner = StubRunner(.success(result(0, out: "garbage")))
         let out = await GitHubPRClient(runner: runner, gh: gh).states(repoDir: repo)
-        guard case .failed = out.status else {
-            Issue.record("expected failed, got \(out.status)")
-            return
-        }
+        #expect(out.status == .failed("gh returned unexpected output"))
         #expect(out.states.isEmpty)
     }
 }

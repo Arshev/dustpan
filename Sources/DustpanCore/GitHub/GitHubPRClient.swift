@@ -4,6 +4,17 @@ public enum PRCheckStatus: Equatable, Sendable {
     case checked, disabled, ghMissing, failed(String)
 }
 
+/// Task 9 applies a PR's state to a worktree only if it is open, or the local tip equals `headOid`, or the tip is an ancestor of it.
+public struct PullRequestInfo: Equatable, Sendable {
+    public var state: PRState
+    public var headOid: String
+
+    public init(state: PRState, headOid: String) {
+        self.state = state
+        self.headOid = headOid
+    }
+}
+
 public struct GitHubPRClient: Sendable {
     private let runner: CommandRunning
     private let gh: URL
@@ -14,11 +25,11 @@ public struct GitHubPRClient: Sendable {
     }
 
     /// Never throws: any failure (non-zero exit, launch error, bad JSON) becomes `.failed`.
-    public func states(repoDir: URL) async -> (states: [String: PRState], status: PRCheckStatus) {
+    public func states(repoDir: URL) async -> (states: [String: PullRequestInfo], status: PRCheckStatus) {
         do {
             let result = try await runner.run(
                 gh,
-                ["pr", "list", "--state", "all", "--limit", "500", "--json", "headRefName,state"],
+                ["pr", "list", "--state", "all", "--limit", "500", "--json", "headRefName,state,headRefOid,isCrossRepository"],
                 cwd: repoDir,
                 env: ["GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"])
             guard result.status == 0 else {
@@ -27,7 +38,11 @@ public struct GitHubPRClient: Sendable {
                     Self.firstNonEmptyLine(stderr) ?? "gh exited with status \(result.status)"
                 return ([:], .failed(message))
             }
-            return (try parsePRList(result.stdout), .checked)
+            do {
+                return (try parsePRList(result.stdout), .checked)
+            } catch {
+                return ([:], .failed("gh returned unexpected output"))
+            }
         } catch {
             let message = Self.firstNonEmptyLine(String(describing: error)) ?? "gh failed"
             return ([:], .failed(message))
@@ -42,12 +57,15 @@ public struct GitHubPRClient: Sendable {
     }
 }
 
-/// Parses `gh pr list --json headRefName,state`. With several PRs per branch,
-/// open beats merged beats closed. Unknown states are skipped.
-public func parsePRList(_ data: Data) throws -> [String: PRState] {
+/// Parses `gh pr list --json headRefName,state,headRefOid,isCrossRepository`. Fork PRs are
+/// skipped. With several PRs per branch, open beats merged beats closed; ties keep the first
+/// (newest). Unknown states are skipped.
+public func parsePRList(_ data: Data) throws -> [String: PullRequestInfo] {
     struct Item: Decodable {
         let headRefName: String
         let state: String
+        let headRefOid: String
+        let isCrossRepository: Bool?
     }
     func rank(_ state: PRState) -> Int {
         switch state {
@@ -56,11 +74,12 @@ public func parsePRList(_ data: Data) throws -> [String: PRState] {
         case .closed: 1
         }
     }
-    var result: [String: PRState] = [:]
+    var result: [String: PullRequestInfo] = [:]
     for item in try JSONDecoder().decode([Item].self, from: data) {
+        if item.isCrossRepository == true { continue }
         guard let state = PRState(rawValue: item.state.lowercased()) else { continue }
-        if let existing = result[item.headRefName], rank(existing) >= rank(state) { continue }
-        result[item.headRefName] = state
+        if let existing = result[item.headRefName], rank(existing.state) >= rank(state) { continue }
+        result[item.headRefName] = PullRequestInfo(state: state, headOid: item.headRefOid)
     }
     return result
 }
