@@ -1,0 +1,184 @@
+import Foundation
+import Testing
+
+@testable import DustpanCore
+
+struct WorktreeFactsTests {
+    private func client(_ fixture: GitFixture) -> GitClient {
+        GitClient(runner: ProcessRunner(), git: fixture.gitURL)
+    }
+
+    private func facts(
+        _ fixture: GitFixture, branch: String? = nil, path: URL? = nil
+    ) async throws -> WorktreeFacts {
+        let git = client(fixture)
+        let dir = fixture.commonGitDir
+        let entries = try await git.worktrees(commonGitDir: dir)
+        let entry = try #require(
+            entries.first { e in branch.map { e.branch == $0 } ?? (e.path == path) })
+        return try await git.facts(
+            for: entry, commonGitDir: dir,
+            baseRef: try await git.baseRef(commonGitDir: dir),
+            localBaseBranch: try await git.localBaseBranch(commonGitDir: dir))
+    }
+
+    @Test func freshBranchWithoutCommitsHasNoUpstreamAndNothingUnpushed() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        try fixture.addWorktree(branch: "ft-101")
+        let result = try await facts(fixture, branch: "ft-101")
+        #expect(!result.hasUpstream)
+        #expect(!result.upstreamMergedIntoBase)
+        #expect(result.unpushedCommits.isEmpty)
+        #expect(result.dirtyFiles.isEmpty)
+    }
+
+    @Test func localCommitsAreUnpushed() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let wt = try fixture.addWorktree(branch: "ft-102")
+        try fixture.commit(in: wt, file: "a.txt", message: "first change")
+        try fixture.commit(in: wt, file: "b.txt", message: "second change")
+        let result = try await facts(fixture, branch: "ft-102")
+        #expect(result.unpushedCommits.map(\.subject) == ["second change", "first change"])
+        #expect(result.unpushedCommits.allSatisfy { $0.sha.count >= 40 })
+    }
+
+    @Test func pushedAndMergedBranchIsMergedIntoBase() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let wt = try fixture.addWorktree(branch: "ft-103")
+        try fixture.commit(in: wt, file: "a.txt", message: "work")
+        try fixture.push(branch: "ft-103", in: wt)
+        try fixture.merge(branch: "ft-103", squash: false)
+        let result = try await facts(fixture, branch: "ft-103")
+        #expect(result.hasUpstream)
+        #expect(result.upstreamMergedIntoBase)
+        #expect(result.unpushedCommits.isEmpty)
+    }
+
+    @Test func squashMergedBranchIsNotMergedByAncestry() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let wt = try fixture.addWorktree(branch: "ft-105")
+        try fixture.commit(in: wt, file: "a.txt", message: "work")
+        try fixture.push(branch: "ft-105", in: wt)
+        try fixture.merge(branch: "ft-105", squash: true)
+        let result = try await facts(fixture, branch: "ft-105")
+        #expect(result.hasUpstream)
+        #expect(!result.upstreamMergedIntoBase)
+    }
+
+    @Test func dirtyAndUntrackedListedIgnoredNot() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let wt = try fixture.addWorktree(branch: "ft-106")
+        try "*.log\n".write(
+            to: wt.appending(path: ".gitignore", directoryHint: .notDirectory), atomically: true,
+            encoding: .utf8)
+        try fixture.git(["add", ".gitignore"], in: wt)
+        try fixture.git(["commit", "-q", "-m", "ignore logs"], in: wt)
+        try fixture.commit(in: wt, file: "a.txt", message: "add a")
+        try "changed\n".write(
+            to: wt.appending(path: "a.txt", directoryHint: .notDirectory), atomically: true,
+            encoding: .utf8)
+        try "new\n".write(
+            to: wt.appending(path: "b.txt", directoryHint: .notDirectory), atomically: true,
+            encoding: .utf8)
+        try "noise\n".write(
+            to: wt.appending(path: "c.log", directoryHint: .notDirectory), atomically: true,
+            encoding: .utf8)
+        let result = try await facts(fixture, branch: "ft-106")
+        #expect(Set(result.dirtyFiles) == ["a.txt", "b.txt"])
+    }
+
+    @Test func renamedFileIsListedOnceByNewName() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let wt = try fixture.addWorktree(branch: "ft-107")
+        try fixture.commit(in: wt, file: "old name.txt", message: "add")
+        try fixture.git(["mv", "old name.txt", "new name.txt"], in: wt)
+        let result = try await facts(fixture, branch: "ft-107")
+        #expect(result.dirtyFiles == ["new name.txt"])
+    }
+
+    @Test func branchMergedIntoLocalMainWithoutRemoteIsNotUnpushed() async throws {
+        let fixture = try GitFixture(withRemote: false)
+        defer { fixture.cleanup() }
+        let wt = try fixture.addWorktree(branch: "ft-104")
+        try fixture.commit(in: wt, file: "a.txt", message: "work")
+        try fixture.git(["checkout", "main"], in: fixture.repo)
+        try fixture.git(["merge", "--no-ff", "-m", "merge ft-104", "ft-104"], in: fixture.repo)
+        let result = try await facts(fixture, branch: "ft-104")
+        #expect(result.unpushedCommits.isEmpty)
+        #expect(!result.hasUpstream)
+        #expect(result.remoteRefsFetchedAt == nil)
+    }
+
+    @Test func detachedOnUnreachableCommitIsNotReachable() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let wt = try fixture.addWorktree(branch: "ft-108")
+        try fixture.git(["checkout", "--detach"], in: wt)
+        var result = try await facts(fixture, path: wt)
+        #expect(result.entry.isDetached)
+        #expect(result.detachedCommitReachable)  // main still contains this commit
+
+        try fixture.commit(in: wt, file: "a.txt", message: "orphan work")
+        result = try await facts(fixture, path: wt)
+        #expect(!result.detachedCommitReachable)
+        #expect(result.unpushedCommits.map(\.subject) == ["orphan work"])
+
+        try fixture.git(["tag", "keep-it"], in: wt)
+        result = try await facts(fixture, path: wt)
+        #expect(result.detachedCommitReachable)
+    }
+
+    @Test func lastActivityIsLatestOfCommitIndexAndReflog() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let wt = try fixture.addWorktree(branch: "ft-109")
+        let old = Date().addingTimeInterval(-30 * 86400)
+        try fixture.commit(in: wt, file: "a.txt", message: "old work", date: old)
+        let gitDir = URL(
+            filePath: try fixture.git(["rev-parse", "--absolute-git-dir"], in: wt),
+            directoryHint: .isDirectory)
+        let index = gitDir.appending(path: "index", directoryHint: .notDirectory)
+        let reflog = gitDir.appending(path: "logs/HEAD", directoryHint: .notDirectory)
+        for file in [index, reflog] {
+            try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: at(file))
+        }
+        var result = try await facts(fixture, branch: "ft-109")
+        #expect(abs(result.lastActivity.timeIntervalSince(old)) < 1.5)
+
+        try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: at(index))
+        result = try await facts(fixture, branch: "ft-109")
+        #expect(abs(result.lastActivity.timeIntervalSinceNow) < 5)
+    }
+
+    @Test func prunableEntryGetsEmptyFactsWithoutTouchingDisk() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let wt = try fixture.addWorktree(branch: "ft-110")
+        try FileManager.default.removeItem(at: wt)
+        let result = try await facts(fixture, branch: "ft-110")
+        #expect(result.entry.isPrunable)
+        #expect(result.dirtyFiles.isEmpty)
+        #expect(result.unpushedCommits.isEmpty)
+        #expect(result.lastActivity == .distantPast)
+    }
+
+    @Test func fetchedAtComesFromFetchHeadAndCommonDirIsCanonical() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        try fixture.addWorktree(branch: "ft-111")
+        try fixture.git(["fetch", "origin"], in: fixture.repo)
+        let result = try await facts(fixture, branch: "ft-111")
+        let fetched = try #require(result.remoteRefsFetchedAt)
+        #expect(abs(fetched.timeIntervalSinceNow) < 30)
+        #expect(result.commonGitDir == URL(
+            filePath: fixture.commonGitDir.path(percentEncoded: false), directoryHint: .notDirectory))
+    }
+
+    private func at(_ url: URL) -> String { url.path(percentEncoded: false) }
+}

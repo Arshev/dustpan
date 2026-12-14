@@ -72,7 +72,7 @@ public func parseWorktreePorcelain(_ data: Data) -> [GitWorktreeEntry] {
 }
 
 /// Same URL whether or not the directory exists: no filesystem lookup, no trailing slash (except "/").
-private func normalizedPath(_ path: String) -> URL {
+func normalizedPath(_ path: String) -> URL {
     var trimmed = path
     while trimmed.count > 1 && trimmed.hasSuffix("/") { trimmed.removeLast() }
     return URL(filePath: trimmed, directoryHint: .notDirectory)

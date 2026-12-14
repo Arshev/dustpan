@@ -1,8 +1,8 @@
 import Foundation
 
 public struct GitClient: Sendable {
-    private let runner: CommandRunning
-    private let git: URL
+    let runner: CommandRunning
+    let git: URL
 
     public init(runner: CommandRunning, git: URL) {
         self.runner = runner
@@ -57,7 +57,7 @@ public struct GitClient: Sendable {
         return true
     }
 
-    private static func requireSuccess(_ result: ProcessResult) throws {
+    static func requireSuccess(_ result: ProcessResult) throws {
         guard result.status == 0 else {
             throw ProcessError.nonZeroExit(
                 status: result.status, stderr: String(decoding: result.stderr, as: UTF8.self))

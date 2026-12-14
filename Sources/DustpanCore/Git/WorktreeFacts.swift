@@ -1,0 +1,162 @@
+import Foundation
+
+public struct CommitSummary: Equatable, Sendable {
+    public var sha: String
+    public var subject: String
+
+    public init(sha: String, subject: String) {
+        self.sha = sha
+        self.subject = subject
+    }
+}
+
+public struct WorktreeFacts: Equatable, Sendable {
+    public var entry: GitWorktreeEntry
+    public var commonGitDir: URL
+    public var hasUpstream: Bool
+    public var upstreamMergedIntoBase: Bool
+    public var detachedCommitReachable: Bool
+    public var dirtyFiles: [String]
+    public var unpushedCommits: [CommitSummary]
+    public var lastActivity: Date
+    public var remoteRefsFetchedAt: Date?
+}
+
+extension GitClient {
+    /// Collects the facts the deletion rules need. Never fetches; a prunable or bare entry has no
+    /// working directory to inspect, so no git command runs for it.
+    public func facts(
+        for entry: GitWorktreeEntry, commonGitDir: URL, baseRef: String?, localBaseBranch: String?
+    ) async throws -> WorktreeFacts {
+        let commonDir = canonicalDirectoryURL(commonGitDir)
+        let fetchedAt = Self.modificationDate(commonDir.appending(path: "FETCH_HEAD", directoryHint: .notDirectory))
+        var facts = WorktreeFacts(
+            entry: entry, commonGitDir: commonDir, hasUpstream: false, upstreamMergedIntoBase: false,
+            detachedCommitReachable: false, dirtyFiles: [], unpushedCommits: [],
+            lastActivity: .distantPast, remoteRefsFetchedAt: fetchedAt)
+        if entry.isPrunable || entry.isBare { return facts }
+
+        let path = entry.path.path(percentEncoded: false)
+        async let dirty = dirtyFiles(path)
+        async let upstream = upstreamFacts(path, entry: entry, baseRef: baseRef)
+        async let unpushed = unpushedCommits(path, localBaseBranch: localBaseBranch)
+        async let activity = lastActivity(path)
+        async let reachable = detachedReachable(path, entry: entry)
+
+        facts.dirtyFiles = try await dirty
+        (facts.hasUpstream, facts.upstreamMergedIntoBase) = try await upstream
+        facts.unpushedCommits = try await unpushed
+        facts.lastActivity = try await activity
+        facts.detachedCommitReachable = try await reachable
+        return facts
+    }
+
+    private func gitIn(_ path: String, _ args: [String]) async throws -> ProcessResult {
+        try await runner.run(git, ["-C", path] + args)
+    }
+
+    private func dirtyFiles(_ path: String) async throws -> [String] {
+        let result = try await runner.runChecked(
+            // --no-optional-locks: status must not refresh (rewrite) the index, which would fake activity.
+            git, ["--no-optional-locks", "-C", path, "status", "--porcelain=v1", "-z", "--untracked-files=normal"])
+        var names: [String] = []
+        var fields = result.stdout.split(separator: 0, omittingEmptySubsequences: true).makeIterator()
+        while let field = fields.next() {
+            let record = String(decoding: field, as: UTF8.self)
+            guard record.count > 3 else { continue }
+            names.append(String(record.dropFirst(3)))
+            // Renames and copies carry the original path as a separate field.
+            if record.hasPrefix("R") || record.hasPrefix("C") || record.dropFirst().hasPrefix("R")
+                || record.dropFirst().hasPrefix("C")
+            {
+                _ = fields.next()
+            }
+        }
+        return names
+    }
+
+    /// `@{u}` fails with 128 when there is no upstream; other failures throw.
+    private func upstreamFacts(
+        _ path: String, entry: GitWorktreeEntry, baseRef: String?
+    ) async throws -> (hasUpstream: Bool, merged: Bool) {
+        if entry.isDetached || entry.branch == nil { return (false, false) }
+        let result = try await gitIn(path, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
+        if result.status == 128 { return (false, false) }
+        try Self.requireSuccess(result)
+        let upstream = result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !upstream.isEmpty else { return (false, false) }
+        guard let baseRef else { return (true, false) }
+        let merged = try await gitIn(path, ["merge-base", "--is-ancestor", upstream, baseRef])
+        if merged.status == 1 { return (true, false) }
+        try Self.requireSuccess(merged)
+        return (true, true)
+    }
+
+    private func unpushedCommits(_ path: String, localBaseBranch: String?) async throws -> [CommitSummary] {
+        guard try await hasCommits(path) else { return [] }
+        var args = ["log", "--format=%H%x1f%s", "HEAD", "--not", "--remotes"]
+        if let localBaseBranch { args.append(localBaseBranch) }
+        let result = try await runner.runChecked(git, ["-C", path] + args)
+        return result.stdoutString.split(separator: "\n").compactMap { line in
+            let parts = line.split(separator: "\u{1F}", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2 else { return nil }
+            return CommitSummary(sha: String(parts[0]), subject: String(parts[1]))
+        }
+    }
+
+    /// An unborn branch has no HEAD commit; `rev-parse --verify -q` exits 1 then.
+    private func hasCommits(_ path: String) async throws -> Bool {
+        let result = try await gitIn(path, ["rev-parse", "--verify", "--quiet", "HEAD"])
+        if result.status == 1 { return false }
+        try Self.requireSuccess(result)
+        return true
+    }
+
+    private func lastActivity(_ path: String) async throws -> Date {
+        var latest = Date.distantPast
+        if try await hasCommits(path) {
+            let result = try await runner.runChecked(git, ["-C", path, "log", "-1", "--format=%ct"])
+            if let seconds = TimeInterval(result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                latest = Date(timeIntervalSince1970: seconds)
+            }
+        }
+        let gitDir = try await runner.runChecked(git, ["-C", path, "rev-parse", "--absolute-git-dir"])
+        let dir = URL(
+            filePath: gitDir.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines),
+            directoryHint: .isDirectory)
+        for name in ["index", "logs/HEAD"] {
+            if let date = Self.modificationDate(dir.appending(path: name, directoryHint: .notDirectory)),
+                date > latest
+            {
+                latest = date
+            }
+        }
+        return latest
+    }
+
+    /// For a detached HEAD: is the commit contained in a branch, remote branch or tag?
+    /// A worktree on a branch is trivially reachable.
+    private func detachedReachable(_ path: String, entry: GitWorktreeEntry) async throws -> Bool {
+        guard entry.isDetached, let head = entry.head else { return true }
+        let result = try await runner.runChecked(
+            git,
+            ["-C", path, "for-each-ref", "--contains", head, "--count=1", "--format=%(refname)",
+             "refs/heads", "refs/remotes", "refs/tags"])
+        return !result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private static func modificationDate(_ url: URL) -> Date? {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))
+        return attributes?[.modificationDate] as? Date
+    }
+}
+
+/// `realpath` form when the directory exists, otherwise the plain normalized path.
+private func canonicalDirectoryURL(_ url: URL) -> URL {
+    let path = url.path(percentEncoded: false)
+    if let real = realpath(path, nil) {
+        defer { free(real) }
+        return normalizedPath(String(cString: real))
+    }
+    return normalizedPath(path)
+}
