@@ -53,4 +53,33 @@ private extension String {
             URL(filePath: "/usr/bin/head"), ["-c", "1000000", "/dev/zero"])
         #expect(r.stdout.count == 1_000_000)
     }
+
+    @Test func largeStderrAndStdoutTogetherDoNotDeadlock() async throws {
+        let r = try await ProcessRunner().run(
+            URL(filePath: "/bin/sh"),
+            ["-c", "head -c 1000000 /dev/zero >&2; head -c 1000000 /dev/zero"])
+        #expect(r.stdout.count == 1_000_000)
+        #expect(r.stderr.count == 1_000_000)
+    }
+
+    @Test func fiftyConcurrentProcessesComplete() async throws {
+        let runner = ProcessRunner()
+        let outputs = try await withThrowingTaskGroup(of: String.self) { group in
+            for i in 0..<50 {
+                group.addTask {
+                    try await runner.run(URL(filePath: "/bin/echo"), ["n\(i)"]).stdoutString
+                }
+            }
+            var all: [String] = []
+            for try await o in group { all.append(o) }
+            return all
+        }
+        #expect(outputs.count == 50)
+    }
+
+    @Test func missingToolThrowsToolNotFound() async {
+        await #expect(throws: ProcessError.toolNotFound("/nonexistent/dustpan-tool")) {
+            try await ProcessRunner().run(URL(filePath: "/nonexistent/dustpan-tool"), [])
+        }
+    }
 }

@@ -53,6 +53,10 @@ public struct ProcessRunner: CommandRunning {
             throw ProcessError.emptyArgument(index: index)
         }
 
+        guard FileManager.default.isExecutableFile(atPath: tool.path(percentEncoded: false)) else {
+            throw ProcessError.toolNotFound(tool.path(percentEncoded: false))
+        }
+
         let process = Process()
         process.executableURL = tool
         process.arguments = args
@@ -93,6 +97,11 @@ public struct ProcessRunner: CommandRunning {
     }
 
     private static func drain(_ handle: FileHandle) async -> Data {
-        await Task.detached { (try? handle.readToEnd()) ?? Data() }.value
+        // Blocking reads run on a GCD queue so they never occupy cooperative-pool threads.
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: (try? handle.readToEnd()) ?? Data())
+            }
+        }
     }
 }
