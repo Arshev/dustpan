@@ -82,4 +82,37 @@ struct GitClientTests {
         #expect(try await git.localBaseBranch(commonGitDir: fixture.commonGitDir) == "trunk")
         #expect(try await git.baseRef(commonGitDir: fixture.commonGitDir) == "origin/trunk")
     }
+
+    @Test func inheritedGitVariablesAreScrubbedAndTheRestKept() {
+        let inherited = [
+            "GIT_DIR": "/elsewhere", "GIT_WORK_TREE": "/w", "GIT_INDEX_FILE": "/i", "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "core.fsmonitor", "GIT_CONFIG_VALUE_0": "/p", "GIT_CONFIG_PARAMETERS": "'a=b'",
+            "GIT_TRACE": "1", "GIT_TRACE2_EVENT": "/t", "GIT_SSH_COMMAND": "x", "SSH_ASKPASS": "x",
+            "GIT_EXTERNAL_DIFF": "x", "GIT_EXEC_PATH": "/x", "GIT_PAGER": "less",
+            "HOME": "/Users/synthetic", "PATH": "/usr/bin", "LANG": "en_US.UTF-8", "GIT_AUTHOR_NAME": "Synthetic",
+        ]
+        #expect(
+            GitClient.inheritedGitVariables(in: inherited)
+                == Set(inherited.keys).subtracting(["HOME", "PATH", "LANG", "GIT_AUTHOR_NAME"]))
+    }
+
+    @Test func objectIDsAreFullLowercaseHex() {
+        #expect(GitClient.isObjectID(String(repeating: "a", count: 40)))
+        #expect(GitClient.isObjectID(String(repeating: "0", count: 64)))
+        #expect(!GitClient.isObjectID(String(repeating: "a", count: 39)))
+        #expect(!GitClient.isObjectID(String(repeating: "A", count: 40)))
+        #expect(!GitClient.isObjectID("--output=" + String(repeating: "a", count: 31)))
+    }
+
+    @Test func originHeadWithoutALocalBranchOfThatNameGivesNoLocalBase() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        try fixture.git(["push", "origin", "main:develop"], in: fixture.repo)
+        try fixture.git(["remote", "set-head", "origin", "develop"], in: fixture.repo)
+        try fixture.git(["branch", "-m", "main", "trunk"], in: fixture.repo)
+
+        let git = client(fixture)
+        #expect(try await git.localBaseBranch(commonGitDir: fixture.commonGitDir) == nil)
+        #expect(try await git.baseRef(commonGitDir: fixture.commonGitDir) == "origin/develop")
+    }
 }

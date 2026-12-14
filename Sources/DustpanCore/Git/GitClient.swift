@@ -65,6 +65,55 @@ public struct GitClient: Sendable {
         "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none",
     ]
 
+    /// Inherited variables no git process may see: they would point git at another repository, index, object
+    /// store or config, or name a program to run. Everything else (HOME, PATH, LANG, ...) is kept.
+    static let scrubbedVariables: Set<String> = [
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM",
+        "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT",
+        "GIT_EXTERNAL_DIFF", "GIT_EXEC_PATH", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_PROXY_COMMAND", "GIT_EDITOR",
+        "GIT_SEQUENCE_EDITOR", "GIT_PAGER",
+    ]
+    static let scrubbedPrefixes = ["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_", "GIT_TRACE"]
+
+    /// The names in `environment` (by default this process's) that `scrubbedVariables` and `scrubbedPrefixes`
+    /// take away from git, and from gh, which runs git itself.
+    static func inheritedGitVariables(
+        in environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Set<String> {
+        Set(
+            environment.keys.filter { name in
+                scrubbedVariables.contains(name) || scrubbedPrefixes.contains { name.hasPrefix($0) }
+            })
+    }
+
+    /// `hardeningOptions`' `-c` settings as `GIT_CONFIG_COUNT`/`KEY_n`/`VALUE_n`, for a program that starts git
+    /// itself (gh).
+    static let hardeningConfigEnv: [String: String] = {
+        var pairs: [(String, String)] = []
+        var args = hardeningOptions.makeIterator()
+        while let arg = args.next() {
+            guard arg == "-c", let setting = args.next(), let equals = setting.firstIndex(of: "=") else { continue }
+            pairs.append((String(setting[..<equals]), String(setting[setting.index(after: equals)...])))
+        }
+        return configEnv(pairs)
+    }()
+
+    static func configEnv(_ pairs: [(String, String)]) -> [String: String] {
+        var env = ["GIT_CONFIG_COUNT": String(pairs.count)]
+        for (index, (key, value)) in pairs.enumerated() {
+            env["GIT_CONFIG_KEY_\(index)"] = key
+            env["GIT_CONFIG_VALUE_\(index)"] = value
+        }
+        return env
+    }
+
+    /// 40 (SHA-1) or 64 (SHA-256) lowercase hex digits: never mistaken for an option or a ref name.
+    static func isObjectID(_ text: String) -> Bool {
+        (text.utf8.count == 40 || text.utf8.count == 64)
+            && text.utf8.allSatisfy { (0x30...0x39).contains($0) || (0x61...0x66).contains($0) }
+    }
+
     /// Subcommands that never run a filter driver or a hook. Any other one (`status` runs clean filters on
     /// files whose stat data changed, `update-ref` runs the reference-transaction hook) first gets the
     /// repository's filter drivers and configured hooks switched off by name.
@@ -81,7 +130,9 @@ public struct GitClient: Sendable {
         if let subcommand = command.first, !Self.runsNoRepoPrograms.contains(subcommand) {
             env.merge(try await switchedOffDrivers(location)) { _, new in new }
         }
-        return try await runner.run(git, Self.hardeningOptions + location.arguments + command, cwd: nil, env: env)
+        return try await runner.run(
+            git, Self.hardeningOptions + location.arguments + command, cwd: nil, env: env,
+            unsetting: Self.inheritedGitVariables())
     }
 
     /// Like `run`, but throws `ProcessError.nonZeroExit` on a non-zero exit status.
@@ -98,6 +149,11 @@ public struct GitClient: Sendable {
     /// empties every filter driver and disables every configured hook (`core.hooksPath` does not cover those).
     /// Keys travel apart from values, so a name holding "=" stays intact. Command-scope config also reaches the
     /// git processes git starts itself.
+    ///
+    /// Trade-off: drivers of every scope are switched off, the user's own global git-lfs or git-crypt included.
+    /// Such a file whose stat data changed is then compared raw and reads as dirty: a false "unsaved work", which
+    /// only asks for confirmation. Keeping the global drivers (`--show-scope`) would not be safe: global git-lfs
+    /// itself runs the repository's `lfs.extension.<name>.clean` programs.
     private func switchedOffDrivers(_ location: GitLocation) async throws -> [String: String] {
         // Every name, matched here byte by byte: in a UTF-8 locale git's `--get-regexp` silently skips a name that
         // is not valid UTF-8, while status still runs that driver.
@@ -126,12 +182,7 @@ public struct GitClient: Sendable {
                 overrides.append((prefix + "enabled", "false"))
             }
         }
-        var env = ["GIT_CONFIG_COUNT": String(overrides.count)]
-        for (index, (key, value)) in overrides.enumerated() {
-            env["GIT_CONFIG_KEY_\(index)"] = key
-            env["GIT_CONFIG_VALUE_\(index)"] = value
-        }
-        return overrides.isEmpty ? [:] : env
+        return overrides.isEmpty ? [:] : Self.configEnv(overrides)
     }
 
     public func worktrees(commonGitDir: URL) async throws -> [GitWorktreeEntry] {
@@ -141,48 +192,58 @@ public struct GitClient: Sendable {
 
     /// `origin/main`, `main`, ... or nil when none exists.
     public func baseRef(commonGitDir: URL) async throws -> String? {
-        if let head = try await originHead(commonGitDir) { return head }
-        for candidate in ["origin/main", "origin/master", "main", "master"]
-        where try await refExists(candidate, commonGitDir) {
-            return candidate
+        if let name = try await originHead(commonGitDir) { return "origin/" + name }
+        for (short, full) in [
+            ("origin/main", "refs/remotes/origin/main"), ("origin/master", "refs/remotes/origin/master"),
+            ("main", "refs/heads/main"), ("master", "refs/heads/master"),
+        ] where try await refExists(full, commonGitDir) {
+            return short
         }
         return nil
     }
 
-    /// `main` or `master` (or the branch `origin/HEAD` points to); nil when none exists.
+    /// `main` or `master` (or the local branch named like the one `origin/HEAD` points to); nil when none exists.
     public func localBaseBranch(commonGitDir: URL) async throws -> String? {
-        for candidate in ["main", "master"] where try await refExists(candidate, commonGitDir) {
+        for candidate in ["main", "master"] where try await refExists("refs/heads/" + candidate, commonGitDir) {
             return candidate
         }
-        if let head = try await originHead(commonGitDir), head.hasPrefix("origin/") {
-            return String(head.dropFirst("origin/".count))
+        if let name = try await originHead(commonGitDir), try await refExists("refs/heads/" + name, commonGitDir) {
+            return name
         }
         return nil
     }
 
-    /// Status 1 means "absent" (with `-q`); any other failure, e.g. 128 for a bad git dir, throws.
+    /// The branch name after `refs/remotes/origin/` that `origin/HEAD` points to, when that ref exists. The name
+    /// comes from the repository: one starting with "-" (a copied repository can hold `--output=<path>`) would
+    /// read as an option where it is passed on, so it does not count. Status 1 means "absent" (with `-q`); any
+    /// other failure, e.g. 128 for a bad git dir, throws.
     private func originHead(_ dir: URL) async throws -> String? {
-        let result = try await run(.gitDir(dir), ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"])
+        let result = try await run(.gitDir(dir), ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"])
         if result.status == 1 { return nil }
         try Self.requireSuccess(result)
-        let name = result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty ? nil : name
+        let target = result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = "refs/remotes/origin/"
+        guard target.hasPrefix(prefix) else { return nil }
+        let name = String(target.dropFirst(prefix.count))
+        guard !name.isEmpty, !name.hasPrefix("-"), try await refExists(target, dir) else { return nil }
+        return name
     }
 
     /// `rev-parse --verify --quiet` exits 1 when the ref does not exist; other failures throw.
     private func refExists(_ ref: String, _ dir: URL) async throws -> Bool {
-        let result = try await run(.gitDir(dir), ["rev-parse", "--verify", "--quiet", ref])
+        let result = try await run(.gitDir(dir), ["rev-parse", "--verify", "--quiet", "--end-of-options", ref])
         if result.status == 1 { return false }
         try Self.requireSuccess(result)
         return true
     }
 
-    /// True when `tip` is `headOid` or an ancestor of it. Unknown (no tip, the head not in the repository, git
-    /// failing) is false.
+    /// True when `tip` is `headOid` or an ancestor of it. Unknown (no tip, either one not an object id, the head
+    /// not in the repository, git failing) is false.
     func prHead(_ headOid: String, covers tip: String?, commonGitDir: URL) async -> Bool {
-        guard let tip else { return false }
+        guard let tip, Self.isObjectID(tip), Self.isObjectID(headOid) else { return false }
         if tip == headOid { return true }
-        let result = try? await run(.gitDir(commonGitDir), ["merge-base", "--is-ancestor", tip, headOid])
+        let result = try? await run(
+            .gitDir(commonGitDir), ["merge-base", "--is-ancestor", "--end-of-options", tip, headOid])
         return result?.status == 0
     }
 

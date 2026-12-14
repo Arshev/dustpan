@@ -86,4 +86,13 @@ private extension String {
             try await ProcessRunner().run(URL(filePath: "/bin/echo"), ["x"], cwd: missing)
         }
     }
+
+    @Test func unsettingRemovesInheritedVariablesAndEnvCanSetThemAgain() async throws {
+        let r = try await ProcessRunner().run(
+            URL(filePath: "/usr/bin/env"), [], cwd: nil, env: ["USER": "synthetic"], unsetting: ["HOME", "USER"])
+        let lines = r.stdoutString.split(separator: "\n")
+        #expect(!lines.contains { $0.hasPrefix("HOME=") })
+        #expect(lines.contains("USER=synthetic"))
+        #expect(lines.contains { $0.hasPrefix("PATH=") })
+    }
 }

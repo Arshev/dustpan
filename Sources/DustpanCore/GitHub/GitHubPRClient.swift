@@ -24,14 +24,19 @@ public struct GitHubPRClient: Sendable {
         self.gh = gh
     }
 
+    /// gh runs git in the repository itself (remotes, config): that git gets the same fixed overrides, through
+    /// the environment, the same hardening environment, and no inherited git variables.
+    static let environment: [String: String] = GitClient.hardeningEnv
+        .merging(GitClient.hardeningConfigEnv) { _, new in new }
+        .merging(["GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"]) { _, new in new }
+
     /// Never throws: any failure (non-zero exit, launch error, bad JSON) becomes `.failed`.
     public func states(repoDir: URL) async -> (states: [String: PullRequestInfo], status: PRCheckStatus) {
         do {
             let result = try await runner.run(
                 gh,
                 ["pr", "list", "--state", "all", "--limit", "500", "--json", "headRefName,state,headRefOid,isCrossRepository"],
-                cwd: repoDir,
-                env: ["GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"])
+                cwd: repoDir, env: Self.environment, unsetting: GitClient.inheritedGitVariables())
             guard result.status == 0 else {
                 let stderr = String(decoding: result.stderr, as: UTF8.self)
                 let message =

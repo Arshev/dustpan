@@ -13,6 +13,7 @@ private final class RecordingRunner: CommandRunning, @unchecked Sendable {
         let tool: URL
         let args: [String]
         let env: [String: String]
+        var unsetting: Set<String> = []
     }
 
     private let inner = ProcessRunner()
@@ -21,10 +22,21 @@ private final class RecordingRunner: CommandRunning, @unchecked Sendable {
     var calls: [Call] { lock.withLock { recorded } }
 
     func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws -> ProcessResult {
-        lock.withLock { recorded.append(Call(tool: tool, args: args, env: env)) }
-        return try await inner.run(tool, args, cwd: cwd, env: env)
+        try await run(tool, args, cwd: cwd, env: env, unsetting: [])
+    }
+
+    func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>)
+        async throws -> ProcessResult
+    {
+        lock.withLock { recorded.append(Call(tool: tool, args: args, env: env, unsetting: unsetting)) }
+        return try await inner.run(tool, args, cwd: cwd, env: env, unsetting: unsetting)
     }
 }
+
+/// An inherited variable git ignores but dustpan must scrub (`GIT_TRACE*`). Set once and never unset, so tests
+/// running at the same time see one environment.
+let inheritedProbe = "GIT_TRACE_DUSTPAN_PROBE"
+func setInheritedProbe() { setenv(inheritedProbe, "0", 1) }
 
 /// Runs everything for real in the given locale.
 private struct LocaleRunner: CommandRunning {
@@ -104,12 +116,12 @@ private struct HardeningSetup {
             localBaseBranch: "main")
     }
 
-    func remove(_ dir: URL, confirmed: Bool = false) async throws -> RemovalOutcome {
+    func remove(_ dir: URL, pr: MatchedPR? = nil, confirmed: Bool = false) async throws -> RemovalOutcome {
         let remover = WorktreeRemover(
             git: client, usage: NoUsage(), trash: trash, policy: WorktreePolicy(), now: { Date() })
         return try await remover.remove(
             try await entry(for: dir), commonGitDir: fixture.commonGitDir, baseRef: "origin/main",
-            localBaseBranch: "main", pr: nil, confirmed: confirmed)
+            localBaseBranch: "main", pr: pr, confirmed: confirmed)
     }
 
     /// A pushed branch merged into main: its removal deletes the branch with `update-ref -d`.
@@ -141,6 +153,7 @@ private struct HardeningSetup {
 
 @Suite struct GitHardeningTests {
     @Test func everyGitCallCarriesTheHardening() async throws {
+        setInheritedProbe()
         let s = try HardeningSetup()
         defer { s.cleanup() }
         let merged = try s.mergedWorktree("ft-merged")
@@ -161,6 +174,7 @@ private struct HardeningSetup {
         for call in calls {
             #expect(Array(call.args.prefix(prefix.count)) == prefix, "\(call.args)")
             for (key, value) in GitClient.hardeningEnv { #expect(call.env[key] == value, "\(call.args)") }
+            #expect(call.unsetting.contains(inheritedProbe), "\(call.args)")
             let rest = call.args.dropFirst(prefix.count)
             let command = rest.first == "-C" ? rest.dropFirst(2) : rest.dropFirst()
             let subcommand = try #require(command.first)
@@ -312,6 +326,8 @@ private struct HardeningSetup {
         try s.config("gpg.ssh.program", try s.probe("ssh-program"))
         try s.fixture.git(["log", "-1", "--format=%H", "ft-signed"], in: repo)
         try #require(try s.fired() == ["ssh-program"])  // the attack works on plain git
+        // `log.showSignature=false` and `gpg.ssh.program=false` are deliberately redundant: each alone stops this,
+        // so removing just one of them does not fail this test.
 
         let facts = try await s.facts(dir)
 
@@ -400,5 +416,77 @@ private struct HardeningSetup {
         try #require(try s.fixture.git(["ls-files", "--stage"], in: dir).contains("160000"))
 
         await #expect(throws: GitOutputError.notUTF8) { _ = try await s.facts(dir) }
+    }
+
+    @Test func originHeadNamingAnOptionIsNeverPassedOn() async throws {
+        let s = try HardeningSetup()
+        defer { s.cleanup() }
+        let dir = try s.fixture.addWorktree(branch: "ft-output")
+        try s.fixture.commit(in: dir, file: "o.txt", message: "unpushed")
+        // No local main or master: the local base branch would come from origin/HEAD.
+        try s.fixture.git(["branch", "-m", "main", "trunk"], in: s.fixture.repo)
+        let victim = s.fixture.root.appending(path: "victim.txt", directoryHint: .notDirectory)
+        let victimPath = victim.path(percentEncoded: false)
+        try "original".write(to: victim, atomically: true, encoding: .utf8)
+        // A copied repository can hold any ref file git would refuse to create.
+        let refs = s.fixture.commonGitDir.appending(path: "refs/remotes/origin", directoryHint: .isDirectory)
+        let evil = refs.appending(path: "--output=" + victimPath, directoryHint: .notDirectory)
+        try FileManager.default.createDirectory(at: evil.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try (try s.fixture.git(["rev-parse", "HEAD"], in: s.fixture.repo) + "\n").write(
+            to: evil, atomically: true, encoding: .utf8)
+        try "ref: refs/remotes/origin/--output=\(victimPath)\n".write(
+            to: refs.appending(path: "HEAD"), atomically: true, encoding: .utf8)
+        let target = try s.fixture.git(
+            ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"], in: s.fixture.repo)
+        let injected = String(target.dropFirst("origin/".count))
+        try s.fixture.git(["log", "--format=%H", "HEAD", "--not", "--remotes", injected, "--"], in: dir)
+        // The attack works on plain git: the log output overwrote the file.
+        try #require(try String(contentsOf: victim, encoding: .utf8) != "original")
+        try "original".write(to: victim, atomically: true, encoding: .utf8)
+
+        let base = try await s.client.baseRef(commonGitDir: s.fixture.commonGitDir)
+        let local = try await s.client.localBaseBranch(commonGitDir: s.fixture.commonGitDir)
+        _ = await s.scan()
+        // Even a caller passing such a name on does not turn it into an option.
+        _ = try? await s.client.facts(
+            for: try await s.entry(for: dir), commonGitDir: s.fixture.commonGitDir, baseRef: injected,
+            localBaseBranch: injected)
+
+        #expect(base == "origin/main")
+        #expect(local == nil)
+        #expect(try String(contentsOf: victim, encoding: .utf8) == "original")
+    }
+
+    @Test func branchNamedLikeAnOptionIsDeletedAsABranch() async throws {
+        let s = try HardeningSetup()
+        defer { s.cleanup() }
+        let repo = s.fixture.repo
+        let tip = try s.fixture.git(["rev-parse", "HEAD"], in: repo)
+        try s.fixture.git(["update-ref", "refs/heads/-x", tip], in: repo)
+        let dir = s.fixture.root.appending(path: "dash-x", directoryHint: .isDirectory)
+        try s.fixture.git(["worktree", "add", "--detach", dir.path, "main"], in: repo)
+        try s.fixture.git(["symbolic-ref", "HEAD", "refs/heads/-x"], in: dir)
+        try s.config("branch.-x.remote", "origin")
+
+        let outcome = try await s.remove(dir, pr: MatchedPR(state: .merged, headOid: tip, coversTip: true))
+
+        #expect(outcome.branchDeleted == "-x")
+        #expect(throws: (any Error).self) { try s.fixture.git(["show-ref", "--verify", "refs/heads/-x"], in: repo) }
+        #expect(throws: (any Error).self) { try s.fixture.git(["config", "--get", "branch.-x.remote"], in: repo) }
+        #expect(outcome.problems == [])
+    }
+
+    @Test func objectIDsThatAreNotHexAreNeverPassedOn() async throws {
+        let s = try HardeningSetup()
+        defer { s.cleanup() }
+        let sha = try s.fixture.git(["rev-parse", "HEAD"], in: s.fixture.repo)
+        let common = s.fixture.commonGitDir
+
+        #expect(await s.client.prHead("--output=/tmp/x", covers: sha, commonGitDir: common) == false)
+        #expect(await s.client.prHead(sha, covers: "--output=/tmp/x", commonGitDir: common) == false)
+        #expect(await s.client.prHead(String(sha.prefix(12)), covers: sha, commonGitDir: common) == false)
+        #expect(await s.client.prHead("-x", covers: "-x", commonGitDir: common) == false)
+        #expect(s.runner.calls.isEmpty)
+        #expect(await s.client.prHead(sha, covers: sha, commonGitDir: common))
     }
 }

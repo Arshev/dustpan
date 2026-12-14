@@ -176,16 +176,19 @@ public struct WorktreeRemover: Sendable {
 
         guard let branch = fresh.branch else { return outcome }
         outcome.branchKept = branch
-        if verdict.deletesBranch && outcome.pruned, let tip = fresh.head {
-            // Deletes only while the tip is still the evaluated commit.
+        if verdict.deletesBranch && outcome.pruned, let tip = fresh.head, GitClient.isObjectID(tip) {
+            // Deletes only while the tip is still the evaluated commit. Names from the repository go after
+            // `--end-of-options`, always under `refs/heads/` or `branch.`.
             do {
-                _ = try await git.runChecked(gitDir, ["update-ref", "-d", "refs/heads/" + branch, tip])
+                _ = try await git.runChecked(
+                    gitDir, ["update-ref", "-d", "--end-of-options", "refs/heads/" + branch, tip])
                 outcome.branchDeleted = branch
                 outcome.branchKept = nil
                 // A future branch of the same name must not inherit this one's upstream.
                 // LC_ALL=C: the stderr check below matches English messages.
                 let cfg = try await git.run(
-                    gitDir, ["config", "--remove-section", "branch." + branch], env: ["LC_ALL": "C"])
+                    gitDir, ["config", "--remove-section", "--end-of-options", "branch." + branch],
+                    env: ["LC_ALL": "C"])
                 let err = String(decoding: cfg.stderr, as: UTF8.self)
                 if cfg.status != 0 && !err.contains("no such section") {
                     outcome.problems.append(
@@ -209,13 +212,14 @@ public struct WorktreeRemover: Sendable {
 
     /// Pins `sha` under a name no earlier pin can have: create-only, `-2`, `-3`... on a clash.
     private func pin(_ sha: String, id: String, gitDir: GitLocation) async throws -> String {
+        guard GitClient.isObjectID(sha) else { throw RemovalError.outsideObject }
         let base = "refs/dustpan/kept/\(id)-\(sha.prefix(12))"
         let zero = String(repeating: "0", count: sha.count)
         for n in 1...1000 {
             let ref = n == 1 ? base : "\(base)-\(n)"
-            let made = try await git.run(gitDir, ["update-ref", ref, sha, zero])
+            let made = try await git.run(gitDir, ["update-ref", "--end-of-options", ref, sha, zero])
             if made.status == 0 { return ref }
-            let there = try await git.run(gitDir, ["rev-parse", "--verify", "-q", ref])
+            let there = try await git.run(gitDir, ["rev-parse", "--verify", "-q", "--end-of-options", ref])
             if there.status == 0 && there.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines) == sha {
                 return ref
             }

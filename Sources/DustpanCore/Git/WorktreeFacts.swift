@@ -71,6 +71,9 @@ extension GitClient {
 
     /// Canonical paths of the checked-out submodules (gitlinks whose directory holds a `.git`), at any depth and
     /// inside folders the nested-repository walk skips: status does not look into them (see `dirtyFiles`).
+    /// A worktree with a checked-out submodule therefore always needs confirmation; that is also right because
+    /// the submodule's git dir (its commits and branches) lives under the record `worktrees/<id>/modules`, which
+    /// goes to the Trash with the worktree.
     private func submodules(_ path: String, root: URL) async throws -> [String] {
         let result = try await runChecked(.directory(path), ["ls-files", "--stage", "-z"])
         return try result.stdout.split(separator: 0).compactMap { field in
@@ -145,13 +148,15 @@ extension GitClient {
         guard let baseRef, !isOnBaseBranch, upstream.hasPrefix("refs/remotes/") else { return (true, false) }
         // A branch tracking the base itself (`worktree add -b x <path> origin/main`) is trivially an
         // ancestor of it; that says nothing about the branch's own work being merged.
-        let base = try await gitIn(path, ["rev-parse", "--symbolic-full-name", baseRef])
+        // `--end-of-options` before every revision: a name from the repository or the caller is never an option.
+        let base = try await gitIn(
+            path, ["rev-parse", "--verify", "--quiet", "--symbolic-full-name", "--end-of-options", baseRef])
         if base.status == 0, base.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines) == upstream {
             return (true, false)
         }
         // Another remote's base branch (`upstream/main` in a fork) is not the branch's own work either.
         if let localBaseBranch, upstream.hasSuffix("/" + localBaseBranch) { return (true, false) }
-        let merged = try await gitIn(path, ["merge-base", "--is-ancestor", upstream, baseRef])
+        let merged = try await gitIn(path, ["merge-base", "--is-ancestor", "--end-of-options", upstream, baseRef])
         if merged.status == 1 { return (true, false) }
         try Self.requireSuccess(merged)
         // A branch pushed before its first own commit has its upstream at the commit it started from, which
@@ -159,14 +164,16 @@ extension GitClient {
         guard let branch = entry.branch, let start = try await creationPoint(path, branch: branch) else {
             return (true, false)
         }
-        let tip = try await runChecked(.directory(path), ["rev-parse", "--verify", "--quiet", upstream])
+        let tip = try await runChecked(
+            .directory(path), ["rev-parse", "--verify", "--quiet", "--end-of-options", upstream])
         return (true, tip.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines) != start)
     }
 
     /// The commit the branch was created at: the oldest entry of its reflog. Nil when the reflog is missing
     /// or cannot be read.
     private func creationPoint(_ path: String, branch: String) async throws -> String? {
-        let result = try await gitIn(path, ["reflog", "show", "--format=%H", "refs/heads/" + branch, "--"])
+        let result = try await gitIn(
+            path, ["reflog", "show", "--format=%H", "--end-of-options", "refs/heads/" + branch, "--"])
         guard result.status == 0 else { return nil }
         let oldest = result.stdoutString.split(whereSeparator: \.isNewline).last.map(String.init)
         return oldest?.isEmpty == false ? oldest : nil
@@ -174,7 +181,7 @@ extension GitClient {
 
     /// `git config --get` exits 1 for a missing key; other failures throw.
     private func configValue(_ path: String, _ key: String) async throws -> String? {
-        let result = try await gitIn(path, ["config", "--get", key])
+        let result = try await gitIn(path, ["config", "--get", "--end-of-options", key])
         if result.status == 1 { return nil }
         try Self.requireSuccess(result)
         return result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -189,8 +196,10 @@ extension GitClient {
 
     private func unpushedCommits(_ path: String, localBaseBranch: String?) async throws -> [CommitSummary] {
         guard try await hasCommits(path) else { return [] }
-        var args = ["log", "--format=%H%x1f%s", "HEAD", "--not", "--remotes"]
-        if let localBaseBranch { args.append(localBaseBranch) }
+        // HEAD minus every remote branch and the local base branch. The pseudo-option `--remotes` must come before
+        // `--end-of-options`, hence `--not --remotes --not` (negate, then back) ahead of the plain revisions.
+        var args = ["log", "--format=%H%x1f%s", "--not", "--remotes", "--not", "--end-of-options", "HEAD"]
+        if let localBaseBranch { args.append("^refs/heads/" + localBaseBranch) }
         args.append("--")  // a top-level file or directory named like a ref must not be ambiguous
         let result = try await runChecked(.directory(path), args)
         return result.stdoutString.split(separator: "\n").compactMap { line in
@@ -211,7 +220,8 @@ extension GitClient {
     private func lastActivity(_ path: String) async throws -> Date {
         var latest = Date.distantPast
         if try await hasCommits(path) {
-            let result = try await runChecked(.directory(path), ["log", "-1", "--format=%ct", "HEAD", "--"])
+            let result = try await runChecked(
+                .directory(path), ["log", "-1", "--format=%ct", "--end-of-options", "HEAD", "--"])
             if let seconds = TimeInterval(result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)) {
                 latest = Date(timeIntervalSince1970: seconds)
             }
@@ -234,10 +244,12 @@ extension GitClient {
     /// A worktree on a branch is trivially reachable.
     private func detachedReachable(_ path: String, entry: GitWorktreeEntry) async throws -> Bool {
         guard entry.isDetached, let head = entry.head else { return true }
+        // Not an object id: nothing can be shown to hold it, so it counts as unreachable (and the pin refuses it).
+        guard Self.isObjectID(head) else { return false }
         let result = try await runChecked(
             .directory(path),
-            ["for-each-ref", "--contains", head, "--count=1", "--format=%(refname)", "refs/heads", "refs/remotes",
-             "refs/tags"])
+            ["for-each-ref", "--contains=" + head, "--count=1", "--format=%(refname)", "--end-of-options",
+             "refs/heads", "refs/remotes", "refs/tags"])
         return !result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 

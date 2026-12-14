@@ -22,9 +22,20 @@ public enum ProcessError: Error, Equatable {
 
 public protocol CommandRunning: Sendable {
     func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws -> ProcessResult
+    /// Like `run`, without the inherited variables named in `unsetting` (`env` may set them again).
+    func run(
+        _ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>
+    ) async throws -> ProcessResult
 }
 
 extension CommandRunning {
+    /// A runner that does not implement it ignores `unsetting` (test doubles); `ProcessRunner` implements it.
+    public func run(
+        _ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>
+    ) async throws -> ProcessResult {
+        try await run(tool, args, cwd: cwd, env: env)
+    }
+
     public func run(_ tool: URL, _ args: [String], cwd: URL? = nil) async throws -> ProcessResult {
         try await run(tool, args, cwd: cwd, env: [:])
     }
@@ -36,6 +47,12 @@ public struct ProcessRunner: CommandRunning {
 
     public func run(
         _ tool: URL, _ args: [String], cwd: URL?, env: [String: String]
+    ) async throws -> ProcessResult {
+        try await run(tool, args, cwd: cwd, env: env, unsetting: [])
+    }
+
+    public func run(
+        _ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>
     ) async throws -> ProcessResult {
         if let index = args.firstIndex(where: \.isEmpty) {
             throw ProcessError.emptyArgument(index: index)
@@ -49,7 +66,8 @@ public struct ProcessRunner: CommandRunning {
         process.executableURL = tool
         process.arguments = args
         process.currentDirectoryURL = cwd
-        process.environment = ProcessInfo.processInfo.environment.merging(env) { _, new in new }
+        process.environment = ProcessInfo.processInfo.environment.filter { !unsetting.contains($0.key) }
+            .merging(env) { _, new in new }
 
         let outPipe = Pipe()
         let errPipe = Pipe()

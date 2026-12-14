@@ -9,6 +9,7 @@ private final class StubRunner: CommandRunning, @unchecked Sendable {
         let args: [String]
         let cwd: URL?
         let env: [String: String]
+        var unsetting: Set<String> = []
     }
 
     private let lock = NSLock()
@@ -22,7 +23,13 @@ private final class StubRunner: CommandRunning, @unchecked Sendable {
     func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws
         -> ProcessResult
     {
-        lock.withLock { _calls.append(Call(tool: tool, args: args, cwd: cwd, env: env)) }
+        try await run(tool, args, cwd: cwd, env: env, unsetting: [])
+    }
+
+    func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>)
+        async throws -> ProcessResult
+    {
+        lock.withLock { _calls.append(Call(tool: tool, args: args, cwd: cwd, env: env, unsetting: unsetting)) }
         return try outcome.get()
     }
 }
@@ -111,9 +118,28 @@ private let repo = URL(fileURLWithPath: "/tmp/synthetic-repo")
                     tool: gh,
                     args: ["pr", "list", "--state", "all", "--limit", "500", "--json",
                            "headRefName,state,headRefOid,isCrossRepository"],
-                    cwd: repo,
-                    env: ["GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"])
+                    cwd: repo, env: GitHubPRClient.environment, unsetting: runner.calls.first?.unsetting ?? [])
             ])
+    }
+
+    @Test func ghRunsItsGitHardenedLikeDustpanDoes() async throws {
+        setInheritedProbe()
+        let runner = StubRunner(.success(result(0, out: "[]")))
+        _ = await GitHubPRClient(runner: runner, gh: gh).states(repoDir: repo)
+
+        let call = try #require(runner.calls.first)
+        #expect(call.env["GH_PROMPT_DISABLED"] == "1" && call.env["NO_COLOR"] == "1")
+        for (key, value) in GitClient.hardeningEnv { #expect(call.env[key] == value) }
+        // Every fixed `-c key=value`, in order, as GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n.
+        let count = try #require(call.env["GIT_CONFIG_COUNT"].flatMap { Int($0) })
+        let passed = (0..<count).map {
+            "\(call.env["GIT_CONFIG_KEY_\($0)"] ?? "?")=\(call.env["GIT_CONFIG_VALUE_\($0)"] ?? "?")"
+        }
+        let options = GitClient.hardeningOptions
+        let fixed = zip(options, options.dropFirst()).filter { $0.0 == "-c" }.map(\.1)
+        #expect(passed == fixed)
+        #expect(passed.contains("core.fsmonitor=false") && passed.contains("protocol.allow=never"))
+        #expect(call.unsetting.contains(inheritedProbe))
     }
 
     @Test func failedGhGivesFailedStatus() async {
