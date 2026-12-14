@@ -182,7 +182,8 @@ public struct WorktreeScanService: Sendable {
                 let pr = await matchedPR(for: rawFacts, states: prStates, git: gitURL)
                 let facts = applyPRCoverage(rawFacts, pr: pr)
                 let busy = inUse.map { isInUse(id, inUse: $0) } ?? true
-                let moved = entry.isPrunable && Self.isMovedOrOffline(entry, commonDir: commonDir, liveRecords: liveRecords)
+                let moved =
+                    entry.isPrunable && Self.isMovedOrOffline(entry, commonDir: commonDir, liveRecords: liveRecords)
                 outcome.items.append(
                     WorktreeItem(
                         id: id, repoName: repoName,
@@ -218,7 +219,8 @@ public struct WorktreeScanService: Sendable {
     ) async -> MatchedPR? {
         let entry = facts.entry
         guard !entry.isDetached, let branch = entry.branch, let info = states[branch] else { return nil }
-        let covers = await prHead(info.headOid, covers: entry.head, commonGitDir: facts.commonGitDir, runner: runner, git: git)
+        let covers = await prHead(
+            info.headOid, covers: entry.head, commonGitDir: facts.commonGitDir, runner: runner, git: git)
         if info.state != .open && !covers { return nil }
         return MatchedPR(state: info.state, headOid: info.headOid, coversTip: covers)
     }
