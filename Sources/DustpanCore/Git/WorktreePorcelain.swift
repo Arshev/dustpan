@@ -77,3 +77,10 @@ func normalizedPath(_ path: String) -> URL {
     while trimmed.count > 1 && trimmed.hasSuffix("/") { trimmed.removeLast() }
     return URL(filePath: trimmed, directoryHint: .notDirectory)
 }
+
+/// The `realpath(3)` form of a path in the shared canonical shape; nil when the path does not exist.
+func canonicalURL(_ url: URL) -> URL? {
+    guard let real = realpath(url.path(percentEncoded: false), nil) else { return nil }
+    defer { free(real) }
+    return normalizedPath(String(cString: real))
+}
