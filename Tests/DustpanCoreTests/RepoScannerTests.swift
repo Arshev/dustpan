@@ -86,6 +86,7 @@ private func p(_ url: URL) -> String { url.path(percentEncoded: false) }
         let result = RepoScanner().scan(roots: [box.root])
         #expect(result.commonGitDirs == [git])
         #expect(result.unknownToGitDirs.isEmpty)
+        #expect(result.liveWorktreeRecords == [p(adminA), p(adminB)])
     }
 
     @Test func bareRepositoryIsFound() throws {
@@ -104,6 +105,7 @@ private func p(_ url: URL) -> String { url.path(percentEncoded: false) }
         let result = RepoScanner().scan(roots: [box.root])
         #expect(result.unknownToGitDirs == [orphan])
         #expect(result.commonGitDirs.isEmpty)
+        #expect(result.liveWorktreeRecords.isEmpty)
     }
 
     @Test func relativeGitdirIsResolvedAgainstTheDirectoryHoldingTheFile() throws {

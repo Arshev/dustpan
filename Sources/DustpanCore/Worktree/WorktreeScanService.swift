@@ -99,7 +99,9 @@ public struct WorktreeScanService: Sendable {
                 let index = next
                 next += 1
                 group.addTask {
-                    (index, await scanRepository(commonDirs[index], git: git, gitURL: gitURL, gh: ghURL, inUse: inUse))
+                    (index, await scanRepository(
+                        commonDirs[index], git: git, gitURL: gitURL, gh: ghURL, inUse: inUse,
+                        liveRecords: found.liveWorktreeRecords))
                 }
             }
             for _ in 0..<Self.maxConcurrentRepositories { startNext() }
@@ -145,7 +147,7 @@ public struct WorktreeScanService: Sendable {
 
     /// nil when the repository cannot be read: its items are skipped, other repositories are unaffected.
     private func scanRepository(
-        _ commonDir: URL, git: GitClient, gitURL: URL, gh: URL?, inUse: Set<String>?
+        _ commonDir: URL, git: GitClient, gitURL: URL, gh: URL?, inUse: Set<String>?, liveRecords: Set<String>
     ) async -> RepoOutcome? {
         do {
             let entries = try await git.worktrees(commonGitDir: commonDir)
@@ -180,17 +182,28 @@ public struct WorktreeScanService: Sendable {
                 let pr = await matchedPR(for: rawFacts, states: prStates, git: gitURL)
                 let facts = applyPRCoverage(rawFacts, pr: pr)
                 let busy = inUse.map { isInUse(id, inUse: $0) } ?? true
+                let moved = entry.isPrunable && Self.isMovedOrOffline(entry, commonDir: commonDir, liveRecords: liveRecords)
                 outcome.items.append(
                     WorktreeItem(
                         id: id, repoName: repoName,
                         kind: .registered(facts, baseRef: baseRef, localBaseBranch: localBase),
                         size: entry.isPrunable ? 0 : await size(of: id), pr: pr,
-                        verdict: evaluate(facts, pr: pr?.state, inUse: busy, now: at, policy: policy)))
+                        verdict: evaluate(
+                            facts, pr: pr?.state, inUse: busy, now: at, policy: policy, movedOrOffline: moved)))
             }
             return outcome
         } catch {
             return nil
         }
+    }
+
+    /// A missing worktree directory whose record a live `.git` file found by the scan points to (the tree was
+    /// moved), or that lies on a volume that is not mounted.
+    private static func isMovedOrOffline(_ entry: GitWorktreeEntry, commonDir: URL, liveRecords: Set<String>) -> Bool {
+        if isOnUnmountedVolume(entry.path.path(percentEncoded: false)) { return true }
+        guard let record = try? missingRecord(of: entry.path, common: commonDir), let real = canonicalURL(record)
+        else { return false }
+        return liveRecords.contains(real.path(percentEncoded: false))
     }
 
     private static func repoName(of main: GitWorktreeEntry) -> String {

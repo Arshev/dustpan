@@ -118,7 +118,10 @@ public struct WorktreeRemover: Sendable {
         let matched = await rematched(pr, tip: fresh.head, common: common)
         let facts = applyPRCoverage(rawFacts, pr: matched)
         let busy = isInUse(fresh.path, inUse: try await usage.pathsInUse())
-        let verdict = evaluate(facts, pr: matched?.state, inUse: busy, now: now(), policy: policy)
+        // A tree on a disk that is not connected only looks missing: pruning its record would break it.
+        let offline = fresh.isPrunable && isOnUnmountedVolume(fresh.path.path(percentEncoded: false))
+        let verdict = evaluate(
+            facts, pr: matched?.state, inUse: busy, now: now(), policy: policy, movedOrOffline: offline)
 
         if verdict.action == .none { throw RemovalError.notDeletable(verdict.badges) }
         if verdict.requiresConfirmation && !confirmed { throw RemovalError.confirmationRequired }
@@ -308,7 +311,7 @@ private func liveRecord(of target: URL, common: URL) throws -> URL {
 }
 
 /// The one record whose `gitdir` names `<path>/.git`, for a worktree whose directory is gone.
-private func missingRecord(of path: URL, common: URL) throws -> URL {
+func missingRecord(of path: URL, common: URL) throws -> URL {
     let root = common.appending(path: "worktrees", directoryHint: .isDirectory)
     let wanted = path.path(percentEncoded: false) + "/.git"
     let ids = (try? FileManager.default.contentsOfDirectory(atPath: root.path(percentEncoded: false))) ?? []

@@ -666,4 +666,28 @@ private struct Setup {
         #expect(outcome.branchKept == "feature/sq-reused")
         #expect(try s.branches().contains("feature/sq-reused"))
     }
+
+    // MARK: - Moved and offline worktrees
+
+    @Test func worktreeOnAnUnmountedVolumeIsNotPruned() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let dir = try s.fixture.addWorktree(branch: "feature/offline")
+        try FileManager.default.removeItem(at: dir)
+        let record = s.fixture.commonGitDir.appending(path: "worktrees/feature-offline")
+        try "/Volumes/dustpan-absent-\(UUID().uuidString)/wt/feature-offline/.git\n".write(
+            to: record.appending(path: "gitdir"), atomically: true, encoding: .utf8)
+        let entry = try #require(try await s.client.worktrees(commonGitDir: s.fixture.commonGitDir).first(where: \.isPrunable))
+
+        do {
+            _ = try await s.remover().remove(
+                entry, commonGitDir: s.fixture.commonGitDir, baseRef: "origin/main", localBaseBranch: "main", pr: nil,
+                confirmed: true)
+            Issue.record("expected notDeletable")
+        } catch RemovalError.notDeletable(let badges) {
+            #expect(badges.contains(.movedOrOffline))
+        }
+        #expect(FileManager.default.fileExists(atPath: record.path))
+        #expect(s.trash.trashedOriginals.isEmpty)
+    }
 }

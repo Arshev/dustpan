@@ -581,6 +581,16 @@
         }
       }
     },
+    "moved or on a disk that is not connected": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "перемещено или на неподключённом диске"
+          }
+        }
+      }
+    },
     "No worktrees found": {
       "localizations": {
         "ru": {

@@ -356,4 +356,43 @@ private struct StubUsage: UsageProbing {
         #expect(!found.verdict.preselected)
         #expect(!found.verdict.deletesBranch)
     }
+
+    // MARK: - Moved and offline worktrees
+
+    @Test func worktreeMovedWithMvIsNotOfferedForPrune() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let wt = try fixture.addWorktree(branch: "ft-moved")
+        try FileManager.default.moveItem(at: wt, to: fixture.root.appending(path: "elsewhere-ft-moved"))
+        try fixture.addWorktree(branch: "ft-gone")
+        try FileManager.default.removeItem(at: fixture.root.appending(path: "repo-wt/ft-gone"))
+
+        let report = await service().scan(roots: [fixture.root])
+
+        let moved = try #require(item(report, "ft-moved"))
+        #expect(moved.verdict.badges == [.movedOrOffline])
+        #expect(moved.verdict.action == .none)
+        #expect(!moved.verdict.preselected)
+        // A tree that is really gone is still offered for prune.
+        let gone = try #require(item(report, "ft-gone"))
+        #expect(gone.verdict.action == .pruneOnly)
+        #expect(gone.verdict.preselected)
+    }
+
+    @Test func worktreeOnAnUnmountedVolumeIsNotOfferedForPrune() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let wt = try fixture.addWorktree(branch: "ft-offline")
+        try FileManager.default.removeItem(at: wt)
+        let absent = "/Volumes/dustpan-absent-\(UUID().uuidString)/wt/ft-offline"
+        try "\(absent)/.git\n".write(
+            to: fixture.commonGitDir.appending(path: "worktrees/ft-offline/gitdir"), atomically: true, encoding: .utf8)
+
+        let report = await service().scan(roots: [fixture.root])
+
+        let offline = try #require(item(report, "ft-offline"))
+        #expect(offline.id.path(percentEncoded: false) == absent)
+        #expect(offline.verdict.badges == [.movedOrOffline])
+        #expect(offline.verdict.action == .none)
+    }
 }

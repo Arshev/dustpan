@@ -31,6 +31,9 @@ public enum WorktreeBadge: Hashable, Sendable {
     case missingDirectory, unknownToGit
     /// Other repositories live inside the tree and would go to the Trash with it.
     case containsRepos
+    /// The directory git remembers is missing, but the tree was moved (its `.git` still points to the record) or
+    /// sits on a disk that is not mounted: pruning the record would break it.
+    case movedOrOffline
 }
 
 public enum WorktreeAction: Equatable, Sendable { case trashAndPrune, pruneOnly, trashOnly, none }
@@ -62,8 +65,10 @@ public struct WorktreePolicy: Sendable {
 }
 
 /// Decides badges, preselection, action and confirmation for one worktree. Pure: no git, no filesystem.
+/// - Parameter movedOrOffline: for an entry whose directory is missing: the tree was found elsewhere or its
+///   volume is not mounted.
 public func evaluate(
-    _ f: WorktreeFacts, pr: PRState?, inUse: Bool, now: Date, policy: WorktreePolicy
+    _ f: WorktreeFacts, pr: PRState?, inUse: Bool, now: Date, policy: WorktreePolicy, movedOrOffline: Bool = false
 ) -> WorktreeVerdict {
     let entry = f.entry
     // The main (and bare) entry is never removable.
@@ -77,6 +82,10 @@ public func evaluate(
     // A prunable entry has no directory, so its facts are "unknown", not "clean and old":
     // no merged/stale/unsaved rule may run on them.
     if entry.isPrunable {
+        if movedOrOffline {
+            badges.insert(.movedOrOffline)
+            return WorktreeVerdict(badges: badges, preselected: false, action: .none)
+        }
         badges.insert(.missingDirectory)
         // Pruning drops the admin HEAD and its reflog, the last root of a detached local-only commit;
         // for a prunable entry reachability is unknown.

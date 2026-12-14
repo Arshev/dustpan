@@ -190,3 +190,17 @@ private let cases: [Case] = [
     rest.unpushedCommits = f.unpushedCommits
     #expect(rest == f)
 }
+
+@Test func movedOrOfflineEntryIsNeverPruned() {
+    let v = evaluate(
+        facts(prunable: true, lastActivity: .distantPast), pr: nil, inUse: false, now: now, policy: WorktreePolicy(),
+        movedOrOffline: true)
+    #expect(v.badges == [.movedOrOffline])
+    #expect(v.action == .none)
+    #expect(!v.preselected)
+    #expect(!v.requiresConfirmation)
+    // Only a missing directory can be moved or offline: a present tree is judged as usual.
+    let present = evaluate(
+        facts(daysAgo: 30), pr: nil, inUse: false, now: now, policy: WorktreePolicy(), movedOrOffline: true)
+    #expect(present == evaluate(facts(daysAgo: 30), pr: nil, inUse: false, now: now, policy: WorktreePolicy()))
+}

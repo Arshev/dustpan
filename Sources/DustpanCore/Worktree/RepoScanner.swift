@@ -5,6 +5,9 @@ public struct RepoScanResult: Equatable, Sendable {
     public var commonGitDirs: [URL]
     /// Canonical worktree directories whose `.git` file points to a git dir that no longer exists.
     public var unknownToGitDirs: [URL]
+    /// Canonical worktree records (`<common>/worktrees/<id>`) that a live `.git` file found here points to: a
+    /// tree git lists at an old, missing path may have been moved to where this file is.
+    public var liveWorktreeRecords: Set<String> = []
 }
 
 /// Pure filesystem search for repositories under project folders. Runs no processes; never follows
@@ -36,7 +39,8 @@ public struct RepoScanner: Sendable {
             guard let canonical = canonicalURL(root) else { continue }
             visit(canonical, depth: 0, state: &state)
         }
-        return RepoScanResult(commonGitDirs: state.common, unknownToGitDirs: state.unknown)
+        return RepoScanResult(
+            commonGitDirs: state.common, unknownToGitDirs: state.unknown, liveWorktreeRecords: state.liveRecords)
     }
 
     // MARK: - Walk
@@ -46,6 +50,7 @@ public struct RepoScanner: Sendable {
         var unknown: [URL] = []
         var seenCommon: Set<String> = []
         var seenUnknown: Set<String> = []
+        var liveRecords: Set<String> = []
 
         mutating func addCommon(_ url: URL) {
             if seenCommon.insert(url.path(percentEncoded: false)).inserted { common.append(url) }
@@ -102,6 +107,7 @@ public struct RepoScanner: Sendable {
             if Self.isProvablyGone(path, errno: errno), let dirReal = canonicalURL(dir) { state.addUnknown(dirReal) }
             return .worktree
         }
+        state.liveRecords.insert(real.path(percentEncoded: false))
         let common = real.deletingLastPathComponent().deletingLastPathComponent()
         if let canonical = canonicalURL(common) { state.addCommon(canonical) }
         return .worktree
@@ -110,11 +116,7 @@ public struct RepoScanner: Sendable {
     /// ENOENT/ENOTDIR only (not EACCES/EPERM), and a `/Volumes/<v>` target needs its volume mounted.
     private static func isProvablyGone(_ path: String, errno code: Int32) -> Bool {
         guard code == ENOENT || code == ENOTDIR else { return false }
-        let parts = path.split(separator: "/")
-        if parts.count >= 2, parts[0] == "Volumes" {
-            return entryKind("/Volumes/" + parts[1]) != .missing
-        }
-        return true
+        return !isOnUnmountedVolume(path)
     }
 
     // MARK: - Filesystem helpers (lstat: symlinks are never followed)
@@ -136,6 +138,15 @@ public struct RepoScanner: Sendable {
             && entryKind(path.appendingPathComponent("objects")) == .directory
             && entryKind(path.appendingPathComponent("refs")) == .directory
     }
+}
+
+/// True when `path` lies under `/Volumes/<v>` and `/Volumes/<v>` does not exist: the disk is not connected,
+/// so nothing about the path is known.
+func isOnUnmountedVolume(_ path: String) -> Bool {
+    let parts = path.split(separator: "/")
+    guard parts.count >= 2, parts[0] == "Volumes" else { return false }
+    var info = stat()
+    return lstat("/Volumes/" + parts[1], &info) != 0
 }
 
 private extension String {
