@@ -10,15 +10,26 @@ private struct FixedUsage: UsageProbing {
 
 private struct TrashBoom: Error {}
 
+/// Fails `git update-ref -d` (branch deletion) with a canned error; everything else runs for real.
+private struct FailingBranchDelete: CommandRunning {
+    let inner = ProcessRunner()
+    func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws -> ProcessResult {
+        if args.contains("update-ref") && args.contains("-d") {
+            return ProcessResult(status: 1, stdout: Data(), stderr: Data("boom: locked\nmore\n".utf8))
+        }
+        return try await inner.run(tool, args, cwd: cwd, env: env)
+    }
+}
+
 private struct Setup {
     let fixture: GitFixture
     let trash: TestTrash
     let client: GitClient
 
-    init(trash: TestTrash? = nil) throws {
+    init(trash: TestTrash? = nil, runner: CommandRunning = ProcessRunner()) throws {
         fixture = try GitFixture()
         self.trash = try trash ?? TestTrash()
-        client = GitClient(runner: ProcessRunner(), git: fixture.gitURL)
+        client = GitClient(runner: runner, git: fixture.gitURL)
     }
 
     func remover(usage: Set<String> = []) -> WorktreeRemover {
@@ -69,7 +80,7 @@ private struct Setup {
         #expect(!FileManager.default.fileExists(atPath: dir.path))
         #expect(try !s.listed().contains("feature-x"))
         #expect(try !s.branches().contains("feature/x"))
-        #expect(s.trash.trashedOriginals.count == 1)
+        #expect(s.trash.trashedOriginals.count == 2)  // directory + worktree record
     }
 
     @Test func unsavedTreeNeedsConfirmation() async throws {
@@ -129,7 +140,9 @@ private struct Setup {
         #expect(outcome.trashedTo == nil)
         #expect(outcome.pruned)
         #expect(try !s.listed().contains("feature-gone"))
-        #expect(s.trash.trashedOriginals.isEmpty)
+        // only the record moved, never a working directory
+        #expect(s.trash.trashedOriginals.map(\.lastPathComponent) == ["feature-gone"])
+        #expect(s.trash.trashedOriginals.allSatisfy { $0.path.contains("/.git/worktrees/") })
     }
 
     @Test func mainWorktreeIsRefused() async throws {
@@ -137,7 +150,7 @@ private struct Setup {
         defer { s.cleanup() }
         let main = try await s.entry(for: s.fixture.repo)
 
-        await #expect(throws: RemovalError.self) {
+        await #expect(throws: RemovalError.notDeletable([])) {
             _ = try await s.remover().remove(
                 main, commonGitDir: s.fixture.commonGitDir, baseRef: "origin/main", localBaseBranch: "main",
                 pr: nil, confirmed: true)
@@ -220,5 +233,109 @@ private struct Setup {
         }
         #expect(FileManager.default.fileExists(atPath: live.path))
         #expect(s.trash.trashedOriginals.isEmpty)
+    }
+
+    private func mergedWorktree(_ s: Setup, _ branch: String) throws -> URL {
+        let dir = try s.fixture.addWorktree(branch: branch)
+        try s.fixture.commit(in: dir, file: "m.txt", message: "work")
+        try s.fixture.push(branch: branch, in: dir)
+        try s.fixture.merge(branch: branch, squash: false)
+        return dir
+    }
+
+    @Test func otherMissingWorktreeRecordSurvives() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let a = try mergedWorktree(s, "feature/a")
+        let b = try s.fixture.addWorktree(branch: "feature/b")
+        try s.fixture.git(["checkout", "--detach"], in: b)
+        try s.fixture.commit(in: b, file: "b.txt", message: "local only")
+        let sha = try s.fixture.git(["rev-parse", "HEAD"], in: b)
+        try FileManager.default.moveItem(at: b, to: s.fixture.root.appending(path: "moved-b"))
+
+        let outcome = try await s.remove(a)
+
+        #expect(outcome.pruned)
+        #expect(try !s.listed().contains("feature-a"))
+        #expect(try s.listed().contains("feature-b"))
+        let record = s.fixture.commonGitDir.appending(path: "worktrees/feature-b")
+        #expect(FileManager.default.fileExists(atPath: record.path))
+        #expect(try s.fixture.git(["cat-file", "-t", sha], in: s.fixture.repo) == "commit")
+        // the selected record went to the Trash, not away
+        #expect(s.trash.trashedOriginals.contains { $0.lastPathComponent == "feature-a" && $0.path.contains("/worktrees/") })
+    }
+
+    @Test func nestedWorktreeIsNotTrashedWithItsParent() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let a2 = try s.fixture.addWorktree(branch: "feature/a2")
+        let inner = a2.appending(path: ".worktrees/b")
+        try s.fixture.git(["worktree", "add", "-b", "feature/b", inner.path, "main"], in: s.fixture.repo)
+
+        await #expect(throws: RemovalError.outsideObject) { _ = try await s.remove(a2, confirmed: true) }
+
+        #expect(FileManager.default.fileExists(atPath: inner.path))
+        #expect(s.trash.trashedOriginals.isEmpty)
+    }
+
+    @Test func unknownDirWithNestedRepoIsRefused() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let dir = s.fixture.root.appending(path: "holder", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(
+            at: dir.appending(path: "sub/.git"), withIntermediateDirectories: true)
+
+        await #expect(throws: RemovalError.outsideObject) {
+            _ = try await s.remover().removeUnknownToGit(dir, confirmed: true)
+        }
+        #expect(FileManager.default.fileExists(atPath: dir.path))
+    }
+
+    @Test func failedBranchDeletionIsReportedNotSwallowed() async throws {
+        let s = try Setup(runner: FailingBranchDelete())
+        defer { s.cleanup() }
+        let dir = try mergedWorktree(s, "feature/p")
+
+        let outcome = try await s.remove(dir)
+
+        #expect(outcome.trashedTo != nil)
+        #expect(outcome.pruned)
+        #expect(outcome.branchDeleted == nil)
+        #expect(outcome.branchKept == "feature/p")
+        #expect(outcome.problems.count == 1)
+        #expect(outcome.problems.first?.contains("boom: locked") == true)
+        #expect(try s.branches().contains("feature/p"))
+    }
+
+    @Test func failedRecordRemovalIsReported() async throws {
+        let s = try Setup(trash: TestTrash(failure: TrashBoom(), succeedFirst: 1))
+        defer { s.cleanup() }
+        let dir = try mergedWorktree(s, "feature/q")
+
+        let outcome = try await s.remove(dir)
+
+        #expect(outcome.trashedTo != nil)
+        #expect(!outcome.pruned)
+        #expect(outcome.branchDeleted == nil)
+        #expect(outcome.branchKept == "feature/q")
+        #expect(outcome.problems.contains { $0.hasPrefix("worktree record") })
+        #expect(try s.branches().contains("feature/q"))
+    }
+
+    @Test func unreachableDetachedCommitIsPinned() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let dir = try s.fixture.addWorktree(branch: "feature/k")
+        try s.fixture.git(["checkout", "--detach"], in: dir)
+        try s.fixture.commit(in: dir, file: "k.txt", message: "only here")
+        let sha = try s.fixture.git(["rev-parse", "HEAD"], in: dir)
+
+        let outcome = try await s.remove(dir, confirmed: true)
+
+        #expect(outcome.trashedTo != nil)
+        let ref = try #require(outcome.keptRef)
+        #expect(ref == "refs/dustpan/kept/feature-k")
+        #expect(try s.fixture.git(["rev-parse", ref], in: s.fixture.repo) == sha)
+        #expect(outcome.pruned)
     }
 }

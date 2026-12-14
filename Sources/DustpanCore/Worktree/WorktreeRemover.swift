@@ -26,14 +26,21 @@ public struct RemovalOutcome: Equatable, Sendable {
     public var pruned: Bool
     public var branchDeleted: String?
     public var branchKept: String?
+    /// Ref that keeps the commit of a detached worktree that no branch contained.
+    public var keptRef: String?
+    /// Failures after the directory was trashed; the removal itself still happened.
+    public var problems: [String]
 
     public init(
-        trashedTo: URL? = nil, pruned: Bool = false, branchDeleted: String? = nil, branchKept: String? = nil
+        trashedTo: URL? = nil, pruned: Bool = false, branchDeleted: String? = nil, branchKept: String? = nil,
+        keptRef: String? = nil, problems: [String] = []
     ) {
         self.trashedTo = trashedTo
         self.pruned = pruned
         self.branchDeleted = branchDeleted
         self.branchKept = branchKept
+        self.keptRef = keptRef
+        self.problems = problems
     }
 }
 
@@ -83,32 +90,61 @@ public struct WorktreeRemover: Sendable {
                 target, main: resolved(main.path), commonGitDir: common,
                 home: resolved(FileManager.default.homeDirectoryForCurrentUser))
         else { throw RemovalError.outsideObject }
+        // A nested worktree, or another entry reaching the same directory through a symlink, must survive.
+        let targetPath = target.path(percentEncoded: false)
+        for other in listed where other.path != fresh.path {
+            let o = resolved(other.path).path(percentEncoded: false)
+            if o == targetPath || o.hasPrefix(targetPath + "/") { throw RemovalError.outsideObject }
+        }
+
+        // Resolve the selected worktree's own record before touching anything.
+        let record: URL
+        switch verdict.action {
+        case .trashAndPrune: record = try liveRecord(of: target, common: common)
+        case .pruneOnly: record = try missingRecord(of: fresh.path, common: common)
+        case .trashOnly, .none: throw RemovalError.notDeletable(verdict.badges)
+        }
 
         var outcome = RemovalOutcome()
-        switch verdict.action {
-        case .trashAndPrune:
+        let gitDir = "--git-dir=" + common.path(percentEncoded: false)
+        // A detached commit no branch holds lives only in this record: pin it before anything moves.
+        if fresh.isDetached, !facts.detachedCommitReachable, let head = fresh.head {
+            let ref = "refs/dustpan/kept/" + record.lastPathComponent
+            _ = try await git.runner.runChecked(git.git, [gitDir, "update-ref", ref, head])
+            outcome.keptRef = ref
+        }
+        if verdict.action == .trashAndPrune {
             outcome.trashedTo = try trash.trash(target)
-        case .pruneOnly:
-            break
-        case .trashOnly, .none:
-            throw RemovalError.notDeletable(verdict.badges)
         }
 
-        let gitDir = "--git-dir=" + common.path(percentEncoded: false)
-        _ = try await git.runner.runChecked(git.git, [gitDir, "worktree", "prune"])
-        // `prune` forgets every missing worktree; the selected one must be among them.
-        let after = try await git.worktrees(commonGitDir: common)
-        outcome.pruned = !after.contains { resolved($0.path) == target }
+        // From here the directory is gone: report failures instead of throwing.
+        var recordTrashed = false
+        do {
+            _ = try trash.trash(record)
+            recordTrashed = true
+        } catch {
+            outcome.problems.append("worktree record: \(describe(error))")
+        }
+        do {
+            let after = try await git.worktrees(commonGitDir: common)
+            outcome.pruned = recordTrashed && !after.contains { resolved($0.path) == target }
+        } catch {
+            outcome.problems.append("worktree list: \(describe(error))")
+        }
 
         guard let branch = fresh.branch else { return outcome }
-        if verdict.deletesBranch && outcome.pruned {
-            let result = try await git.runner.run(git.git, [gitDir, "branch", "-D", "--", branch])
-            if result.status == 0 {
+        outcome.branchKept = branch
+        if verdict.deletesBranch && outcome.pruned, let tip = fresh.head {
+            // Deletes only while the tip is still the evaluated commit.
+            do {
+                _ = try await git.runner.runChecked(
+                    git.git, [gitDir, "update-ref", "-d", "refs/heads/" + branch, tip])
                 outcome.branchDeleted = branch
-                return outcome
+                outcome.branchKept = nil
+            } catch {
+                outcome.problems.append("branch \(branch): \(describe(error))")
             }
         }
-        outcome.branchKept = branch
         return outcome
     }
 
@@ -117,7 +153,7 @@ public struct WorktreeRemover: Sendable {
         guard let target = canonicalURL(dir) else { throw RemovalError.outsideObject }
         let home = resolved(FileManager.default.homeDirectoryForCurrentUser)
         guard isOutsideProtectedObjects(target, main: nil, commonGitDir: nil, home: home),
-            !hasLiveGitLink(target)
+            !hasLiveGitLink(target), !containsNestedGit(target)
         else { throw RemovalError.outsideObject }
         guard confirmed else { throw RemovalError.confirmationRequired }
         return RemovalOutcome(trashedTo: try trash.trash(target))
@@ -168,4 +204,60 @@ private func hasLiveGitLink(_ dir: URL) -> Bool {
     var path = String(text.dropFirst("gitdir:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
     if !path.hasPrefix("/") { path = dir.path(percentEncoded: false) + "/" + path }
     return FileManager.default.fileExists(atPath: path)
+}
+
+private func describe(_ error: Error) -> String {
+    if case ProcessError.nonZeroExit(_, let stderr) = error {
+        let line = stderr.split(whereSeparator: \.isNewline).first.map(String.init)
+        return line ?? "git failed"
+    }
+    return String(describing: error)
+}
+
+private func fileText(_ url: URL) -> String? {
+    (try? String(contentsOf: url, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+/// `<common>/worktrees/<id>` of a live worktree, proven by the link in both directions.
+private func liveRecord(of target: URL, common: URL) throws -> URL {
+    let link = target.appending(path: ".git", directoryHint: .notDirectory)
+    guard let text = fileText(link), text.hasPrefix("gitdir:") else { throw RemovalError.outsideObject }
+    var path = text.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
+    if !path.hasPrefix("/") { path = target.path(percentEncoded: false) + "/" + path }
+    guard let record = canonicalURL(URL(filePath: path)),
+        let worktrees = canonicalURL(common.appending(path: "worktrees", directoryHint: .isDirectory)),
+        normalizedPath(record.deletingLastPathComponent().path(percentEncoded: false)) == worktrees,
+        let back = fileText(record.appending(path: "gitdir", directoryHint: .notDirectory)),
+        canonicalURL(URL(filePath: back)) == canonicalURL(link)
+    else { throw RemovalError.outsideObject }
+    return record
+}
+
+/// The one record whose `gitdir` names `<path>/.git`, for a worktree whose directory is gone.
+private func missingRecord(of path: URL, common: URL) throws -> URL {
+    let root = common.appending(path: "worktrees", directoryHint: .isDirectory)
+    let wanted = path.path(percentEncoded: false) + "/.git"
+    let ids = (try? FileManager.default.contentsOfDirectory(atPath: root.path(percentEncoded: false))) ?? []
+    let matches = ids.compactMap { id -> URL? in
+        let dir = root.appending(path: id, directoryHint: .isDirectory)
+        return fileText(dir.appending(path: "gitdir", directoryHint: .notDirectory)) == wanted ? dir : nil
+    }
+    guard matches.count == 1, let record = matches.first else { throw RemovalError.outsideObject }
+    return record
+}
+
+/// True when any `.git` entry lies below `dir` (depth 4, symlinks not followed); unreadable counts as yes.
+private func containsNestedGit(_ dir: URL, depth: Int = 0) -> Bool {
+    let fm = FileManager.default
+    guard let names = try? fm.contentsOfDirectory(atPath: dir.path(percentEncoded: false)) else { return true }
+    for name in names {
+        let child = dir.appending(path: name, directoryHint: .notDirectory)
+        if depth > 0 && name == ".git" { return true }
+        guard depth < 4,
+            let type = try? fm.attributesOfItem(atPath: child.path(percentEncoded: false))[.type] as? FileAttributeType,
+            type == .typeDirectory
+        else { continue }
+        if containsNestedGit(child, depth: depth + 1) { return true }
+    }
+    return false
 }

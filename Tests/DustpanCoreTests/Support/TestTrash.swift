@@ -9,9 +9,12 @@ final class TestTrash: Trashing, @unchecked Sendable {
     private let lock = NSLock()
     private var moved: [URL] = []
     private let failure: Error?
+    private let succeedFirst: Int
+    private var calls = 0
 
-    /// - Parameter failure: when set, `trash` throws it and moves nothing.
-    init(failure: Error? = nil) throws {
+    /// - Parameter failure: when set, `trash` throws it and moves nothing, after `succeedFirst` good calls.
+    init(failure: Error? = nil, succeedFirst: Int = 0) throws {
+        self.succeedFirst = succeedFirst
         let tmp = FileManager.default.temporaryDirectory.path(percentEncoded: false)
         folder = URL(filePath: tmp, directoryHint: .isDirectory)
             .appending(path: "dustpan-test-trash-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -27,7 +30,11 @@ final class TestTrash: Trashing, @unchecked Sendable {
     }
 
     func trash(_ url: URL) throws -> URL? {
-        if let failure { throw failure }
+        lock.lock()
+        calls += 1
+        let failNow = failure != nil && calls > succeedFirst
+        lock.unlock()
+        if failNow, let failure { throw failure }
         let target = folder.appending(path: UUID().uuidString, directoryHint: .isDirectory)
             .appending(path: url.lastPathComponent, directoryHint: .notDirectory)
         try FileManager.default.createDirectory(
