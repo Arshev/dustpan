@@ -13,6 +13,9 @@ let package = Package(
             resources: [.process("Resources")]
         ),
         .testTarget(name: "DustpanCoreTests", dependencies: ["DustpanCore"]),
-        .testTarget(name: "DustpanTests", dependencies: ["Dustpan", "DustpanCore"]),
+        .testTarget(
+            name: "DustpanTests", dependencies: ["Dustpan", "DustpanCore"],
+            // Reference screenshots, read from the source tree by path.
+            exclude: ["__Snapshots__"]),
     ]
 )

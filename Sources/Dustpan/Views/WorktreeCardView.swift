@@ -5,6 +5,7 @@ struct WorktreeCardView: View {
     let model: AppModel
     @State private var isExpanded = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.fixedNow) private var fixedNow
 
     private var items: [WorktreeItem] { model.report?.items ?? [] }
 
@@ -124,7 +125,7 @@ struct WorktreeCardView: View {
     @ViewBuilder private var notes: some View {
         if let report = model.report {
             VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(Self.notes(for: report, now: Date()).enumerated()), id: \.offset) { _, note in
+                ForEach(Array(Self.notes(for: report, now: fixedNow ?? Date()).enumerated()), id: \.offset) { _, note in
                     self.note(note)
                 }
             }

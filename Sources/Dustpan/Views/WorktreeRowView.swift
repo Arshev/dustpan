@@ -5,6 +5,7 @@ struct WorktreeRowView: View {
     let item: WorktreeItem
     let isSelected: Bool
     let toggle: () -> Void
+    @Environment(\.fixedNow) private var fixedNow
 
     private var badges: [WorktreeBadge] {
         item.verdict.badges.sorted { $0.rank < $1.rank }
@@ -44,7 +45,7 @@ extension WorktreeRowView {
     /// When the tree was last touched, for every tree whose directory is there.
     @ViewBuilder fileprivate var lastTouched: some View {
         if case .registered(let facts, _, _) = item.kind, !facts.entry.isPrunable, facts.lastActivity > .distantPast {
-            let days = calendarDaysSince(facts.lastActivity, now: Date())
+            let days = calendarDaysSince(facts.lastActivity, now: fixedNow ?? Date())
             Group {
                 switch days {
                 case 0: Text("today", bundle: .module)

@@ -1,0 +1,118 @@
+import Foundation
+import SwiftUI
+import Testing
+
+@testable import Dustpan
+@testable import DustpanCore
+
+/// Every screen in light and dark, English and Russian. See `Snapshot` for recording and comparison.
+@MainActor @Suite struct ScreenSnapshotTests {
+    private static let window = CGSize(width: 640, height: 720)
+
+    @Test(arguments: Snapshot.Look.allCases)
+    func emptyStart(_ look: Snapshot.Look) async {
+        let model = AppModel(
+            scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), freeSpace: { 50_000_000_000 },
+            environment: [:], home: URL(filePath: Fixture.root))
+        await check("empty-start", look: look, size: Self.window) { ContentView(model: model) }
+    }
+
+    @Test(arguments: Snapshot.Look.allCases)
+    func results(_ look: Snapshot.Look) async {
+        let report = Fixture.report(Fixture.representative, fetchedDaysAgo: 3)
+        let model = AppModel(
+            scanner: FakeScanner(report), cleaner: FakeCleaner(), freeSpace: { 50_000_000_000 }, environment: [:],
+            home: URL(filePath: Fixture.root))
+        await model.scan()
+        await check("results", look: look, size: CGSize(width: 640, height: 980)) { ContentView(model: model) }
+    }
+
+    @Test(arguments: Snapshot.Look.allCases)
+    func confirmationSheet(_ look: Snapshot.Look) async {
+        await check("confirm-sheet", look: look, size: CGSize(width: 500, height: 400)) {
+            ConfirmUnsavedSheet(items: [Fixture.unsaved, Fixture.containsRepos], confirm: {}, cancel: {})
+        }
+    }
+
+    @Test(arguments: Snapshot.Look.allCases)
+    func cleanupAllRemoved(_ look: Snapshot.Look) async {
+        var vendor = RemovalOutcome(trashedTo: Fixture.url(".Trash/vendor-sync"), pruned: true, branchKept: "vendor-sync")
+        vendor.nestedRepos = ["\(Fixture.root)/vendor-sync/vendor/payments-sdk"]
+        let report = CleanupReport(
+            results: [
+                CleanupResult(
+                    id: Fixture.merged.id,
+                    outcome: RemovalOutcome(
+                        trashedTo: Fixture.url(".Trash/checkout-redesign"), pruned: true,
+                        branchDeleted: "checkout-redesign")),
+                CleanupResult(id: Fixture.containsRepos.id, outcome: vendor),
+            ], freeBefore: 50_000_000_000, freeAfter: 50_400_000_000, trashedBytes: 400_000_000)
+        await checkResult("result-all-removed", report, look: look)
+    }
+
+    @Test(arguments: Snapshot.Look.allCases)
+    func cleanupSomeFailed(_ look: Snapshot.Look) async {
+        let report = CleanupReport(
+            results: [
+                CleanupResult(
+                    id: Fixture.merged.id,
+                    outcome: RemovalOutcome(trashedTo: Fixture.url(".Trash/checkout-redesign"), pruned: true)),
+                CleanupResult(id: Fixture.stale.id, error: .gitFailed("fatal: 'spike-search' is locked")),
+                CleanupResult(
+                    id: Fixture.unknown.id,
+                    outcome: RemovalOutcome(
+                        trashedTo: Fixture.url(".Trash/old-clone"), keptRef: "refs/dustpan/kept/old-clone",
+                        problems: ["git worktree prune: Permission denied"])),
+            ], freeBefore: 50_000_000_000, freeAfter: 50_300_000_000, trashedBytes: 462_000_000)
+        await checkResult("result-some-failed", report, look: look)
+    }
+
+    @Test(arguments: Snapshot.Look.allCases)
+    func cleanupNothingRemoved(_ look: Snapshot.Look) async {
+        let report = CleanupReport(
+            results: [
+                CleanupResult(id: Fixture.merged.id, error: .gitFailed("fatal: not a git repository")),
+                CleanupResult(id: Fixture.stale.id, error: .failed("The volume is read-only.")),
+            ], freeBefore: 50_000_000_000, freeAfter: 50_000_000_000, trashedBytes: 0)
+        await checkResult("result-nothing-removed", report, look: look)
+    }
+
+    /// The failure reasons above are verbatim on purpose: `String(localized:)` follows the process language, which
+    /// is always English under `swift test`, while `Text` follows the locale set here.
+    private func checkResult(_ name: String, _ report: CleanupReport, look: Snapshot.Look) async {
+        let items = Dictionary(uniqueKeysWithValues: Fixture.representative.map { ($0.id, $0) })
+        // The freed amount counts up (14 steps of 55 ms, then a 0.2 s animation): wait for the final figure.
+        await check("\(name)", look: look, size: CGSize(width: 640, height: 230), settle: .milliseconds(1_000)) {
+            CleanupResultView(report: report, items: items).padding(32)
+        }
+    }
+
+    /// Records or compares the English and the Russian rendering, and checks Russian really shows: a fallback to
+    /// English would draw the same picture.
+    private func check(
+        _ name: String, look: Snapshot.Look, size: CGSize, settle: Duration = .milliseconds(150),
+        sourceLocation: SourceLocation = #_sourceLocation, _ view: () -> some View
+    ) async {
+        let images = await Snapshot.render(
+            view(), size: size, look: look, languages: Snapshot.languages, settle: settle)
+        for (language, image) in zip(Snapshot.languages, images) {
+            Snapshot.assertMatches(
+                image, named: "\(name)-\(look.rawValue)-\(language)", size: size, sourceLocation: sourceLocation)
+        }
+        #expect(
+            images[0].differingShare(from: images[1], tolerance: Snapshot.channelTolerance, stopAbove: 0.001) > 0.001,
+            "\(name)-\(look.rawValue): the Russian rendering looks like the English one",
+            sourceLocation: sourceLocation)
+    }
+}
+
+@Suite struct CompiledLocalizationTests {
+    /// The String Catalog is compiled into the app's resource bundle with both languages.
+    @Test func russianStringsAreInTheBundle() throws {
+        let path = try #require(Bundle.module.path(forResource: "ru", ofType: "lproj"))
+        let ru = try #require(Bundle(path: path))
+        #expect(ru.localizedString(forKey: "Scan", value: nil, table: nil) == "Сканировать")
+        let format = ru.localizedString(forKey: "%lld selected", value: nil, table: nil)
+        #expect(String(format: format, locale: Locale(identifier: "ru"), 3) == "Отмечено: 3")
+    }
+}

@@ -48,7 +48,7 @@ enum Fixture {
     // MARK: The representative set
 
     /// Merged upstream, clean: preselected, no confirmation.
-    static let merged = registered(facts("checkout-redesign", upstreamMerged: true), size: 412_000_000)
+    static let merged = registered(facts("checkout-redesign", upstreamMerged: true), size: 312_000_000)
     /// Idle for a month, clean: preselected as stale.
     static let stale = registered(facts("spike-search", daysIdle: 31), size: 96_000_000)
     /// Recent and unmerged: selectable, not preselected, no confirmation.
@@ -61,7 +61,7 @@ enum Fixture {
                 CommitSummary(sha: "a1b2c3d4e5f6a7b8c9d0", subject: "Draft CSV export"),
                 CommitSummary(sha: "0f9e8d7c6b5a49382716", subject: "Add totals row"),
             ]),
-        size: 230_000_000)
+        size: 130_000_000)
     /// A running program uses it: no action, never selectable.
     static let inUse = registered(facts("dev-server", daysIdle: 40, upstreamMerged: true), size: 64_000_000, inUse: true)
     /// A folder git does not know: Trash only, always confirmed.
@@ -74,6 +74,7 @@ enum Fixture {
     static let movedOrOffline = registered(
         facts("archive-2025", prunable: true), size: 0, movedOrOffline: true)
 
+    /// Sizes keep every total below 1 GB, so byte counts show no decimal separator (it follows the Mac's region).
     static let representative: [WorktreeItem] = [
         merged, stale, fresh, unsaved, inUse, unknown, containsRepos, movedOrOffline,
     ]
