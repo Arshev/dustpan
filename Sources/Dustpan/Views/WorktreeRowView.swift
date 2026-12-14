@@ -18,10 +18,9 @@ struct WorktreeRowView: View {
                         .font(.body.weight(.medium))
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    if !badges.isEmpty {
-                        HStack(spacing: 6) {
-                            ForEach(badges, id: \.self) { BadgeView(badge: $0) }
-                        }
+                    HStack(spacing: 6) {
+                        ForEach(badges, id: \.self) { BadgeView(badge: $0) }
+                        lastTouched
                     }
                 }
                 .padding(.leading, 4)
@@ -38,6 +37,26 @@ struct WorktreeRowView: View {
         .padding(.vertical, 10)
         .padding(.horizontal, 16)
         .help(Text(verbatim: item.id.path(percentEncoded: false)))
+    }
+}
+
+extension WorktreeRowView {
+    /// When the tree was last touched, for every tree whose directory is there.
+    @ViewBuilder fileprivate var lastTouched: some View {
+        if case .registered(let facts, _, _) = item.kind, !facts.entry.isPrunable, facts.lastActivity > .distantPast {
+            let days = calendarDaysSince(facts.lastActivity, now: Date())
+            Group {
+                switch days {
+                case 0: Text("today", bundle: .module)
+                case 1: Text("yesterday", bundle: .module)
+                default: Text("\(days) days ago", bundle: .module)
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+            .help(Text("Last activity in this worktree", bundle: .module))
+        }
     }
 }
 

@@ -9,7 +9,7 @@ enum SettingsKey {
 }
 
 @MainActor @Observable final class AppModel {
-    enum Phase: Equatable { case idle, scanning, results, cleaning, done }
+    enum Phase: Equatable { case idle, scanning, results, cleaning }
 
     var phase: Phase = .idle
     var report: WorktreeScanReport?

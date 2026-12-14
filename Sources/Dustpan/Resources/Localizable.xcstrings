@@ -11,6 +11,58 @@
         }
       }
     },
+    "%lld days ago": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld day ago"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld days ago"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld дн. назад"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld дн. назад"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld дн. назад"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld дн. назад"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld days idle": {
       "localizations": {
         "en": {
@@ -561,6 +613,16 @@
         }
       }
     },
+    "Last activity in this worktree": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Последняя активность в этом дереве"
+          }
+        }
+      }
+    },
     "locked": {
       "localizations": {
         "ru": {
@@ -783,6 +845,16 @@
         }
       }
     },
+    "Remote data was never fetched": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Данные с сервера ни разу не загружались"
+          }
+        }
+      }
+    },
     "Scan": {
       "localizations": {
         "ru": {
@@ -843,6 +915,16 @@
         }
       }
     },
+    "today": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "сегодня"
+          }
+        }
+      }
+    },
     "unknown to git": {
       "localizations": {
         "ru": {
@@ -879,6 +961,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Worktree"
+          }
+        }
+      }
+    },
+    "yesterday": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "вчера"
           }
         }
       }

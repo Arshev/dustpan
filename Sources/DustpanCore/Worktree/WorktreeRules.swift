@@ -64,6 +64,14 @@ public struct WorktreePolicy: Sendable {
     public init(staleAfterDays: Int = 14) { self.staleAfterDays = max(1, staleAfterDays) }
 }
 
+/// Whole calendar days from `date` to `now` (0 for today and for a future date, 1 for yesterday).
+public func calendarDaysSince(_ date: Date, now: Date, calendar: Calendar = .current) -> Int {
+    let days = calendar.dateComponents(
+        [.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)
+    ).day ?? 0
+    return max(0, days)
+}
+
 /// Decides badges, preselection, action and confirmation for one worktree. Pure: no git, no filesystem.
 /// - Parameter movedOrOffline: for an entry whose directory is missing: the tree was found elsewhere or its
 ///   volume is not mounted.

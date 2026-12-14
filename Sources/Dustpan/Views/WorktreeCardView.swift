@@ -113,6 +113,9 @@ struct WorktreeCardView: View {
                     if days >= 1 {
                         note("clock.arrow.circlepath", Text("Remote data is \(days) days old", bundle: .module))
                     }
+                } else if hasRegisteredItems {
+                    // Merged and pushed are judged by the remote refs on disk: say they were never fetched.
+                    note("clock.arrow.circlepath", Text("Remote data was never fetched", bundle: .module))
                 }
                 if report.usageCheckFailed {
                     note(
@@ -130,6 +133,10 @@ struct WorktreeCardView: View {
             .padding(.horizontal, 6)
             .transition(.opacity)
         }
+    }
+
+    private var hasRegisteredItems: Bool {
+        items.contains { if case .registered = $0.kind { true } else { false } }
     }
 
     private func note(_ symbol: String, _ text: Text) -> some View {

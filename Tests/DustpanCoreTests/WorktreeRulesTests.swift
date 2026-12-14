@@ -204,3 +204,14 @@ private let cases: [Case] = [
         facts(daysAgo: 30), pr: nil, inUse: false, now: now, policy: WorktreePolicy(), movedOrOffline: true)
     #expect(present == evaluate(facts(daysAgo: 30), pr: nil, inUse: false, now: now, policy: WorktreePolicy()))
 }
+
+@Test func calendarDaysCountMidnightsNotHours() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
+    let evening = Date(timeIntervalSince1970: 1_799_971_200 + 23 * 3600)  // 23:00 UTC, a midnight + 23 h
+    let nextMorning = evening.addingTimeInterval(2 * 3600)  // 01:00 the next day
+    #expect(calendarDaysSince(evening, now: evening.addingTimeInterval(30 * 60), calendar: calendar) == 0)
+    #expect(calendarDaysSince(evening, now: nextMorning, calendar: calendar) == 1)
+    #expect(calendarDaysSince(evening, now: nextMorning.addingTimeInterval(86_400), calendar: calendar) == 2)
+    #expect(calendarDaysSince(nextMorning, now: evening, calendar: calendar) == 0)
+}

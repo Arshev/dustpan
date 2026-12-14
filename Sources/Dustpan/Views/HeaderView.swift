@@ -76,7 +76,7 @@ private struct ScanRing: View {
 
     /// The ring also turns while cleaning.
     private var isScanning: Bool { phase == .scanning || phase == .cleaning }
-    private var hasResults: Bool { phase == .results || phase == .done }
+    private var hasResults: Bool { phase == .results }
 
     var body: some View {
         ZStack {
