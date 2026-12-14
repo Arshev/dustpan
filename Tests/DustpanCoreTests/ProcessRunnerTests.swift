@@ -26,12 +26,9 @@ private extension String {
         #expect(r.stdoutString == "a b  c\n")
     }
 
-    @Test func nonZeroExitIsReturnedByRunAndThrownByRunChecked() async throws {
+    @Test func nonZeroExitIsReturnedNotThrown() async throws {
         let r = try await ProcessRunner().run(URL(filePath: "/usr/bin/false"), [])
         #expect(r.status == 1)
-        await #expect(throws: ProcessError.self) {
-            try await ProcessRunner().runChecked(URL(filePath: "/usr/bin/false"), [])
-        }
     }
 
     @Test func envIsMergedIntoInheritedEnvironment() async throws {

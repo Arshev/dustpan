@@ -28,18 +28,6 @@ extension CommandRunning {
     public func run(_ tool: URL, _ args: [String], cwd: URL? = nil) async throws -> ProcessResult {
         try await run(tool, args, cwd: cwd, env: [:])
     }
-
-    /// Like `run`, but throws `ProcessError.nonZeroExit` on a non-zero exit status.
-    public func runChecked(
-        _ tool: URL, _ args: [String], cwd: URL? = nil, env: [String: String] = [:]
-    ) async throws -> ProcessResult {
-        let result = try await run(tool, args, cwd: cwd, env: env)
-        guard result.status == 0 else {
-            throw ProcessError.nonZeroExit(
-                status: result.status, stderr: String(decoding: result.stderr, as: UTF8.self))
-        }
-        return result
-    }
 }
 
 /// Runs external programs directly (no shell) with an argument array.

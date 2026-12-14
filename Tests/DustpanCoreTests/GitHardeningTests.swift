@@ -1,0 +1,306 @@
+import Foundation
+import Testing
+
+@testable import DustpanCore
+
+private struct NoUsage: UsageProbing {
+    func pathsInUse() async throws -> Set<String> { [] }
+}
+
+/// Runs everything for real and remembers every command line and environment.
+private final class RecordingRunner: CommandRunning, @unchecked Sendable {
+    struct Call {
+        let tool: URL
+        let args: [String]
+        let env: [String: String]
+    }
+
+    private let inner = ProcessRunner()
+    private let lock = NSLock()
+    private var recorded: [Call] = []
+    var calls: [Call] { lock.withLock { recorded } }
+
+    func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws -> ProcessResult {
+        lock.withLock { recorded.append(Call(tool: tool, args: args, env: env)) }
+        return try await inner.run(tool, args, cwd: cwd, env: env)
+    }
+}
+
+/// A fixture plus probe programs: each probe touches its own marker file when something runs it.
+private struct HardeningSetup {
+    let fixture: GitFixture
+    let trash: TestTrash
+    let runner = RecordingRunner()
+    let markers: URL
+
+    init() throws {
+        fixture = try GitFixture()
+        trash = try TestTrash()
+        markers = fixture.root.appending(path: "markers", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: markers, withIntermediateDirectories: true)
+    }
+
+    var client: GitClient { GitClient(runner: runner, git: fixture.gitURL) }
+
+    /// Path of an executable that touches the marker `name`.
+    func probe(_ name: String) throws -> String {
+        let script = fixture.root.appending(path: "probe-\(name).sh", directoryHint: .notDirectory)
+        try "#!/bin/sh\ntouch '\(marker(name))'\n".write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        return script.path(percentEncoded: false)
+    }
+
+    /// A shell one-liner that touches the marker `name`; arguments git appends go to `:`.
+    func probeCommand(_ name: String) -> String { "touch '\(marker(name))'; :" }
+
+    /// A clean filter that touches the marker `name` and passes its input through.
+    func probeFilter(_ name: String) -> String { probeCommand(name) + "; cat" }
+
+    private func marker(_ name: String) -> String {
+        markers.appending(path: name, directoryHint: .notDirectory).path(percentEncoded: false)
+    }
+
+    /// Names of the probes that ran since the last call; clears them.
+    func fired() throws -> [String] {
+        let names = try FileManager.default.contentsOfDirectory(atPath: markers.path(percentEncoded: false))
+        for name in names { try FileManager.default.removeItem(at: markers.appending(path: name)) }
+        return names.sorted()
+    }
+
+    /// Gives `file` a new modification time, so status has to read (and filter) its content again.
+    func touch(_ file: URL, secondsAgo: Double) throws {
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSinceNow: -secondsAgo)], ofItemAtPath: file.path)
+    }
+
+    func scan() async -> WorktreeScanReport {
+        await WorktreeScanService(
+            tools: ToolLocator(), runner: runner, usage: NoUsage(), sizer: SizeCalculator(),
+            policy: WorktreePolicy(), checkPullRequests: false, now: { Date() }
+        ).scan(roots: [fixture.root])
+    }
+
+    func entry(for dir: URL) async throws -> GitWorktreeEntry {
+        let all = try await client.worktrees(commonGitDir: fixture.commonGitDir)
+        let want = canonicalURL(dir) ?? dir
+        return try #require(all.first { canonicalURL($0.path) == want })
+    }
+
+    func facts(_ dir: URL) async throws -> WorktreeFacts {
+        try await client.facts(
+            for: try await entry(for: dir), commonGitDir: fixture.commonGitDir, baseRef: "origin/main",
+            localBaseBranch: "main")
+    }
+
+    func remove(_ dir: URL, confirmed: Bool = false) async throws -> RemovalOutcome {
+        let remover = WorktreeRemover(
+            git: client, usage: NoUsage(), trash: trash, policy: WorktreePolicy(), now: { Date() })
+        return try await remover.remove(
+            try await entry(for: dir), commonGitDir: fixture.commonGitDir, baseRef: "origin/main",
+            localBaseBranch: "main", pr: nil, confirmed: confirmed)
+    }
+
+    /// A pushed branch merged into main: its removal deletes the branch with `update-ref -d`.
+    func mergedWorktree(_ branch: String) throws -> URL {
+        let dir = try fixture.addWorktree(branch: branch)
+        try fixture.commit(in: dir, file: "\(branch).txt", message: "work")
+        try fixture.push(branch: branch, in: dir)
+        try fixture.merge(branch: branch, squash: false)
+        return dir
+    }
+
+    /// A detached HEAD on a commit no branch holds: its removal pins the commit with `update-ref`.
+    func detachedWorktree(_ branch: String) throws -> URL {
+        let dir = try fixture.addWorktree(branch: branch)
+        try fixture.git(["checkout", "--detach"], in: dir)
+        try fixture.commit(in: dir, file: "\(branch).txt", message: "only here")
+        return dir
+    }
+
+    func config(_ key: String, _ value: String) throws {
+        try fixture.git(["config", key, value], in: fixture.repo)
+    }
+
+    func cleanup() {
+        trash.cleanup()
+        fixture.cleanup()
+    }
+}
+
+@Suite struct GitHardeningTests {
+    @Test func everyGitCallCarriesTheHardening() async throws {
+        let s = try HardeningSetup()
+        defer { s.cleanup() }
+        let merged = try s.mergedWorktree("ft-merged")
+        let detached = try s.detachedWorktree("ft-detached")
+        try s.config("filter.dp.clean", "cat")
+        try s.config("hook.dp.command", "true")
+
+        let report = await s.scan()
+        #expect(report.items.count == 2 && report.skipped.isEmpty)
+        _ = try await s.remove(merged)
+        _ = try await s.remove(detached, confirmed: true)
+
+        let calls = s.runner.calls
+        let prefix = GitClient.hardeningOptions
+        #expect(calls.allSatisfy { $0.tool == s.fixture.gitURL })
+        var subcommands = Set<String>()
+        for call in calls {
+            #expect(Array(call.args.prefix(prefix.count)) == prefix, "\(call.args)")
+            for (key, value) in GitClient.hardeningEnv { #expect(call.env[key] == value, "\(call.args)") }
+            let rest = call.args.dropFirst(prefix.count)
+            let command = rest.first == "-C" ? rest.dropFirst(2) : rest.dropFirst()
+            let subcommand = try #require(command.first)
+            subcommands.insert(subcommand)
+            if !GitClient.runsNoRepoPrograms.contains(subcommand) {
+                // The filter driver and the hook of this repository are switched off by name.
+                let count = try #require(call.env["GIT_CONFIG_COUNT"].flatMap { Int($0) })
+                let overrides = Dictionary(
+                    (0..<count).map { (call.env["GIT_CONFIG_KEY_\($0)"] ?? "", call.env["GIT_CONFIG_VALUE_\($0)"]) },
+                    uniquingKeysWith: { first, _ in first })
+                #expect(overrides["filter.dp.clean"] == "" && overrides["filter.dp.process"] == "", "\(call.args)")
+                #expect(overrides["hook.dp.enabled"] == "false", "\(call.args)")
+            }
+        }
+        #expect(subcommands.isSuperset(of: ["worktree", "status", "log", "ls-files", "update-ref", "config"]))
+    }
+
+    @Test func repositoryFsmonitorNeverRuns() async throws {
+        let s = try HardeningSetup()
+        defer { s.cleanup() }
+        let merged = try s.mergedWorktree("ft-fsmonitor")
+        try s.config("core.fsmonitor", try s.probe("fsmonitor"))
+        try s.fixture.git(["status"], in: merged)
+        try #require(try s.fired() == ["fsmonitor"])  // the attack works on plain git
+
+        let report = await s.scan()
+        _ = try await s.facts(merged)
+        let outcome = try await s.remove(merged)
+
+        #expect(try s.fired() == [])
+        #expect(report.items.count == 1)
+        #expect(outcome.branchDeleted == "ft-fsmonitor")
+    }
+
+    @Test func repositoryHooksNeverRunWhenBranchesAreDeletedOrCommitsPinned() async throws {
+        let s = try HardeningSetup()
+        defer { s.cleanup() }
+        let merged = try s.mergedWorktree("ft-hooks")
+        let detached = try s.detachedWorktree("ft-pin")
+        let hooks = s.fixture.commonGitDir.appending(path: "hooks", directoryHint: .isDirectory)
+        for name in ["reference-transaction", "post-checkout", "post-index-change"] {
+            try FileManager.default.copyItem(
+                at: URL(filePath: try s.probe("hookdir")), to: hooks.appending(path: name, directoryHint: .notDirectory))
+        }
+        // Configured hooks (git 2.54) are not covered by core.hooksPath.
+        try s.config("hook.dp.command", s.probeCommand("configured"))
+        try s.config("hook.dp.event", "reference-transaction")
+        try s.fixture.git(["update-ref", "refs/probe", "HEAD"], in: s.fixture.repo)
+        try #require(try s.fired() == ["configured", "hookdir"])  // the attack works on plain git
+
+        _ = await s.scan()
+        let deleted = try await s.remove(merged)
+        let pinned = try await s.remove(detached, confirmed: true)
+
+        #expect(try s.fired() == [])
+        #expect(deleted.branchDeleted == "ft-hooks")
+        #expect(pinned.keptRef != nil)
+    }
+
+    @Test func repositoryFilterDriversNeverRun() async throws {
+        let s = try HardeningSetup()
+        defer { s.cleanup() }
+        let dir = try s.fixture.addWorktree(branch: "ft-filter")
+        try s.fixture.commit(in: dir, file: "a.txt", message: "a")
+        try s.fixture.commit(in: dir, file: "b.txt", message: "b")
+        let attributes = s.fixture.commonGitDir.appending(path: "info/attributes", directoryHint: .notDirectory)
+        try "a.txt filter=dp\nb.txt filter=x=y.z\n".write(to: attributes, atomically: true, encoding: .utf8)
+        try s.config("filter.dp.clean", s.probeFilter("clean"))
+        try s.config("filter.dp.required", "true")  // a filter that cannot run would make status die
+        // A driver name holding "=" and "." must still be switched off.
+        try s.config("filter.x=y.z.process", try s.probe("process"))
+        for name in ["a.txt", "b.txt"] { try s.touch(dir.appending(path: name), secondsAgo: 100) }
+        _ = try? s.fixture.git(["status"], in: dir)  // the probe does not speak the filter protocol: git dies
+        try #require(try s.fired() == ["clean", "process"])  // the attack works on plain git
+        for name in ["a.txt", "b.txt"] { try s.touch(dir.appending(path: name), secondsAgo: 200) }
+
+        let report = await s.scan()
+        let facts = try await s.facts(dir)
+
+        #expect(try s.fired() == [])
+        #expect(report.items.count == 1 && report.skipped.isEmpty)
+        #expect(facts.dirtyFiles == [])  // the files hold what was committed
+    }
+
+    @Test func submodulesAreNotEnteredButNeedConfirmation() async throws {
+        let s = try HardeningSetup()
+        defer { s.cleanup() }
+        let lib = s.fixture.root.appending(path: "lib-src", directoryHint: .isDirectory)
+        try s.fixture.git(["init", "--initial-branch=main", lib.path], in: s.fixture.root)
+        try s.fixture.git(["config", "user.name", "Fixture"], in: lib)
+        try s.fixture.git(["config", "user.email", "fixture@example.com"], in: lib)
+        try "* filter=dp\n".write(to: lib.appending(path: ".gitattributes"), atomically: true, encoding: .utf8)
+        try s.fixture.git(["add", ".gitattributes"], in: lib)
+        try s.fixture.commit(in: lib, file: "lib.txt", message: "lib")
+        let dir = try s.fixture.addWorktree(branch: "ft-sub")
+        // Under a folder the nested-repository walk skips.
+        try s.fixture.git(
+            ["-c", "protocol.file.allow=always", "submodule", "add", lib.path, "vendor/lib"], in: dir)
+        let ghost = try s.fixture.git(["rev-parse", "HEAD"], in: dir)
+        try s.fixture.git(["update-index", "--add", "--cacheinfo", "160000,\(ghost),vendor/ghost"], in: dir)
+        try s.fixture.git(["commit", "-m", "submodules"], in: dir)
+        // Not checked out: an empty folder, as `git clone` without `--recurse-submodules` leaves it.
+        try FileManager.default.createDirectory(
+            at: dir.appending(path: "vendor/ghost", directoryHint: .isDirectory), withIntermediateDirectories: true)
+        let sub = dir.appending(path: "vendor/lib", directoryHint: .isDirectory)
+        try s.fixture.git(["config", "filter.dp.clean", s.probeFilter("submodule-clean")], in: sub)
+        try s.touch(sub.appending(path: "lib.txt"), secondsAgo: 100)
+        try s.fixture.git(["status"], in: dir)
+        try #require(try s.fired() == ["submodule-clean"])  // the attack works on plain git
+        try s.touch(sub.appending(path: "lib.txt"), secondsAgo: 200)
+        try "wip".write(to: sub.appending(path: "wip.txt"), atomically: true, encoding: .utf8)
+
+        let facts = try await s.facts(dir)
+
+        #expect(try s.fired() == [])
+        #expect(facts.dirtyFiles == [])
+        // A checked-out submodule is reported like any repository inside the tree; a gitlink with nothing
+        // checked out is not.
+        #expect(facts.nestedRepos == [try #require(canonicalURL(sub)).path(percentEncoded: false)])
+        let verdict = evaluate(
+            facts, pr: nil, inUse: false, now: Date(), policy: WorktreePolicy(), movedOrOffline: false)
+        #expect(verdict.requiresConfirmation && !verdict.preselected)
+    }
+
+    @Test func signatureProgramsNeverRun() async throws {
+        let s = try HardeningSetup()
+        defer { s.cleanup() }
+        let repo = s.fixture.repo
+        let commit = """
+            tree \(try s.fixture.git(["rev-parse", "HEAD^{tree}"], in: repo))
+            parent \(try s.fixture.git(["rev-parse", "HEAD"], in: repo))
+            author Fixture <fixture@example.com> 1700000000 +0000
+            committer Fixture <fixture@example.com> 1700000000 +0000
+            gpgsig -----BEGIN SSH SIGNATURE-----
+             U1NIU0lH
+             -----END SSH SIGNATURE-----
+
+            signed
+
+            """
+        let file = s.fixture.root.appending(path: "signed-commit", directoryHint: .notDirectory)
+        try commit.write(to: file, atomically: true, encoding: .utf8)
+        let sha = try s.fixture.git(["hash-object", "-t", "commit", "-w", file.path], in: repo)
+        let dir = try s.fixture.addWorktree(branch: "ft-signed", from: sha)
+        try s.config("log.showSignature", "true")
+        try s.config("gpg.ssh.allowedSignersFile", "/dev/null")
+        try s.config("gpg.ssh.program", try s.probe("ssh-program"))
+        try s.fixture.git(["log", "-1", "--format=%H", "ft-signed"], in: repo)
+        try #require(try s.fired() == ["ssh-program"])  // the attack works on plain git
+
+        let facts = try await s.facts(dir)
+
+        #expect(try s.fired() == [])
+        #expect(facts.unpushedCommits.map(\.sha) == [sha])
+    }
+}

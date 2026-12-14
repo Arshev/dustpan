@@ -65,18 +65,36 @@ extension GitClient {
         guard let nested = nestedRepositories(in: root) else {
             throw FactsError.unreadableDirectory(root.path(percentEncoded: false))
         }
-        facts.nestedRepos = nested
+        facts.nestedRepos = Set(nested + (try await submodules(path, root: root))).sorted()
         return facts
     }
 
+    /// Canonical paths of the checked-out submodules (gitlinks whose directory holds a `.git`), at any depth and
+    /// inside folders the nested-repository walk skips: status does not look into them (see `dirtyFiles`).
+    private func submodules(_ path: String, root: URL) async throws -> [String] {
+        let result = try await runChecked(.directory(path), ["ls-files", "--stage", "-z"])
+        return result.stdout.split(separator: 0).compactMap { field in
+            // "<mode> <object> <stage>\t<path>"
+            let record = String(decoding: field, as: UTF8.self)
+            guard record.hasPrefix("160000 "), let tab = record.firstIndex(of: "\t") else { return nil }
+            let dir = root.appending(path: String(record[record.index(after: tab)...]), directoryHint: .isDirectory)
+            var info = stat()
+            guard lstat(dir.appending(path: ".git").path(percentEncoded: false), &info) == 0 else { return nil }
+            return canonicalURL(dir)?.path(percentEncoded: false)
+        }
+    }
+
     private func gitIn(_ path: String, _ args: [String]) async throws -> ProcessResult {
-        try await runner.run(git, ["-C", path] + args)
+        try await run(.directory(path), args)
     }
 
     private func dirtyFiles(_ path: String) async throws -> [String] {
-        let result = try await runner.runChecked(
-            // --no-optional-locks: status must not refresh (rewrite) the index, which would fake activity.
-            git, ["--no-optional-locks", "-C", path, "status", "--porcelain=v1", "-z", "--untracked-files=normal"])
+        // --ignore-submodules=dirty: looking inside a submodule's files means starting git in it, under the
+        // submodule's own config, whose filter drivers were not switched off. A submodule whose checked-out
+        // commit moved is still listed; one with work of its own is among `nestedRepos` (see `submodules`).
+        let result = try await runChecked(
+            .directory(path),
+            ["status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=dirty"])
         var names: [String] = []
         var fields = result.stdout.split(separator: 0, omittingEmptySubsequences: true).makeIterator()
         while let field = fields.next() {
@@ -100,9 +118,8 @@ extension GitClient {
     ) async throws -> (hasUpstream: Bool, merged: Bool) {
         if entry.isDetached || entry.branch == nil { return (false, false) }
         // LC_ALL=C: the stderr check below matches English messages.
-        let result = try await runner.run(
-            git, ["-C", path, "rev-parse", "--symbolic-full-name", "@{u}"],
-            cwd: nil, env: ["LC_ALL": "C"])
+        let result = try await run(
+            .directory(path), ["rev-parse", "--symbolic-full-name", "@{u}"], env: ["LC_ALL": "C"])
         if result.status == 128 {
             // 128 is git's generic die code: only these two messages mean "no usable upstream".
             let stderr = String(decoding: result.stderr, as: UTF8.self)
@@ -142,7 +159,7 @@ extension GitClient {
         guard let branch = entry.branch, let start = try await creationPoint(path, branch: branch) else {
             return (true, false)
         }
-        let tip = try await runner.runChecked(git, ["-C", path, "rev-parse", "--verify", "--quiet", upstream])
+        let tip = try await runChecked(.directory(path), ["rev-parse", "--verify", "--quiet", upstream])
         return (true, tip.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines) != start)
     }
 
@@ -175,7 +192,7 @@ extension GitClient {
         var args = ["log", "--format=%H%x1f%s", "HEAD", "--not", "--remotes"]
         if let localBaseBranch { args.append(localBaseBranch) }
         args.append("--")  // a top-level file or directory named like a ref must not be ambiguous
-        let result = try await runner.runChecked(git, ["-C", path] + args)
+        let result = try await runChecked(.directory(path), args)
         return result.stdoutString.split(separator: "\n").compactMap { line in
             let parts = line.split(separator: "\u{1F}", maxSplits: 1, omittingEmptySubsequences: false)
             guard parts.count == 2 else { return nil }
@@ -194,12 +211,12 @@ extension GitClient {
     private func lastActivity(_ path: String) async throws -> Date {
         var latest = Date.distantPast
         if try await hasCommits(path) {
-            let result = try await runner.runChecked(git, ["-C", path, "log", "-1", "--format=%ct", "HEAD", "--"])
+            let result = try await runChecked(.directory(path), ["log", "-1", "--format=%ct", "HEAD", "--"])
             if let seconds = TimeInterval(result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)) {
                 latest = Date(timeIntervalSince1970: seconds)
             }
         }
-        let gitDir = try await runner.runChecked(git, ["-C", path, "rev-parse", "--absolute-git-dir"])
+        let gitDir = try await runChecked(.directory(path), ["rev-parse", "--absolute-git-dir"])
         let dir = URL(
             filePath: gitDir.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines),
             directoryHint: .isDirectory)
@@ -217,10 +234,10 @@ extension GitClient {
     /// A worktree on a branch is trivially reachable.
     private func detachedReachable(_ path: String, entry: GitWorktreeEntry) async throws -> Bool {
         guard entry.isDetached, let head = entry.head else { return true }
-        let result = try await runner.runChecked(
-            git,
-            ["-C", path, "for-each-ref", "--contains", head, "--count=1", "--format=%(refname)",
-             "refs/heads", "refs/remotes", "refs/tags"])
+        let result = try await runChecked(
+            .directory(path),
+            ["for-each-ref", "--contains", head, "--count=1", "--format=%(refname)", "refs/heads", "refs/remotes",
+             "refs/tags"])
         return !result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 

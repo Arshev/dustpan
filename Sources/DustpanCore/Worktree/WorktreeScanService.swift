@@ -100,7 +100,7 @@ public struct WorktreeScanService: Sendable {
                 next += 1
                 group.addTask {
                     (index, await scanRepository(
-                        commonDirs[index], git: git, gitURL: gitURL, gh: ghURL, inUse: inUse,
+                        commonDirs[index], git: git, gh: ghURL, inUse: inUse,
                         liveRecords: found.liveWorktreeRecords))
                 }
             }
@@ -147,7 +147,7 @@ public struct WorktreeScanService: Sendable {
 
     /// nil when the repository cannot be read: its items are skipped, other repositories are unaffected.
     private func scanRepository(
-        _ commonDir: URL, git: GitClient, gitURL: URL, gh: URL?, inUse: Set<String>?, liveRecords: Set<String>
+        _ commonDir: URL, git: GitClient, gh: URL?, inUse: Set<String>?, liveRecords: Set<String>
     ) async -> RepoOutcome? {
         do {
             let entries = try await git.worktrees(commonGitDir: commonDir)
@@ -179,7 +179,7 @@ public struct WorktreeScanService: Sendable {
                     outcome.fetchedAt = min(outcome.fetchedAt ?? date, date)
                 }
                 let id = canonicalURL(entry.path) ?? entry.path
-                let pr = await matchedPR(for: rawFacts, states: prStates, git: gitURL)
+                let pr = await matchedPR(for: rawFacts, states: prStates, git: git)
                 let facts = applyPRCoverage(rawFacts, pr: pr)
                 let busy = inUse.map { isInUse(id, inUse: $0) } ?? true
                 let moved =
@@ -215,12 +215,11 @@ public struct WorktreeScanService: Sendable {
     /// A PR applies when it is open, or the local tip equals its head, or the tip is an ancestor of it.
     /// Branch names get reused; a merged PR for an unrelated earlier branch must not mark this one.
     private func matchedPR(
-        for facts: WorktreeFacts, states: [String: PullRequestInfo], git: URL
+        for facts: WorktreeFacts, states: [String: PullRequestInfo], git: GitClient
     ) async -> MatchedPR? {
         let entry = facts.entry
         guard !entry.isDetached, let branch = entry.branch, let info = states[branch] else { return nil }
-        let covers = await prHead(
-            info.headOid, covers: entry.head, commonGitDir: facts.commonGitDir, runner: runner, git: git)
+        let covers = await git.prHead(info.headOid, covers: entry.head, commonGitDir: facts.commonGitDir)
         if info.state != .open && !covers { return nil }
         return MatchedPR(state: info.state, headOid: info.headOid, coversTip: covers)
     }
@@ -237,17 +236,4 @@ public struct WorktreeScanService: Sendable {
             DispatchQueue.global(qos: .utility).async { continuation.resume(returning: work()) }
         }
     }
-}
-
-/// True when `tip` is `headOid` or an ancestor of it. Unknown (no tip, the head not in the repository, git
-/// failing) is false.
-func prHead(
-    _ headOid: String, covers tip: String?, commonGitDir: URL, runner: CommandRunning, git: URL
-) async -> Bool {
-    guard let tip else { return false }
-    if tip == headOid { return true }
-    let result = try? await runner.run(
-        git,
-        ["--git-dir=" + commonGitDir.path(percentEncoded: false), "merge-base", "--is-ancestor", tip, headOid])
-    return result?.status == 0
 }

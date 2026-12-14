@@ -149,7 +149,7 @@ public struct WorktreeRemover: Sendable {
         }
 
         var outcome = RemovalOutcome()
-        let gitDir = "--git-dir=" + common.path(percentEncoded: false)
+        let gitDir = GitLocation.gitDir(common)
         // A detached commit no branch holds lives only in this record: pin it before anything moves.
         if fresh.isDetached, !facts.detachedCommitReachable, let head = fresh.head {
             outcome.keptRef = try await pin(head, id: record.lastPathComponent, gitDir: gitDir)
@@ -179,15 +179,13 @@ public struct WorktreeRemover: Sendable {
         if verdict.deletesBranch && outcome.pruned, let tip = fresh.head {
             // Deletes only while the tip is still the evaluated commit.
             do {
-                _ = try await git.runner.runChecked(
-                    git.git, [gitDir, "update-ref", "-d", "refs/heads/" + branch, tip])
+                _ = try await git.runChecked(gitDir, ["update-ref", "-d", "refs/heads/" + branch, tip])
                 outcome.branchDeleted = branch
                 outcome.branchKept = nil
                 // A future branch of the same name must not inherit this one's upstream.
                 // LC_ALL=C: the stderr check below matches English messages.
-                let cfg = try await git.runner.run(
-                    git.git, [gitDir, "config", "--remove-section", "branch." + branch], cwd: nil,
-                    env: ["LC_ALL": "C"])
+                let cfg = try await git.run(
+                    gitDir, ["config", "--remove-section", "branch." + branch], env: ["LC_ALL": "C"])
                 let err = String(decoding: cfg.stderr, as: UTF8.self)
                 if cfg.status != 0 && !err.contains("no such section") {
                     outcome.problems.append(
@@ -205,19 +203,19 @@ public struct WorktreeRemover: Sendable {
     /// the tip does not apply (as in the scan's matching).
     private func rematched(_ pr: MatchedPR?, tip: String?, common: URL) async -> MatchedPR? {
         guard var pr else { return nil }
-        pr.coversTip = await prHead(pr.headOid, covers: tip, commonGitDir: common, runner: git.runner, git: git.git)
+        pr.coversTip = await git.prHead(pr.headOid, covers: tip, commonGitDir: common)
         return pr.state == .open || pr.coversTip ? pr : nil
     }
 
     /// Pins `sha` under a name no earlier pin can have: create-only, `-2`, `-3`... on a clash.
-    private func pin(_ sha: String, id: String, gitDir: String) async throws -> String {
+    private func pin(_ sha: String, id: String, gitDir: GitLocation) async throws -> String {
         let base = "refs/dustpan/kept/\(id)-\(sha.prefix(12))"
         let zero = String(repeating: "0", count: sha.count)
         for n in 1...1000 {
             let ref = n == 1 ? base : "\(base)-\(n)"
-            let made = try await git.runner.run(git.git, [gitDir, "update-ref", ref, sha, zero])
+            let made = try await git.run(gitDir, ["update-ref", ref, sha, zero])
             if made.status == 0 { return ref }
-            let there = try await git.runner.run(git.git, [gitDir, "rev-parse", "--verify", "-q", ref])
+            let there = try await git.run(gitDir, ["rev-parse", "--verify", "-q", ref])
             if there.status == 0 && there.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines) == sha {
                 return ref
             }
