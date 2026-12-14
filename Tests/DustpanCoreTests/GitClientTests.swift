@@ -70,4 +70,16 @@ struct GitClientTests {
             _ = try await client(fixture).localBaseBranch(commonGitDir: notRepo)
         }
     }
+
+    @Test func localBaseBranchFollowsOriginHeadWithoutMainOrMaster() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        try fixture.git(["branch", "-m", "main", "trunk"], in: fixture.repo)
+        try fixture.git(["push", "-u", "origin", "trunk"], in: fixture.repo)
+        try fixture.git(["remote", "set-head", "origin", "trunk"], in: fixture.repo)
+
+        let git = client(fixture)
+        #expect(try await git.localBaseBranch(commonGitDir: fixture.commonGitDir) == "trunk")
+        #expect(try await git.baseRef(commonGitDir: fixture.commonGitDir) == "origin/trunk")
+    }
 }

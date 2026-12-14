@@ -33,6 +33,32 @@ private final class RecordingRunner: CommandRunning, @unchecked Sendable {
     }
 }
 
+/// Fails `git worktree list` once `dir` is gone (after the Trash took it); everything else runs for real.
+private struct FailsListingOnceTrashed: CommandRunning {
+    let dir: URL
+    let inner = ProcessRunner()
+    func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws -> ProcessResult {
+        if args.contains("worktree") && !FileManager.default.fileExists(atPath: dir.path) {
+            return ProcessResult(status: 128, stdout: Data(), stderr: Data("fatal: boom\n".utf8))
+        }
+        return try await inner.run(tool, args, cwd: cwd, env: env)
+    }
+}
+
+/// Every create-only `update-ref` fails and no candidate pin name holds the commit; the rest runs for real.
+private struct NoPinNameRunner: CommandRunning {
+    let inner = ProcessRunner()
+    func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws -> ProcessResult {
+        let refused = ProcessResult(status: 1, stdout: Data(), stderr: Data())
+        if args.contains("--get-regexp") { return refused }  // no filter or hook names: keeps 2000 calls quick
+        if args.contains("update-ref") { return refused }
+        if args.contains("rev-parse") && args.contains(where: { $0.hasPrefix("refs/dustpan/kept/") }) {
+            return refused
+        }
+        return try await inner.run(tool, args, cwd: cwd, env: env)
+    }
+}
+
 private struct Setup {
     let fixture: GitFixture
     let trash: TestTrash
@@ -42,6 +68,13 @@ private struct Setup {
         fixture = try GitFixture()
         self.trash = try trash ?? TestTrash()
         client = GitClient(runner: runner, git: fixture.gitURL)
+    }
+
+    /// The same fixture and Trash, with git run through `runner`.
+    init(sharing other: Setup, runner: CommandRunning) {
+        fixture = other.fixture
+        trash = other.trash
+        client = GitClient(runner: runner, git: other.fixture.gitURL)
     }
 
     func remover(usage: Set<String> = [], now: Date = Date()) -> WorktreeRemover {
@@ -713,5 +746,93 @@ private struct Setup {
         }
         #expect(FileManager.default.fileExists(atPath: record.path))
         #expect(s.trash.trashedOriginals.isEmpty)
+    }
+
+    @Test func listingFailureAfterTheTrashIsReportedAndKeepsTheBranch() async throws {
+        let probe = try Setup()
+        defer { probe.cleanup() }
+        let dir = try mergedWorktree(probe, "feature/l")
+        let s = Setup(sharing: probe, runner: FailsListingOnceTrashed(dir: dir))
+
+        let outcome = try await s.remove(dir)
+
+        #expect(outcome.trashedTo != nil)
+        #expect(outcome.problems == ["worktree list: fatal: boom"])
+        // Without proof that git forgot the tree, its branch is not deleted.
+        #expect(!outcome.pruned)
+        #expect(outcome.branchDeleted == nil && outcome.branchKept == "feature/l")
+        #expect(try s.branches().contains("feature/l"))
+    }
+
+    @Test func branchConfigThatCannotBeRemovedIsReported() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let dir = try mergedWorktree(s, "feature/cfg")
+        // git takes this lock to write the config: an existing one makes the write fail.
+        let lock = s.fixture.commonGitDir.appending(path: "config.lock", directoryHint: .notDirectory)
+        try Data().write(to: lock)
+
+        let outcome = try await s.remove(dir)
+
+        #expect(outcome.branchDeleted == "feature/cfg")
+        try #require(outcome.problems.count == 1)
+        #expect(outcome.problems[0].hasPrefix("branch config feature/cfg: error: could not lock config file"))
+        try FileManager.default.removeItem(at: lock)
+        #expect(try s.fixture.git(["config", "--get", "branch.feature/cfg.merge"], in: s.fixture.repo) != "")
+    }
+
+    @Test func pinSkipsAForeignRefOfTheSameName() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let (dir, sha) = try detachedWithLocalCommit(s, "feature/f", file: "f.txt")
+        let base = "refs/dustpan/kept/feature-f-\(sha.prefix(12))"
+        let main = try s.fixture.git(["rev-parse", "main"], in: s.fixture.repo)
+        try s.fixture.git(["update-ref", base, main], in: s.fixture.repo)
+
+        let outcome = try await s.remove(dir, confirmed: true)
+
+        #expect(outcome.keptRef == base + "-2")
+        #expect(try s.fixture.git(["rev-parse", base + "-2"], in: s.fixture.repo) == sha)
+        #expect(try s.fixture.git(["rev-parse", base], in: s.fixture.repo) == main)  // untouched
+    }
+
+    @Test func pinReusesARefAlreadyHoldingTheCommit() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let (dir, sha) = try detachedWithLocalCommit(s, "feature/h", file: "h.txt")
+        let base = "refs/dustpan/kept/feature-h-\(sha.prefix(12))"
+        try s.fixture.git(["update-ref", base, sha], in: s.fixture.repo)
+
+        let outcome = try await s.remove(dir, confirmed: true)
+
+        #expect(outcome.keptRef == base)
+        let pins = try s.fixture.git(["for-each-ref", "--format=%(refname)", "refs/dustpan/kept/"], in: s.fixture.repo)
+        #expect(pins == base)
+    }
+
+    @Test func noPinNameLeftMeansNothingMoves() async throws {
+        let probe = try Setup()
+        defer { probe.cleanup() }
+        let (dir, _) = try detachedWithLocalCommit(probe, "feature/n", file: "n.txt")
+        let s = Setup(sharing: probe, runner: NoPinNameRunner())
+
+        await #expect(throws: RemovalError.outsideObject) { _ = try await s.remove(dir, confirmed: true) }
+
+        #expect(FileManager.default.fileExists(atPath: dir.path))
+        #expect(s.trash.trashedOriginals.isEmpty)
+        #expect(try s.listed().contains("feature-n"))
+    }
+
+    @Test func unknownDirectoryWithADeadGitFileIsTrashed() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let dir = s.fixture.root.appending(path: "orphan", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try "not a link\n".write(to: dir.appending(path: ".git"), atomically: true, encoding: .utf8)
+
+        let outcome = try await s.remover().removeUnknownToGit(dir, confirmed: true)
+
+        #expect(outcome.trashedTo != nil)
+        #expect(!FileManager.default.fileExists(atPath: dir.path))
     }
 }

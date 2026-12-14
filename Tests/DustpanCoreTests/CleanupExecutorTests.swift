@@ -258,4 +258,19 @@ private struct CleanupSetup {
         #expect(!s.exists(outer))
         #expect(s.trash.trashedOriginals.first?.lastPathComponent == "ft-113")
     }
+
+    @Test func unmeasurableFreeSpaceCountsAsUnchanged() async throws {
+        let s = try CleanupSetup()
+        defer { s.cleanup() }
+        let item = try await s.item(try s.mergedTree("ft-114"), size: 100)
+        let remover = WorktreeRemover(
+            git: s.client, usage: FixedUsage(), trash: s.trash, policy: WorktreePolicy(), now: { Date() })
+        let missing = s.fixture.root.appending(path: "no-such-volume", directoryHint: .isDirectory)
+
+        let report = await CleanupExecutor(remover: remover, freeSpaceAt: missing).clean([item], confirmed: [])
+
+        #expect(report.results.map(\.error) == [nil])
+        #expect(report.freeBefore == 0 && report.freeAfter == 0 && report.freedBytes == 0)
+        #expect(report.trashedBytes == 100)
+    }
 }

@@ -79,4 +79,11 @@ private extension String {
             try await ProcessRunner().run(URL(filePath: "/nonexistent/dustpan-tool"), [])
         }
     }
+
+    @Test func launchFailureIsThrownNotHung() async {
+        let missing = FileManager.default.temporaryDirectory.appending(path: "dustpan-no-such-dir-\(UUID().uuidString)")
+        await #expect(throws: (any Error).self) {
+            try await ProcessRunner().run(URL(filePath: "/bin/echo"), ["x"], cwd: missing)
+        }
+    }
 }

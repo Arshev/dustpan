@@ -135,6 +135,7 @@ private struct HardeningSetup {
         let detached = try s.detachedWorktree("ft-detached")
         try s.config("filter.dp.clean", "cat")
         try s.config("hook.dp.command", "true")
+        try s.config("filter.stray", "x")  // no driver name: nothing to switch off
 
         let report = await s.scan()
         #expect(report.items.count == 2 && report.skipped.isEmpty)
@@ -160,6 +161,7 @@ private struct HardeningSetup {
                     uniquingKeysWith: { first, _ in first })
                 #expect(overrides["filter.dp.clean"] == "" && overrides["filter.dp.process"] == "", "\(call.args)")
                 #expect(overrides["hook.dp.enabled"] == "false", "\(call.args)")
+                #expect(!overrides.keys.contains { $0.hasPrefix("filter..") || $0.hasPrefix("filter.stray") })
             }
         }
         #expect(subcommands.isSuperset(of: ["worktree", "status", "log", "ls-files", "update-ref", "config"]))
@@ -190,7 +192,8 @@ private struct HardeningSetup {
         let hooks = s.fixture.commonGitDir.appending(path: "hooks", directoryHint: .isDirectory)
         for name in ["reference-transaction", "post-checkout", "post-index-change"] {
             try FileManager.default.copyItem(
-                at: URL(filePath: try s.probe("hookdir")), to: hooks.appending(path: name, directoryHint: .notDirectory))
+                at: URL(filePath: try s.probe("hookdir")),
+                to: hooks.appending(path: name, directoryHint: .notDirectory))
         }
         // Configured hooks (git 2.54) are not covered by core.hooksPath.
         try s.config("hook.dp.command", s.probeCommand("configured"))

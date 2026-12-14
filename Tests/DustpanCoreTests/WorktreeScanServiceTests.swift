@@ -395,4 +395,42 @@ private struct StubUsage: UsageProbing {
         #expect(offline.verdict.badges == [.movedOrOffline])
         #expect(offline.verdict.action == .none)
     }
+
+    @Test func worktreeWithAnUnreadableFolderIsSkippedAndItsSiblingsAreNot() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let locked = try fixture.addWorktree(branch: "ft-locked")
+        let folder = locked.appending(path: "private", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        try fixture.addWorktree(branch: "ft-open")
+
+        let report = await service().scan(roots: [fixture.root])
+
+        // Repositories inside the unreadable folder cannot be ruled out: the tree is not offered at all.
+        #expect(report.skipped == [try #require(canonicalURL(locked)).path(percentEncoded: false)])
+        #expect(item(report, "ft-locked") == nil)
+        #expect(item(report, "ft-open") != nil)
+    }
+
+    @Test func oldestFetchTimeAcrossRepositoriesIsReported() async throws {
+        let older = try GitFixture()
+        let newer = try GitFixture()
+        let never = try GitFixture()
+        defer { [older, newer, never].forEach { $0.cleanup() } }
+        let dates = [Date(timeIntervalSince1970: 1_700_000_000), Date(timeIntervalSince1970: 1_750_000_000)]
+        for (fixture, date) in zip([older, newer], dates) {
+            let fetchHead = fixture.commonGitDir.appending(path: "FETCH_HEAD", directoryHint: .notDirectory)
+            try Data().write(to: fetchHead)
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: fetchHead.path)
+        }
+        for fixture in [older, newer, never] { try fixture.addWorktree(branch: "ft-x") }
+
+        let report = await service().scan(roots: [older.root, newer.root, never.root])
+
+        #expect(report.items.count == 3)
+        // A repository never fetched does not hide how stale the others are.
+        #expect(report.remoteRefsFetchedAt == dates[0])
+    }
 }
