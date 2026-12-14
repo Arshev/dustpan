@@ -1,0 +1,89 @@
+import Foundation
+
+public enum PRState: String, Sendable, Codable { case open, merged, closed }
+
+public enum WorktreeBadge: Hashable, Sendable {
+    case merged, prMerged, prClosed, prOpen, stale(days: Int), unsavedWork, inUse, detached, locked
+    case missingDirectory, unknownToGit
+}
+
+public enum WorktreeAction: Equatable, Sendable { case trashAndPrune, pruneOnly, trashOnly, none }
+
+public struct WorktreeVerdict: Equatable, Sendable {
+    public var badges: Set<WorktreeBadge>
+    public var preselected: Bool
+    public var action: WorktreeAction
+    public var requiresConfirmation: Bool
+    /// Only a merged branch with no unpushed commits is deleted: unpushed commits live nowhere else.
+    public var deletesBranch: Bool
+
+    public init(
+        badges: Set<WorktreeBadge> = [], preselected: Bool = false, action: WorktreeAction = .none,
+        requiresConfirmation: Bool = false, deletesBranch: Bool = false
+    ) {
+        self.badges = badges
+        self.preselected = preselected
+        self.action = action
+        self.requiresConfirmation = requiresConfirmation
+        self.deletesBranch = deletesBranch
+    }
+}
+
+public struct WorktreePolicy: Sendable {
+    public var staleAfterDays: Int = 14
+    public init(staleAfterDays: Int = 14) { self.staleAfterDays = staleAfterDays }
+}
+
+/// Decides badges, preselection, action and confirmation for one worktree. Pure: no git, no filesystem.
+public func evaluate(
+    _ f: WorktreeFacts, pr: PRState?, inUse: Bool, now: Date, policy: WorktreePolicy
+) -> WorktreeVerdict {
+    let entry = f.entry
+    // The main (and bare) entry is never removable.
+    if entry.isMain || entry.isBare { return WorktreeVerdict() }
+
+    var badges: Set<WorktreeBadge> = []
+    if entry.isLocked { badges.insert(.locked) }
+    if inUse { badges.insert(.inUse) }
+    let blocked = entry.isLocked || inUse
+
+    // A prunable entry has no directory, so its facts are "unknown", not "clean and old":
+    // no merged/stale/unsaved rule may run on them.
+    if entry.isPrunable {
+        badges.insert(.missingDirectory)
+        return WorktreeVerdict(
+            badges: badges, preselected: !blocked, action: blocked ? .none : .pruneOnly)
+    }
+
+    let unsaved = !f.dirtyFiles.isEmpty || !f.unpushedCommits.isEmpty
+    let merged = f.hasUpstream && f.upstreamMergedIntoBase
+    let idleDays = Int(now.timeIntervalSince(f.lastActivity) / 86_400)
+    let stale = idleDays >= policy.staleAfterDays
+    let unreachable = entry.isDetached && !f.detachedCommitReachable
+
+    if unsaved { badges.insert(.unsavedWork) }
+    if merged { badges.insert(.merged) }
+    if stale { badges.insert(.stale(days: idleDays)) }
+    if entry.isDetached { badges.insert(.detached) }
+    switch pr {
+    case .merged: badges.insert(.prMerged)
+    case .closed: badges.insert(.prClosed)
+    case .open: badges.insert(.prOpen)
+    case nil: break
+    }
+
+    if blocked {
+        return WorktreeVerdict(badges: badges, preselected: false, action: .none)
+    }
+    let preselected = !unsaved && !unreachable && (merged || pr == .merged || pr == .closed || stale)
+    let deletesBranch =
+        entry.branch != nil && (merged || pr == .merged) && f.unpushedCommits.isEmpty
+    return WorktreeVerdict(
+        badges: badges, preselected: preselected, action: .trashAndPrune,
+        requiresConfirmation: unsaved || unreachable, deletesBranch: deletesBranch)
+}
+
+/// A directory git does not know about: only the Trash action, always confirmed.
+public func evaluateUnknownToGit() -> WorktreeVerdict {
+    WorktreeVerdict(badges: [.unknownToGit], action: .trashOnly, requiresConfirmation: true)
+}
