@@ -131,25 +131,25 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "отмечен %lld"
+                  "value": "Отмечено: %lld"
                 }
               },
               "few": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "отмечено %lld"
+                  "value": "Отмечено: %lld"
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "отмечено %lld"
+                  "value": "Отмечено: %lld"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "отмечено %lld"
+                  "value": "Отмечено: %lld"
                 }
               }
             }
@@ -273,25 +273,25 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Простаивает после %lld дня"
+                  "value": "Считать простаивающим через %lld дн."
                 }
               },
               "few": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Простаивает после %lld дней"
+                  "value": "Считать простаивающим через %lld дн."
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Простаивает после %lld дней"
+                  "value": "Считать простаивающим через %lld дн."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Простаивает после %lld дня"
+                  "value": "Считать простаивающим через %lld дн."
                 }
               }
             }
@@ -324,7 +324,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "влита"
+            "value": "ветка влита"
           }
         }
       }
@@ -334,7 +334,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Worktree не найдены"
+            "value": "Деревья worktree не найдены"
           }
         }
       }
@@ -486,7 +486,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "неизвестно git"
+            "value": "git не знает"
           }
         }
       }

@@ -22,15 +22,18 @@ enum SettingsKey {
         refreshFreeSpace()
     }
 
+    private var items: [WorktreeItem] { report?.items ?? [] }
+
     /// Sum of the selected items; an item inside another selected item is not counted twice.
-    var selectedBytes: Int64 {
-        Self.totalSize(of: report?.items.filter { selection.contains($0.id) } ?? [])
-    }
+    var selectedBytes: Int64 { WorktreeSelection.totalSize(selection, items: items) }
 
     /// Everything the rules allow to clean, whether selected or not.
     var freeableBytes: Int64 {
-        Self.totalSize(of: report?.items.filter { $0.verdict.action != .none } ?? [])
+        WorktreeSelection.totalSize(Set(items.filter { $0.verdict.action != .none }.map(\.id)), items: items)
     }
+
+    /// Everything found, selectable or not.
+    var foundBytes: Int64 { WorktreeSelection.totalSize(Set(items.map(\.id)), items: items) }
 
     /// `DUSTPAN_ROOTS` (paths separated by ":", for debugging only) or the default project folders.
     var roots: [URL] {
@@ -44,9 +47,9 @@ enum SettingsKey {
         phase = .scanning
         let defaults = UserDefaults.standard
         let runner = ProcessRunner()
+        let tools = ToolLocator()
         let service = WorktreeScanService(
-            tools: ToolLocator(), runner: runner,
-            usage: LsofUsageProbe(runner: runner, lsof: URL(filePath: "/usr/sbin/lsof")),
+            tools: tools, runner: runner, usage: usageProbe(runner: runner, tools: tools),
             sizer: SizeCalculator(),
             policy: WorktreePolicy(staleAfterDays: defaults.object(forKey: SettingsKey.staleAfterDays) as? Int ?? 14),
             checkPullRequests: defaults.object(forKey: SettingsKey.checkPullRequests) as? Bool ?? true,
@@ -54,34 +57,37 @@ enum SettingsKey {
         // The service is nonisolated and offloads its blocking work: the main actor stays free.
         let report = await service.scan(roots: roots)
         self.report = report
-        selection = Set(report.items.filter(\.verdict.preselected).map(\.id))
+        selection = WorktreeSelection.preselected(report.items)
         refreshFreeSpace()
         phase = .results
     }
 
     /// An item the rules give no action (in use, locked) cannot be selected.
     func toggle(_ id: URL) {
-        guard let item = report?.items.first(where: { $0.id == id }), item.verdict.action != .none else { return }
-        if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
+        selection = WorktreeSelection.toggle(id, in: selection, items: items)
+    }
+
+    /// A missing lsof makes the probe fail, which the scan treats as "everything in use" (nothing preselected).
+    private func usageProbe(runner: ProcessRunner, tools: ToolLocator) -> UsageProbing {
+        guard let lsof = tools.find("lsof") else { return UnavailableUsageProbe() }
+        return LsofUsageProbe(runner: runner, lsof: lsof)
     }
 
     private func refreshFreeSpace() {
         if let bytes = try? FreeSpace.available(at: home) { freeBytes = bytes }
     }
-
-    /// Sizes summed once per outermost path: a nested item is already inside its parent's size.
-    static func totalSize(of items: [WorktreeItem]) -> Int64 {
-        items
-            .filter { item in !items.contains { $0.id != item.id && isInside(item.id, $0.id) } }
-            .reduce(0) { $0 + $1.size }
-    }
-
-    private static func isInside(_ inner: URL, _ outer: URL) -> Bool {
-        let root = outer.path(percentEncoded: false)
-        return inner.path(percentEncoded: false).hasPrefix(root.hasSuffix("/") ? root : root + "/")
-    }
 }
 
+private struct UnavailableUsageProbe: UsageProbing {
+    struct Missing: Error {}
+    func pathsInUse() async throws -> Set<String> { throw Missing() }
+}
+
+/// Kilobytes and up, numeric only: "0 KB", never "Zero KB" or "0 bytes".
 func formattedBytes(_ bytes: Int64) -> String {
-    ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    let formatter = ByteCountFormatter()
+    formatter.countStyle = .file
+    formatter.allowsNonnumericFormatting = false
+    formatter.allowedUnits = [.useKB, .useMB, .useGB, .useTB, .usePB]
+    return formatter.string(fromByteCount: bytes)
 }

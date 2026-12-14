@@ -4,6 +4,7 @@ struct CleanBarView: View {
     let bytes: Int64
     /// nil when there is nothing selected (or, until cleaning is wired, always): the button stays visible but inactive.
     let action: (() -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button {
@@ -11,7 +12,7 @@ struct CleanBarView: View {
         } label: {
             Text("Clean \(formattedBytes(bytes))", bundle: .module)
                 .monospacedDigit()
-                .contentTransition(.numericText())
+                .contentTransition(reduceMotion ? .opacity : .numericText())
                 .frame(minWidth: 180)
         }
         .buttonStyle(.borderedProminent)

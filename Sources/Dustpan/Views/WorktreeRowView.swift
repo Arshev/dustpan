@@ -56,6 +56,7 @@ private struct BadgeView: View {
         HStack(spacing: 3) {
             Image(systemName: badge.symbol)
                 .imageScale(.small)
+                .accessibilityHidden(true)
             label
         }
         .font(.caption)

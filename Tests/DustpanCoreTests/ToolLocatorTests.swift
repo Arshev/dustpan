@@ -14,6 +14,11 @@ import Testing
         #expect(ToolLocator().find("git") != nil)
     }
 
+    /// lsof lives in /usr/sbin, which a GUI app's search list must include.
+    @Test func findsLsof() {
+        #expect(ToolLocator().find("lsof") == URL(filePath: "/usr/sbin/lsof", directoryHint: .notDirectory))
+    }
+
     @Test func missingToolIsNil() {
         #expect(ToolLocator().find("dustpan-no-such-tool") == nil)
     }

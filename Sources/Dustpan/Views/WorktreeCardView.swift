@@ -41,11 +41,13 @@ struct WorktreeCardView: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.tertiary)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .accessibilityHidden(true)
                 Image(systemName: "arrow.triangle.branch")
                     .font(.body.weight(.medium))
                     .foregroundStyle(.white)
                     .frame(width: 28, height: 28)
                     .background(.tint, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .accessibilityHidden(true)
                 Text("Worktrees", bundle: .module)
                     .font(.headline)
                 Spacer()
@@ -53,11 +55,11 @@ struct WorktreeCardView: View {
                     Text("\(model.selection.count) selected", bundle: .module)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
-                        .contentTransition(.numericText())
-                    Text(verbatim: formattedBytes(AppModel.totalSize(of: items)))
+                        .contentTransition(reduceMotion ? .opacity : .numericText())
+                    Text(verbatim: formattedBytes(model.foundBytes))
                         .font(.body.weight(.medium))
                         .monospacedDigit()
-                        .contentTransition(.numericText())
+                        .contentTransition(reduceMotion ? .opacity : .numericText())
                 } else {
                     Text(verbatim: "—").foregroundStyle(.tertiary)
                 }
@@ -130,6 +132,6 @@ struct WorktreeCardView: View {
     }
 
     private func note(_ symbol: String, _ text: Text) -> some View {
-        Label { text } icon: { Image(systemName: symbol) }
+        Label { text } icon: { Image(systemName: symbol).accessibilityHidden(true) }
     }
 }

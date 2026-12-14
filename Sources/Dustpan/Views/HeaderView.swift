@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HeaderView: View {
     let model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isScanning: Bool { model.phase == .scanning }
 
@@ -14,9 +15,9 @@ struct HeaderView: View {
                 Label {
                     Text("Free: \(formattedBytes(model.freeBytes))", bundle: .module)
                         .monospacedDigit()
-                        .contentTransition(.numericText())
+                        .contentTransition(reduceMotion ? .opacity : .numericText())
                 } icon: {
-                    Image(systemName: "internaldrive")
+                    Image(systemName: "internaldrive").accessibilityHidden(true)
                 }
                 .foregroundStyle(.secondary)
                 SettingsLink {
@@ -39,7 +40,7 @@ struct HeaderView: View {
                 Text("Can free up to \(formattedBytes(model.freeableBytes))", bundle: .module)
                     .font(.title3.weight(.medium))
                     .monospacedDigit()
-                    .contentTransition(.numericText())
+                    .contentTransition(reduceMotion ? .opacity : .numericText())
                     .opacity(model.report == nil ? 0 : 1)
 
                 Button {
@@ -109,8 +110,8 @@ private struct ScanRing: View {
             Image(systemName: hasResults ? "checkmark" : "sparkles")
                 .font(.system(size: 40, weight: .light))
                 .foregroundStyle(hasResults ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                .contentTransition(.symbolEffect(.replace))
-                .animation(.smooth, value: hasResults)
+                .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
+                .animation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth, value: hasResults)
         }
         .padding(lineWidth / 2)
         .accessibilityHidden(true)
