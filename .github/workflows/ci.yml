@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure git identity
+        run: git config --global user.email ci@example.invalid && git config --global user.name ci
+      - name: Build
+        run: swift build
+      - name: Test
+        run: swift test
+      - name: Check localization
+        run: |
+          if [ -x scripts/check-localization.sh ]; then
+            scripts/check-localization.sh
+          fi

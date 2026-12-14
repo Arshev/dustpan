@@ -1,0 +1,17 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "dustpan",
+    defaultLocalization: "en",
+    platforms: [.macOS(.v14)],
+    targets: [
+        .target(name: "DustpanCore"),
+        .executableTarget(
+            name: "Dustpan",
+            dependencies: ["DustpanCore"],
+            resources: [.process("Resources")]
+        ),
+        .testTarget(name: "DustpanCoreTests", dependencies: ["DustpanCore"]),
+    ]
+)
