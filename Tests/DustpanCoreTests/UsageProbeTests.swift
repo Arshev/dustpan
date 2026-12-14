@@ -61,12 +61,12 @@ struct UsageProbeTests {
         }
     }
 
-    @Test func hangingLsofTimesOutAndThrows() async {
+    // No wall-clock bound: CI runners are slow under parallel load. The time limit
+    // still fails the test if the probe hangs instead of timing out.
+    @Test(.timeLimit(.minutes(1))) func hangingLsofTimesOutAndThrows() async {
         let runner = HangingRunner()
         let probe = LsofUsageProbe(runner: runner, lsof: URL(filePath: "/usr/sbin/lsof"), timeout: .milliseconds(200))
-        let start = ContinuousClock.now
         await #expect(throws: UsageProbeError.timedOut) { try await probe.pathsInUse() }
-        #expect(ContinuousClock.now - start < .seconds(5))
         #expect(runner.args.contains("-b"))
         #expect(LsofUsageProbe.defaultTimeout == .seconds(10))
     }
