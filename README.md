@@ -23,9 +23,10 @@ scripts/check-localization.sh                # every UI string must use bundle: 
 DUSTPAN_RECORD_SNAPSHOTS=1 swift test        # re-record the snapshot references (review the diff)
 ```
 
-Snapshot tests compare pixels only on the macOS major version the references were recorded on (26). On any
-other macOS version, such as a different CI runner image, they log a warning and still check the basic
-invariants.
+Snapshot tests compare pixels only on the macOS major and Xcode major the references were recorded with
+(macOS 26, Xcode 27). On any other system, and always in CI (`CI=true`), they log a warning and still check the
+basic invariants (size, not blank). `DUSTPAN_REQUIRE_SNAPSHOTS=1` turns any such skip into a failure, for local
+release checks.
 
 CI builds, tests, enforces the coverage thresholds and publishes the coverage badge from the `badges` branch;
 no external service is involved.

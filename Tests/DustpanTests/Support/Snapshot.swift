@@ -9,10 +9,11 @@ import Testing
 /// scale 2 and compared with a reference PNG in `__Snapshots__`.
 ///
 /// - `DUSTPAN_RECORD_SNAPSHOTS=1` writes the references instead of comparing.
-/// - Each reference has a JSON sidecar with the environment it was recorded in. On another macOS major version, or
-///   where the Mac's region formats byte counts differently, the view still renders and basic invariants are
-///   checked, but the pixel comparison is skipped and reported as a test warning; `DUSTPAN_REQUIRE_SNAPSHOTS=1`
-///   makes such a skip a failure.
+/// - Each reference has a JSON sidecar with the environment it was recorded in. On another macOS major version,
+///   another Xcode major version (or a sidecar without one), or where the Mac's region formats byte counts
+///   differently, the view still renders and basic invariants are checked, but the pixel comparison is skipped and
+///   reported as a test warning. The same happens when `CI=true` (GitHub Actions sets it): runner hardware and
+///   toolchain differ from the recording Mac. `DUSTPAN_REQUIRE_SNAPSHOTS=1` makes any such skip a failure.
 /// - On a mismatch the actual image and a diff land in `.build/snapshot-failures/`.
 @MainActor enum Snapshot {
     enum Look: String, CaseIterable, Sendable {
@@ -36,8 +37,30 @@ import Testing
         /// How this Mac formats a byte count: the region decides the decimal separator.
         var byteCountSample: String
 
-        /// The Xcode version is only looked up when recording; comparisons do not use it.
-        static func current(xcode: String = "") -> Environment {
+        init(osMajor: Int, osVersion: String, xcode: String, byteCountSample: String) {
+            self.osMajor = osMajor
+            self.osVersion = osVersion
+            self.xcode = xcode
+            self.byteCountSample = byteCountSample
+        }
+
+        /// A sidecar without `xcode` decodes with an empty one, which never matches a running Xcode.
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            osMajor = try container.decode(Int.self, forKey: .osMajor)
+            osVersion = try container.decode(String.self, forKey: .osVersion)
+            xcode = try container.decodeIfPresent(String.self, forKey: .xcode) ?? ""
+            byteCountSample = try container.decode(String.self, forKey: .byteCountSample)
+        }
+
+        /// The Xcode major version from "Xcode 27.2 Build version 27B52"; nil when it cannot be read.
+        var xcodeMajor: Int? {
+            let words = xcode.split(separator: " ")
+            guard words.count >= 2, words[0] == "Xcode" else { return nil }
+            return words[1].split(separator: ".").first.flatMap { Int($0) }
+        }
+
+        @MainActor static func current(xcode: String = Snapshot.xcodeVersion()) -> Environment {
             let os = ProcessInfo.processInfo.operatingSystemVersion
             return Environment(
                 osMajor: os.majorVersion, osVersion: "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)",
@@ -48,6 +71,10 @@ import Testing
         func incompatibility(with running: Environment) -> String? {
             if osMajor != running.osMajor {
                 return "reference recorded on macOS \(osVersion), running macOS \(running.osVersion)"
+            }
+            if xcodeMajor == nil || xcodeMajor != running.xcodeMajor {
+                let recorded = xcode.isEmpty ? "unknown Xcode" : xcode
+                return "reference recorded with \(recorded), running \(running.xcode)"
             }
             if byteCountSample != running.byteCountSample {
                 return "byte counts format as \"\(running.byteCountSample)\" here, \"\(byteCountSample)\" when recorded"
@@ -60,6 +87,8 @@ import Testing
         .deletingLastPathComponent().deletingLastPathComponent()
     static let referenceDir = packageRoot.appending(path: "Tests/DustpanTests/__Snapshots__", directoryHint: .isDirectory)
     static let failureDir = packageRoot.appending(path: ".build/snapshot-failures", directoryHint: .isDirectory)
+    /// `CI=true`, as GitHub Actions sets it: pixels are not compared on a runner.
+    static var isCI: Bool { ProcessInfo.processInfo.environment["CI"] == "true" }
     static var isRecording: Bool { ProcessInfo.processInfo.environment["DUSTPAN_RECORD_SNAPSHOTS"] == "1" }
 
     // MARK: Rendering
@@ -126,12 +155,12 @@ import Testing
     /// is skipped, with a message, when the reference was recorded in an incompatible environment.
     static func assertMatches(
         _ image: Image, named name: String, size: CGSize, references: URL = referenceDir,
-        requireComparison: Bool = isComparisonRequired, sourceLocation: SourceLocation = #_sourceLocation
+        requireComparison: Bool = isComparisonRequired, inCI: Bool = isCI, sourceLocation: SourceLocation = #_sourceLocation
     ) {
         for problem in invariantProblems(image, size: size) {
             Issue.record("\(name): \(problem)", sourceLocation: sourceLocation)
         }
-        switch compare(image, named: name, references: references) {
+        switch compare(image, named: name, references: references, inCI: inCI) {
         case .matched, .recorded: break
         case .skipped(let reason):
             reportSkip(name: name, reason: reason, required: requireComparison, sourceLocation: sourceLocation)
@@ -171,7 +200,7 @@ import Testing
 
     static func compare(
         _ image: Image, named name: String, references: URL = referenceDir, failures: URL = failureDir,
-        recording: Bool = isRecording
+        recording: Bool = isRecording, inCI: Bool = isCI
     ) -> Outcome {
         let png = references.appending(path: "\(name).png")
         let sidecar = references.appending(path: "\(name).json")
@@ -193,6 +222,7 @@ import Testing
             saveFailure(name, actual: image, diff: nil, to: failures)
             return .failed("no reference; record with DUSTPAN_RECORD_SNAPSHOTS=1 swift test")
         }
+        if inCI { return .skipped("running in CI (CI=true)") }
         if let reason = recorded.incompatibility(with: .current()) { return .skipped(reason) }
         guard reference.width == image.width, reference.height == image.height else {
             saveFailure(name, actual: image, diff: nil, to: failures)
@@ -214,8 +244,11 @@ import Testing
         if let diff { try? diff.png().write(to: directory.appending(path: "\(name).diff.png")) }
     }
 
-    /// `xcodebuild -version` on one line; only stored in the sidecar, for the record.
-    private static func xcodeVersion() -> String {
+    private static let cachedXcodeVersion = xcodeVersionFromTool()
+    static func xcodeVersion() -> String { cachedXcodeVersion }
+
+    /// `xcodebuild -version` on one line.
+    private static func xcodeVersionFromTool() -> String {
         let process = Process()
         process.executableURL = URL(filePath: "/usr/bin/xcrun")
         process.arguments = ["xcodebuild", "-version"]

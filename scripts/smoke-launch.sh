@@ -14,7 +14,7 @@ roots=$(mktemp -d)
 pid=""
 cleanup() {
     if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then kill -KILL "$pid" 2>/dev/null || true; fi
-    rmdir "$roots" 2>/dev/null || true
+    rm -rf "$roots"
 }
 trap cleanup EXIT
 
