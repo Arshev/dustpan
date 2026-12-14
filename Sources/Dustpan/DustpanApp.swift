@@ -25,6 +25,10 @@ struct ContentView: View {
         ScrollView {
             VStack(spacing: 32) {
                 HeaderView(model: model)
+                if let report = model.cleanupReport {
+                    CleanupResultView(report: report, items: model.cleanedItems)
+                        .transition(.opacity)
+                }
                 WorktreeCardView(model: model)
             }
             .padding(.horizontal, 32)
@@ -37,8 +41,20 @@ struct ContentView: View {
                 value: model.phase)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            // Cleaning is wired in a later task; until then the button is shown inactive.
-            CleanBarView(bytes: model.selectedBytes, action: nil)
+            CleanBarView(
+                bytes: model.selectedBytes, isCleaning: model.phase == .cleaning,
+                action: model.phase == .results && !model.selection.isEmpty
+                    ? { Task { await model.clean() } } : nil)
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { !model.pendingConfirmation.isEmpty },
+                set: { if !$0 { model.cancelClean() } })
+        ) {
+            ConfirmUnsavedSheet(
+                items: model.pendingConfirmation,
+                confirm: { Task { await model.confirmClean() } },
+                cancel: { model.cancelClean() })
         }
         .frame(minWidth: 520, minHeight: 560)
     }

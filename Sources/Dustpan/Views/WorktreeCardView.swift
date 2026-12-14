@@ -85,6 +85,7 @@ struct WorktreeCardView: View {
                 WorktreeRowView(
                     item: item, isSelected: model.selection.contains(item.id),
                     toggle: { model.toggle(item.id) })
+                    .disabled(model.phase == .scanning || model.phase == .cleaning)
                     .transition(rowTransition)
                 if item.id != items.last?.id {
                     Divider().padding(.leading, 44)

@@ -15,6 +15,12 @@ enum SettingsKey {
     var report: WorktreeScanReport?
     var selection: Set<URL> = []
     var freeBytes: Int64 = 0
+    /// The last cleanup; stays visible through the automatic rescan until the next manual scan.
+    var cleanupReport: CleanupReport?
+    /// Selected items that need the user's confirmation; the sheet is shown while this is not empty.
+    var pendingConfirmation: [WorktreeItem] = []
+    /// Items as they were when cleaned: the rescan drops the removed ones, the result still names them.
+    private(set) var cleanedItems: [URL: WorktreeItem] = [:]
 
     private let home = URL.homeDirectory
 
@@ -42,28 +48,84 @@ enum SettingsKey {
         return custom.isEmpty ? RepoScanner.defaultRoots(home: home) : custom
     }
 
+    /// A manual scan: clears the last cleanup result and preselects anew.
     func scan() async {
-        guard phase != .scanning else { return }
+        guard phase != .scanning, phase != .cleaning else { return }
+        cleanupReport = nil
+        await runScan(keepSelection: false)
+    }
+
+    private func runScan(keepSelection: Bool) async {
         phase = .scanning
-        let defaults = UserDefaults.standard
         let runner = ProcessRunner()
         let tools = ToolLocator()
         let service = WorktreeScanService(
             tools: tools, runner: runner, usage: usageProbe(runner: runner, tools: tools),
-            sizer: SizeCalculator(),
-            policy: WorktreePolicy(staleAfterDays: defaults.object(forKey: SettingsKey.staleAfterDays) as? Int ?? 14),
-            checkPullRequests: defaults.object(forKey: SettingsKey.checkPullRequests) as? Bool ?? true,
+            sizer: SizeCalculator(), policy: policy,
+            checkPullRequests: UserDefaults.standard.object(forKey: SettingsKey.checkPullRequests) as? Bool ?? true,
             now: { Date() })
         // The service is nonisolated and offloads its blocking work: the main actor stays free.
         let report = await service.scan(roots: roots)
         self.report = report
-        selection = WorktreeSelection.preselected(report.items)
+        selection =
+            keepSelection
+            ? WorktreeSelection.reconcile(selection, with: report.items)
+            : WorktreeSelection.preselected(report.items)
         refreshFreeSpace()
         phase = .results
     }
 
+    /// Cleans the selection, asking first when some selected item has unsaved work or is unknown to git.
+    func clean() async {
+        guard phase == .results, pendingConfirmation.isEmpty else { return }
+        let chosen = items.filter { selection.contains($0.id) }
+        guard !chosen.isEmpty else { return }
+        let needConfirmation = chosen.filter(\.verdict.requiresConfirmation)
+        if !needConfirmation.isEmpty {
+            pendingConfirmation = needConfirmation
+            return
+        }
+        await perform(chosen, confirmed: [])
+    }
+
+    /// The user agreed: the items in the sheet are confirmed, the rest of the selection is cleaned with them.
+    func confirmClean() async {
+        let confirmed = Set(pendingConfirmation.map(\.id))
+        pendingConfirmation = []
+        guard phase == .results, !confirmed.isEmpty else { return }
+        await perform(items.filter { selection.contains($0.id) }, confirmed: confirmed)
+    }
+
+    /// Nothing at all is removed.
+    func cancelClean() {
+        pendingConfirmation = []
+    }
+
+    private func perform(_ chosen: [WorktreeItem], confirmed: Set<URL>) async {
+        phase = .cleaning
+        let runner = ProcessRunner()
+        let tools = ToolLocator()
+        let result: CleanupReport
+        if let git = tools.find("git") {
+            let remover = WorktreeRemover(
+                git: GitClient(runner: runner, git: git), usage: usageProbe(runner: runner, tools: tools),
+                trash: FileManagerTrash(), policy: policy, now: { Date() })
+            result = await CleanupExecutor(remover: remover, freeSpaceAt: home).clean(chosen, confirmed: confirmed)
+        } else {
+            let free = freeBytes
+            let missing = String(localized: "git not found", bundle: .module)
+            result = CleanupReport(
+                results: chosen.map { CleanupResult(id: $0.id, error: .failed(missing)) },
+                freeBefore: free, freeAfter: free, trashedBytes: 0)
+        }
+        cleanedItems = Dictionary(chosen.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        cleanupReport = result
+        await runScan(keepSelection: true)
+    }
+
     /// An item the rules give no action (in use, locked) cannot be selected.
     func toggle(_ id: URL) {
+        guard phase != .scanning, phase != .cleaning else { return }
         selection = WorktreeSelection.toggle(id, in: selection, items: items)
     }
 
@@ -71,6 +133,10 @@ enum SettingsKey {
     private func usageProbe(runner: ProcessRunner, tools: ToolLocator) -> UsageProbing {
         guard let lsof = tools.find("lsof") else { return UnavailableUsageProbe() }
         return LsofUsageProbe(runner: runner, lsof: lsof)
+    }
+
+    private var policy: WorktreePolicy {
+        WorktreePolicy(staleAfterDays: UserDefaults.standard.object(forKey: SettingsKey.staleAfterDays) as? Int ?? 14)
     }
 
     private func refreshFreeSpace() {

@@ -6,13 +6,6 @@ struct WorktreeRowView: View {
     let isSelected: Bool
     let toggle: () -> Void
 
-    /// `repo / branch` (or the folder name for a detached tree); a directory unknown to git: its folder name.
-    private var title: String {
-        let folder = item.id.lastPathComponent
-        guard case .registered(let facts, _, _) = item.kind else { return folder }
-        return "\(item.repoName) / \(facts.entry.branch ?? folder)"
-    }
-
     private var badges: [WorktreeBadge] {
         item.verdict.badges.sorted { $0.rank < $1.rank }
     }
@@ -21,7 +14,7 @@ struct WorktreeRowView: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Toggle(isOn: Binding(get: { isSelected }, set: { _ in toggle() })) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(verbatim: title)
+                    Text(verbatim: item.title)
                         .font(.body.weight(.medium))
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -45,6 +38,15 @@ struct WorktreeRowView: View {
         .padding(.vertical, 10)
         .padding(.horizontal, 16)
         .help(Text(verbatim: item.id.path(percentEncoded: false)))
+    }
+}
+
+extension WorktreeItem {
+    /// `repo / branch` (or the folder name for a detached tree); a directory unknown to git: its folder name.
+    var title: String {
+        let folder = id.lastPathComponent
+        guard case .registered(let facts, _, _) = kind else { return folder }
+        return "\(repoName) / \(facts.entry.branch ?? folder)"
     }
 }
 

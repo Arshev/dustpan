@@ -5,6 +5,8 @@ struct HeaderView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isScanning: Bool { model.phase == .scanning }
+    /// No scan while cleaning: the cleanup rescans by itself when it is done.
+    private var isBusy: Bool { isScanning || model.phase == .cleaning }
 
     var body: some View {
         VStack(spacing: 22) {
@@ -58,7 +60,7 @@ struct HeaderView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .keyboardShortcut("r", modifiers: .command)
-                .disabled(isScanning)
+                .disabled(isBusy)
             }
         }
     }
@@ -72,7 +74,8 @@ private struct ScanRing: View {
     private let lineWidth: CGFloat = 7
     private static let turnSeconds = 1.1
 
-    private var isScanning: Bool { phase == .scanning }
+    /// The ring also turns while cleaning.
+    private var isScanning: Bool { phase == .scanning || phase == .cleaning }
     private var hasResults: Bool { phase == .results || phase == .done }
 
     var body: some View {

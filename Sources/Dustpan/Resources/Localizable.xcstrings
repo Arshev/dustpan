@@ -1,6 +1,16 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%@ in Trash — space returns after you empty it": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В Корзине %@ — место вернётся после её очистки"
+          }
+        }
+      }
+    },
     "%lld days idle": {
       "localizations": {
         "en": {
@@ -157,12 +167,104 @@
         }
       }
     },
+    "a running program is using the folder": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "папку использует запущенная программа"
+          }
+        }
+      }
+    },
+    "and %lld more": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "and %lld more"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "and %lld more"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "и ещё %lld"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "и ещё %lld"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "и ещё %lld"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "и ещё %lld"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Branch kept: %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ветка оставлена: %@"
+          }
+        }
+      }
+    },
     "Can free up to %@": {
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
             "value": "Можно освободить до %@"
+          }
+        }
+      }
+    },
+    "Cancel": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отмена"
+          }
+        }
+      }
+    },
+    "Changed files": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Изменённые файлы"
           }
         }
       }
@@ -187,12 +289,62 @@
         }
       }
     },
+    "Cleaning…": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистка…"
+          }
+        }
+      }
+    },
+    "Commits kept in %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Коммиты сохранены в %@"
+          }
+        }
+      }
+    },
+    "Commits not on the server": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Коммиты, которых нет на сервере"
+          }
+        }
+      }
+    },
     "Could not check running processes, so nothing was preselected": {
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
             "value": "Не удалось проверить запущенные процессы, поэтому ничего не отмечено заранее"
+          }
+        }
+      }
+    },
+    "Could not remove %@: %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось удалить %@: %@"
+          }
+        }
+      }
+    },
+    "Delete to Trash": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить в Корзину"
           }
         }
       }
@@ -233,6 +385,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Свободно: %@"
+          }
+        }
+      }
+    },
+    "Freed %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Освобождено %@"
+          }
+        }
+      }
+    },
+    "git does not know this folder; it will be moved to the Trash": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "git не знает эту папку — она будет перемещена в Корзину"
           }
         }
       }
@@ -309,6 +481,26 @@
         }
       }
     },
+    "it can no longer be removed": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "удалить уже нельзя"
+          }
+        }
+      }
+    },
+    "Its commits will be kept in a git reference": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Коммиты сохранятся в отдельной ссылке git"
+          }
+        }
+      }
+    },
     "locked": {
       "localizations": {
         "ru": {
@@ -369,6 +561,16 @@
         }
       }
     },
+    "Problem after removing %@: %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "После удаления %@ возникла проблема: %@"
+          }
+        }
+      }
+    },
     "Pull request check is off": {
       "localizations": {
         "ru": {
@@ -395,6 +597,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "PR не проверены: gh не установлен"
+          }
+        }
+      }
+    },
+    "refused: not the selected worktree's own files": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "отказано: это не собственные файлы выбранного дерева"
           }
         }
       }
@@ -481,6 +693,16 @@
         }
       }
     },
+    "These worktrees have unsaved work": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В этих деревьях worktree есть несохранённая работа"
+          }
+        }
+      }
+    },
     "unknown to git": {
       "localizations": {
         "ru": {
@@ -497,6 +719,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "несохранённое"
+          }
+        }
+      }
+    },
+    "unsaved work was not confirmed": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "удаление несохранённой работы не подтверждено"
           }
         }
       }
