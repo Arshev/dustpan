@@ -27,16 +27,20 @@ public struct WorktreeScanReport: Equatable, Sendable {
     public var remoteRefsFetchedAt: Date?
     /// The in-use probe failed: every worktree is treated as in use, so nothing is preselected.
     public var usageCheckFailed: Bool
+    /// Canonical paths of repositories (common git dirs) that failed entirely and of single worktrees
+    /// that were skipped. A repository with no linked worktrees is not a failure.
+    public var skipped: [String]
 
     public init(
         items: [WorktreeItem] = [], prCheck: PRCheckStatus = .checked, missingTool: String? = nil,
-        remoteRefsFetchedAt: Date? = nil, usageCheckFailed: Bool = false
+        remoteRefsFetchedAt: Date? = nil, usageCheckFailed: Bool = false, skipped: [String] = []
     ) {
         self.items = items
         self.prCheck = prCheck
         self.missingTool = missingTool
         self.remoteRefsFetchedAt = remoteRefsFetchedAt
         self.usageCheckFailed = usageCheckFailed
+        self.skipped = skipped
     }
 }
 
@@ -69,6 +73,7 @@ public struct WorktreeScanService: Sendable {
         var items: [WorktreeItem] = []
         var prStatus: PRCheckStatus = .checked
         var fetchedAt: Date?
+        var skipped: [String] = []
     }
 
     public func scan(roots: [URL]) async -> WorktreeScanReport {
@@ -76,7 +81,7 @@ public struct WorktreeScanService: Sendable {
             return WorktreeScanReport(
                 prCheck: checkPullRequests ? .checked : .disabled, missingTool: "git")
         }
-        let found = RepoScanner().scan(roots: roots)
+        let found = await offPool { RepoScanner().scan(roots: roots) }
 
         // One probe per scan; a failure is the fail-safe direction: everything counts as in use.
         let inUse: Set<String>?
@@ -94,7 +99,7 @@ public struct WorktreeScanService: Sendable {
                 let index = next
                 next += 1
                 group.addTask {
-                    (index, await scanRepository(commonDirs[index], git: git, gh: ghURL, inUse: inUse))
+                    (index, await scanRepository(commonDirs[index], git: git, gitURL: gitURL, gh: ghURL, inUse: inUse))
                 }
             }
             for _ in 0..<Self.maxConcurrentRepositories { startNext() }
@@ -107,9 +112,14 @@ public struct WorktreeScanService: Sendable {
         var items: [WorktreeItem] = []
         var prStatus: PRCheckStatus = .checked
         var fetchedAt: Date?
-        for index in outcomes.keys.sorted() {
-            let outcome = outcomes[index]!
+        var skipped: [String] = []
+        for index in 0..<commonDirs.count {
+            guard let outcome = outcomes[index] else {
+                skipped.append(commonDirs[index].path(percentEncoded: false))
+                continue
+            }
             items += outcome.items
+            skipped += outcome.skipped
             if prStatus == .checked, outcome.prStatus != .checked { prStatus = outcome.prStatus }
             if let date = outcome.fetchedAt { fetchedAt = min(fetchedAt ?? date, date) }
         }
@@ -117,24 +127,25 @@ public struct WorktreeScanService: Sendable {
             items.append(
                 WorktreeItem(
                     id: dir, repoName: dir.lastPathComponent, kind: .unknownToGit,
-                    size: await size(of: dir), pr: nil, verdict: evaluateUnknownToGit()))
+                    size: await size(of: dir), pr: nil,
+                    verdict: evaluateUnknownToGit(inUse: inUse.map { isInUse(dir, inUse: $0) } ?? true)))
         }
         items.sort {
             $0.repoName != $1.repoName
                 ? $0.repoName.localizedStandardCompare($1.repoName) == .orderedAscending
-                : $0.size > $1.size
+                : ($0.size != $1.size ? $0.size > $1.size : $0.id.path < $1.id.path)
         }
 
         let prCheck: PRCheckStatus =
             !checkPullRequests ? .disabled : (ghURL == nil ? .ghMissing : prStatus)
         return WorktreeScanReport(
             items: items, prCheck: prCheck, missingTool: nil, remoteRefsFetchedAt: fetchedAt,
-            usageCheckFailed: inUse == nil)
+            usageCheckFailed: inUse == nil, skipped: skipped)
     }
 
     /// nil when the repository cannot be read: its items are skipped, other repositories are unaffected.
     private func scanRepository(
-        _ commonDir: URL, git: GitClient, gh: URL?, inUse: Set<String>?
+        _ commonDir: URL, git: GitClient, gitURL: URL, gh: URL?, inUse: Set<String>?
     ) async -> RepoOutcome? {
         do {
             let entries = try await git.worktrees(commonGitDir: commonDir)
@@ -153,13 +164,20 @@ public struct WorktreeScanService: Sendable {
             let repoName = Self.repoName(of: main)
             let at = now()
             for entry in linked {
-                let facts = try await git.facts(
-                    for: entry, commonGitDir: commonDir, baseRef: baseRef, localBaseBranch: localBase)
+                // One failing worktree is skipped and reported; its siblings are unaffected.
+                guard
+                    let facts = try? await git.facts(
+                        for: entry, commonGitDir: commonDir, baseRef: baseRef, localBaseBranch: localBase)
+                else {
+                    outcome.skipped.append(
+                        (canonicalURL(entry.path) ?? entry.path).path(percentEncoded: false))
+                    continue
+                }
                 if let date = facts.remoteRefsFetchedAt {
                     outcome.fetchedAt = min(outcome.fetchedAt ?? date, date)
                 }
                 let id = canonicalURL(entry.path) ?? entry.path
-                let pr = await matchedPR(for: facts, states: prStates)
+                let pr = await matchedPR(for: facts, states: prStates, git: gitURL)
                 let busy = inUse.map { isInUse(id, inUse: $0) } ?? true
                 outcome.items.append(
                     WorktreeItem(
@@ -181,11 +199,11 @@ public struct WorktreeScanService: Sendable {
 
     /// A PR applies when it is open, or the local tip equals its head, or the tip is an ancestor of it.
     /// Branch names get reused; a merged PR for an unrelated earlier branch must not mark this one.
-    private func matchedPR(for facts: WorktreeFacts, states: [String: PullRequestInfo]) async -> PRState? {
+    private func matchedPR(for facts: WorktreeFacts, states: [String: PullRequestInfo], git: URL) async -> PRState? {
         let entry = facts.entry
         guard !entry.isDetached, let branch = entry.branch, let info = states[branch] else { return nil }
         if info.state == .open { return .open }
-        guard let head = entry.head, let git = tools.find("git") else { return nil }
+        guard let head = entry.head else { return nil }
         if head == info.headOid { return info.state }
         let result = try? await runner.run(
             git,
@@ -194,14 +212,16 @@ public struct WorktreeScanService: Sendable {
         return result?.status == 0 ? info.state : nil
     }
 
-    /// Runs the slow synchronous walk on a dispatch queue, never on the cooperative pool.
-    /// A failure gives 0, not a dropped item.
+    /// Runs the slow synchronous walk off the cooperative pool. A failure gives 0, not a dropped item.
     private func size(of url: URL) async -> Int64 {
         let sizer = sizer
-        return await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
-                continuation.resume(returning: (try? sizer.allocatedSize(of: url)) ?? 0)
-            }
+        return await offPool { (try? sizer.allocatedSize(of: url)) ?? 0 }
+    }
+
+    /// Runs blocking synchronous work on a dispatch queue, bridged with a continuation.
+    private func offPool<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async { continuation.resume(returning: work()) }
         }
     }
 }

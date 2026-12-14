@@ -91,6 +91,8 @@ public func evaluate(
 }
 
 /// A directory git does not know about: only the Trash action, always confirmed.
-public func evaluateUnknownToGit() -> WorktreeVerdict {
-    WorktreeVerdict(badges: [.unknownToGit], action: .trashOnly, requiresConfirmation: true)
+/// A directory in use (an orphaned tree is where a forgotten dev server runs) offers no action at all.
+public func evaluateUnknownToGit(inUse: Bool) -> WorktreeVerdict {
+    if inUse { return WorktreeVerdict(badges: [.unknownToGit, .inUse], action: .none) }
+    return WorktreeVerdict(badges: [.unknownToGit], action: .trashOnly, requiresConfirmation: true)
 }

@@ -145,8 +145,16 @@ private let cases: [Case] = [
     for b in c.lacks { #expect(!v.badges.contains(b), "unexpected \(b) in \(v.badges)") }
 }
 
+@Test func unknownToGitInUseOffersNothing() {
+    let v = evaluateUnknownToGit(inUse: true)
+    #expect(v.badges == [.unknownToGit, .inUse])
+    #expect(v.action == .none)
+    #expect(!v.requiresConfirmation)
+    #expect(!v.preselected)
+}
+
 @Test func unknownToGit() {
-    let v = evaluateUnknownToGit()
+    let v = evaluateUnknownToGit(inUse: false)
     #expect(v.badges == [.unknownToGit])
     #expect(!v.preselected)
     #expect(v.action == .trashOnly)

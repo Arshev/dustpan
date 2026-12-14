@@ -178,6 +178,9 @@ public struct WorktreeRemover: Sendable {
         guard isOutsideProtectedObjects(target, main: nil, commonGitDir: nil, home: home),
             !hasLiveGitLink(target), !containsNestedGit(target)
         else { throw RemovalError.outsideObject }
+        // Re-probe right before acting; a failed probe counts as in use.
+        let busy = (try? await usage.pathsInUse()).map { isInUse(target, inUse: $0) } ?? true
+        if busy { throw RemovalError.notDeletable([.unknownToGit, .inUse]) }
         guard confirmed else { throw RemovalError.confirmationRequired }
         return RemovalOutcome(trashedTo: try trash.trash(target))
     }

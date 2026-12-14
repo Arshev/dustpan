@@ -215,6 +215,28 @@ private struct Setup {
         #expect(!FileManager.default.fileExists(atPath: dir.path))
     }
 
+    private struct FailingUsage: UsageProbing {
+        func pathsInUse() async throws -> Set<String> { throw ProcessError.toolNotFound("lsof") }
+    }
+
+    @Test func unknownToGitInUseOrFailedProbeIsRefused() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let dir = s.fixture.root.appending(path: "busy-leftover", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let busy = try #require(canonicalURL(dir)).path(percentEncoded: false)
+        await #expect(throws: RemovalError.notDeletable([.unknownToGit, .inUse])) {
+            _ = try await s.remover(usage: [busy]).removeUnknownToGit(dir, confirmed: true)
+        }
+        let failing = WorktreeRemover(
+            git: s.client, usage: FailingUsage(), trash: s.trash, policy: WorktreePolicy(), now: { Date() })
+        await #expect(throws: RemovalError.notDeletable([.unknownToGit, .inUse])) {
+            _ = try await failing.removeUnknownToGit(dir, confirmed: true)
+        }
+        #expect(FileManager.default.fileExists(atPath: dir.path))
+        #expect(s.trash.trashedOriginals.isEmpty)
+    }
+
     @Test func unknownToGitRefusesLiveWorktreeRootAndHome() async throws {
         let s = try Setup()
         defer { s.cleanup() }
