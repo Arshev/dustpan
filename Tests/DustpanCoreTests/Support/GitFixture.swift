@@ -116,11 +116,13 @@ final class GitFixture: @unchecked Sendable {
 
     /// Creates a new branch `branch` from `from` in its own worktree next to the repo and returns its path.
     @discardableResult
-    func addWorktree(branch: String, from: String = "main") throws -> URL {
+    func addWorktree(branch: String, from: String = "main", track: Bool = false) throws -> URL {
         try FileManager.default.createDirectory(at: worktreesDir, withIntermediateDirectories: true)
         let dir = worktreesDir.appending(
             path: branch.replacingOccurrences(of: "/", with: "-"), directoryHint: .notDirectory)
-        try sh(["worktree", "add", "-b", branch, dir.path(percentEncoded: false), from], in: repo)
+        try sh(
+            ["worktree", "add"] + (track ? ["--track"] : []) + ["-b", branch, dir.path(percentEncoded: false), from],
+            in: repo)
         try configure(dir)
         return dir
     }

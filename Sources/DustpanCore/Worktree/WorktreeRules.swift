@@ -30,7 +30,7 @@ public struct WorktreeVerdict: Equatable, Sendable {
 }
 
 public struct WorktreePolicy: Sendable {
-    public var staleAfterDays: Int = 14
+    public private(set) var staleAfterDays: Int = 14
     /// At least 1: a threshold of 0 would call every worktree stale.
     public init(staleAfterDays: Int = 14) { self.staleAfterDays = max(1, staleAfterDays) }
 }

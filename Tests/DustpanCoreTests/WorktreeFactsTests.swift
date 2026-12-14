@@ -79,6 +79,15 @@ struct WorktreeFactsTests {
         #expect(!result.isOnBaseBranch)
     }
 
+    @Test func branchTrackingLocalBaseIsNotMerged() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        try fixture.addWorktree(branch: "ft-106", from: "main", track: true)
+        let result = try await facts(fixture, branch: "ft-106")
+        #expect(result.hasUpstream)
+        #expect(!result.upstreamMergedIntoBase)
+    }
+
     @Test func mainBranchIsOnBaseBranchAndNeverMerged() async throws {
         let fixture = try GitFixture()
         defer { fixture.cleanup() }

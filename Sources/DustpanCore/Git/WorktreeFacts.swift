@@ -109,7 +109,9 @@ extension GitClient {
         try Self.requireSuccess(result)
         let upstream = result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !upstream.isEmpty else { return (false, false) }
-        guard let baseRef, !isOnBaseBranch else { return (true, false) }
+        // Only a remote-tracking upstream can prove the work landed: a local upstream (`--track ... main`)
+        // is just the branch's starting point.
+        guard let baseRef, !isOnBaseBranch, upstream.hasPrefix("refs/remotes/") else { return (true, false) }
         // A branch tracking the base itself (`worktree add -b x <path> origin/main`) is trivially an
         // ancestor of it; that says nothing about the branch's own work being merged.
         let base = try await gitIn(path, ["rev-parse", "--symbolic-full-name", baseRef])
