@@ -63,8 +63,7 @@ public struct RepoScanner: Sendable {
         case .directory:
             if let git = canonicalURL(URL(filePath: gitPath, directoryHint: .notDirectory)) { state.addCommon(git) }
         case .file:
-            classifyGitFile(at: gitPath, in: dir, state: &state)
-            return  // a worktree or submodule checkout: nothing more to find inside
+            if classifyGitFile(at: gitPath, in: dir, state: &state) == .submodule { return }
         default:
             if Self.isBareRepo(path) {
                 state.addCommon(dir)
@@ -79,28 +78,43 @@ public struct RepoScanner: Sendable {
         }
     }
 
-    /// `.git` is a file: `gitdir: <path>`, relative to the directory holding it.
-    private func classifyGitFile(at gitPath: String, in dir: URL, state: inout ScanState) {
+    private enum GitFileKind { case worktree, submodule, other }
+
+    /// `.git` is a file: `gitdir: <path>`, relative to the directory holding it. A directory is reported
+    /// unknown-to-git only when its worktree admin dir is provably gone (see `isProvablyGone`).
+    @discardableResult
+    private func classifyGitFile(at gitPath: String, in dir: URL, state: inout ScanState) -> GitFileKind {
         guard let text = try? String(contentsOfFile: gitPath, encoding: .utf8),
             let line = text.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix("gitdir:") })
-        else { return }
+        else { return .other }
         let target = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
-        guard !target.isEmpty else { return }
+        guard !target.isEmpty else { return .other }
+        // Relative paths resolve physically: realpath of the holding directory first, then append.
         let absolute = target.hasPrefix("/") ? target : dir.path(percentEncoded: false).appendingPathComponent(target)
         let resolved = URL(filePath: absolute, directoryHint: .notDirectory).standardizedFileURL
-        let components = resolved.pathComponents
+        let parent = resolved.deletingLastPathComponent()
         // `<common>/modules/<name>` is a submodule's git dir, not a worktree.
-        let isSubmodule = components.dropLast().contains("modules")
-            && resolved.deletingLastPathComponent().lastPathComponent != "worktrees"
-        guard !isSubmodule else { return }
-        guard let real = canonicalURL(resolved) else {
-            if let dirReal = canonicalURL(dir) { state.addUnknown(dirReal) }
-            return
+        if parent.lastPathComponent != "worktrees" {
+            return parent.pathComponents.contains("modules") ? .submodule : .other
         }
-        // A worktree's admin dir is `<common>/worktrees/<name>`.
-        guard real.deletingLastPathComponent().lastPathComponent == "worktrees" else { return }
+        let path = resolved.path(percentEncoded: false)
+        guard let real = canonicalURL(resolved) else {
+            if Self.isProvablyGone(path, errno: errno), let dirReal = canonicalURL(dir) { state.addUnknown(dirReal) }
+            return .worktree
+        }
         let common = real.deletingLastPathComponent().deletingLastPathComponent()
         if let canonical = canonicalURL(common) { state.addCommon(canonical) }
+        return .worktree
+    }
+
+    /// ENOENT/ENOTDIR only (not EACCES/EPERM), and a `/Volumes/<v>` target needs its volume mounted.
+    private static func isProvablyGone(_ path: String, errno code: Int32) -> Bool {
+        guard code == ENOENT || code == ENOTDIR else { return false }
+        let parts = path.split(separator: "/")
+        if parts.count >= 2, parts[0] == "Volumes" {
+            return entryKind("/Volumes/" + parts[1]) != .missing
+        }
+        return true
     }
 
     // MARK: - Filesystem helpers (lstat: symlinks are never followed)

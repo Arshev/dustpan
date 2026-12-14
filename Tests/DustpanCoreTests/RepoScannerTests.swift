@@ -202,4 +202,57 @@ private func p(_ url: URL) -> String { url.path(percentEncoded: false) }
         #expect(roots == [dev, src])
         #expect(RepoScanner.defaultRootNames == ["dev", "Developer", "Projects", "code", "src"])
     }
+
+    @Test func targetOnAbsentVolumeIsNotReported() throws {
+        let box = try ScanSandbox()
+        defer { box.cleanup() }
+        try box.gitFile("wt/feature-x", target: "/Volumes/dustpan-absent-\(UUID().uuidString)/repo/.git/worktrees/feature-x")
+        let result = RepoScanner().scan(roots: [box.root])
+        #expect(result.unknownToGitDirs.isEmpty)
+        #expect(result.commonGitDirs.isEmpty)
+    }
+
+    @Test func targetBehindUnsearchableDirectoryIsNotReported() throws {
+        let box = try ScanSandbox()
+        defer { box.cleanup() }
+        let locked = try box.dir("locked")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+        try box.gitFile("wt/feature-x", target: p(locked) + "/repo/.git/worktrees/feature-x")
+        let result = RepoScanner().scan(roots: [box.at("wt")])
+        #expect(result.unknownToGitDirs.isEmpty)
+    }
+
+    @Test func danglingNonWorktreeTargetIsNotReported() throws {
+        let box = try ScanSandbox()
+        defer { box.cleanup() }
+        try box.gitFile("checkout", target: p(box.at("elsewhere/foo.git")))
+        let result = RepoScanner().scan(roots: [box.root])
+        #expect(result.unknownToGitDirs.isEmpty)
+    }
+
+    @Test func relativeGitdirThroughSymlinkedParentResolves() throws {
+        let box = try ScanSandbox()
+        defer { box.cleanup() }
+        let git = try box.repo("real/repo")
+        try box.adminDir(common: git, name: "ft-1")
+        try box.dir("real/wt")
+        try box.symlink("link", to: box.at("real/wt"))
+        try box.gitFile("real/wt/ft-1", target: "../../repo/.git/worktrees/ft-1")
+        let result = RepoScanner().scan(roots: [box.at("link")])
+        #expect(result.commonGitDirs == [git])
+        #expect(result.unknownToGitDirs.isEmpty)
+    }
+
+    @Test func nestedCloneAndOrphanInsideWorktreeAreFound() throws {
+        let box = try ScanSandbox()
+        defer { box.cleanup() }
+        let git = try box.repo("meta")
+        let admin = try box.adminDir(common: git, name: "wt")
+        try box.gitFile("meta-wt", target: p(admin))
+        let nested = try box.repo("meta-wt/sub-api")
+        let orphan = try box.gitFile("meta-wt/sub-wt", target: p(box.at("gone/worktrees/x")))
+        let result = RepoScanner().scan(roots: [box.at("meta-wt")])
+        #expect(result.commonGitDirs == [git, nested])
+        #expect(result.unknownToGitDirs == [orphan])
+    }
 }
