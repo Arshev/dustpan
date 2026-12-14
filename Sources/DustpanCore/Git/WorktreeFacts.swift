@@ -15,6 +15,8 @@ public struct WorktreeFacts: Equatable, Sendable {
     public var commonGitDir: URL
     public var hasUpstream: Bool
     public var upstreamMergedIntoBase: Bool
+    /// The worktree sits on the local base branch itself (`main`/`master`).
+    public var isOnBaseBranch: Bool
     public var detachedCommitReachable: Bool
     public var dirtyFiles: [String]
     public var unpushedCommits: [CommitSummary]
@@ -32,13 +34,16 @@ extension GitClient {
         let fetchedAt = Self.modificationDate(commonDir.appending(path: "FETCH_HEAD", directoryHint: .notDirectory))
         var facts = WorktreeFacts(
             entry: entry, commonGitDir: commonDir, hasUpstream: false, upstreamMergedIntoBase: false,
+            isOnBaseBranch: entry.branch != nil && entry.branch == localBaseBranch,
             detachedCommitReachable: false, dirtyFiles: [], unpushedCommits: [],
             lastActivity: .distantPast, remoteRefsFetchedAt: fetchedAt)
         if entry.isPrunable || entry.isBare { return facts }
 
         let path = entry.path.path(percentEncoded: false)
+        let onBase = facts.isOnBaseBranch
         async let dirty = dirtyFiles(path)
-        async let upstream = upstreamFacts(path, entry: entry, baseRef: baseRef)
+        async let upstream = upstreamFacts(
+            path, entry: entry, baseRef: baseRef, isOnBaseBranch: onBase)
         async let unpushed = unpushedCommits(path, localBaseBranch: localBaseBranch)
         async let activity = lastActivity(path)
         async let reachable = detachedReachable(path, entry: entry)
@@ -77,12 +82,12 @@ extension GitClient {
 
     /// `@{u}` fails with 128 when there is no upstream; other failures throw.
     private func upstreamFacts(
-        _ path: String, entry: GitWorktreeEntry, baseRef: String?
+        _ path: String, entry: GitWorktreeEntry, baseRef: String?, isOnBaseBranch: Bool
     ) async throws -> (hasUpstream: Bool, merged: Bool) {
         if entry.isDetached || entry.branch == nil { return (false, false) }
         // LC_ALL=C: the stderr check below matches English messages.
         let result = try await runner.run(
-            git, ["-C", path, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+            git, ["-C", path, "rev-parse", "--symbolic-full-name", "@{u}"],
             cwd: nil, env: ["LC_ALL": "C"])
         if result.status == 128 {
             // 128 is git's generic die code: only these two messages mean "no usable upstream".
@@ -104,7 +109,13 @@ extension GitClient {
         try Self.requireSuccess(result)
         let upstream = result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !upstream.isEmpty else { return (false, false) }
-        guard let baseRef else { return (true, false) }
+        guard let baseRef, !isOnBaseBranch else { return (true, false) }
+        // A branch tracking the base itself (`worktree add -b x <path> origin/main`) is trivially an
+        // ancestor of it; that says nothing about the branch's own work being merged.
+        let base = try await gitIn(path, ["rev-parse", "--symbolic-full-name", baseRef])
+        if base.status == 0, base.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines) == upstream {
+            return (true, false)
+        }
         let merged = try await gitIn(path, ["merge-base", "--is-ancestor", upstream, baseRef])
         if merged.status == 1 { return (true, false) }
         try Self.requireSuccess(merged)

@@ -69,6 +69,24 @@ struct WorktreeFactsTests {
         #expect(!result.upstreamMergedIntoBase)
     }
 
+    @Test func branchTrackingBaseIsNotMerged() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        try fixture.addWorktree(branch: "ft-105", from: "origin/main")
+        let result = try await facts(fixture, branch: "ft-105")
+        #expect(result.hasUpstream)
+        #expect(!result.upstreamMergedIntoBase)
+        #expect(!result.isOnBaseBranch)
+    }
+
+    @Test func mainBranchIsOnBaseBranchAndNeverMerged() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let result = try await facts(fixture, branch: "main")
+        #expect(result.isOnBaseBranch)
+        #expect(!result.upstreamMergedIntoBase)
+    }
+
     @Test func dirtyAndUntrackedListedIgnoredNot() async throws {
         let fixture = try GitFixture()
         defer { fixture.cleanup() }

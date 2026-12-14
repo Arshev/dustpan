@@ -31,7 +31,8 @@ public struct WorktreeVerdict: Equatable, Sendable {
 
 public struct WorktreePolicy: Sendable {
     public var staleAfterDays: Int = 14
-    public init(staleAfterDays: Int = 14) { self.staleAfterDays = staleAfterDays }
+    /// At least 1: a threshold of 0 would call every worktree stale.
+    public init(staleAfterDays: Int = 14) { self.staleAfterDays = max(1, staleAfterDays) }
 }
 
 /// Decides badges, preselection, action and confirmation for one worktree. Pure: no git, no filesystem.
@@ -51,12 +52,17 @@ public func evaluate(
     // no merged/stale/unsaved rule may run on them.
     if entry.isPrunable {
         badges.insert(.missingDirectory)
+        // Pruning drops the admin HEAD and its reflog, the last root of a detached local-only commit;
+        // for a prunable entry reachability is unknown.
+        let detachedUnknown = entry.isDetached
+        if detachedUnknown { badges.insert(.detached) }
         return WorktreeVerdict(
-            badges: badges, preselected: !blocked, action: blocked ? .none : .pruneOnly)
+            badges: badges, preselected: !blocked && !detachedUnknown, action: blocked ? .none : .pruneOnly,
+            requiresConfirmation: !blocked && detachedUnknown)
     }
 
     let unsaved = !f.dirtyFiles.isEmpty || !f.unpushedCommits.isEmpty
-    let merged = f.hasUpstream && f.upstreamMergedIntoBase
+    let merged = f.hasUpstream && f.upstreamMergedIntoBase && !f.isOnBaseBranch
     let idleDays = Int(now.timeIntervalSince(f.lastActivity) / 86_400)
     let stale = idleDays >= policy.staleAfterDays
     let unreachable = entry.isDetached && !f.detachedCommitReachable
@@ -77,7 +83,8 @@ public func evaluate(
     }
     let preselected = !unsaved && !unreachable && (merged || pr == .merged || pr == .closed || stale)
     let deletesBranch =
-        entry.branch != nil && (merged || pr == .merged) && f.unpushedCommits.isEmpty
+        entry.branch != nil && !f.isOnBaseBranch && (merged || pr == .merged)
+        && f.unpushedCommits.isEmpty
     return WorktreeVerdict(
         badges: badges, preselected: preselected, action: .trashAndPrune,
         requiresConfirmation: unsaved || unreachable, deletesBranch: deletesBranch)
