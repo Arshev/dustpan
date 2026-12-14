@@ -19,12 +19,38 @@ import Testing
 
     @Test(arguments: Snapshot.Look.allCases)
     func results(_ look: Snapshot.Look) async {
-        let report = Fixture.report(Fixture.representative, fetchedDaysAgo: 3)
-        let model = AppModel(
-            scanner: FakeScanner(report), cleaner: FakeCleaner(), freeSpace: { 50_000_000_000 }, environment: [:],
-            home: URL(filePath: Fixture.root))
-        await model.scan()
+        let model = await Self.scanned(Fixture.report(Fixture.representative, fetchedDaysAgo: 3))
         await check("results", look: look, size: CGSize(width: 640, height: 980)) { ContentView(model: model) }
+    }
+
+    /// Everything the scan could not do, under the list.
+    @Test(arguments: Snapshot.Look.allCases)
+    func resultsWithScanProblems(_ look: Snapshot.Look) async {
+        let report = WorktreeScanReport(
+            // A failed usage check counts everything as in use, as the scan does.
+            items: [Fixture.inUse, Fixture.unknownToGit("old-clone", size: 150_000_000, inUse: true)],
+            prCheck: .failed("HTTP 502"), remoteRefsFetchedAt: nil,
+            usageCheckFailed: true, skipped: ["\(Fixture.root)/broken/.git", "\(Fixture.root)/locked-tree"])
+        let model = await Self.scanned(report)
+        await check("results-scan-problems", look: look, size: CGSize(width: 640, height: 760)) {
+            ContentView(model: model)
+        }
+    }
+
+    @Test(arguments: Snapshot.Look.allCases)
+    func noGit(_ look: Snapshot.Look) async {
+        let report = WorktreeScanReport(prCheck: .disabled, missingTool: "git")
+        let model = await Self.scanned(report)
+        await check("results-no-git", look: look, size: Self.window) { ContentView(model: model) }
+    }
+
+    @Test(arguments: Snapshot.Look.allCases)
+    func settings(_ look: Snapshot.Look) async {
+        // A store nothing was written to: the settings show their defaults, whatever this Mac has saved.
+        let store = UserDefaults(suiteName: "dustpan-snapshot-\(UUID().uuidString)")!
+        await check("settings", look: look, size: CGSize(width: 420, height: 140)) {
+            SettingsView().defaultAppStorage(store)
+        }
     }
 
     @Test(arguments: Snapshot.Look.allCases)
@@ -75,6 +101,14 @@ import Testing
                 CleanupResult(id: Fixture.stale.id, error: .failed("The volume is read-only.")),
             ], freeBefore: 50_000_000_000, freeAfter: 50_000_000_000, trashedBytes: 0)
         await checkResult("result-nothing-removed", report, look: look)
+    }
+
+    private static func scanned(_ report: WorktreeScanReport) async -> AppModel {
+        let model = AppModel(
+            scanner: FakeScanner(report), cleaner: FakeCleaner(), freeSpace: { 50_000_000_000 }, environment: [:],
+            home: URL(filePath: Fixture.root))
+        await model.scan()
+        return model
     }
 
     /// The failure reasons above are verbatim on purpose: `String(localized:)` follows the process language, which
