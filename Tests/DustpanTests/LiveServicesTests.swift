@@ -22,13 +22,27 @@ import Testing
         #expect(report.items.isEmpty)
     }
 
+    /// Hermetic: the only tool on the search path is a stub named `git`, needed only to get past the "git missing"
+    /// check; with no repository under the root no git command runs (the stub would exit 97 if it did). No lsof means
+    /// the usage probe fails closed, and no gh means no pull request lookup, whatever this Mac has installed. The
+    /// "check pull requests" setting is still read from the defaults, so either PR status is accepted.
     @Test func scannerFindsNothingInAnEmptyFolder() async throws {
         let dir = try Self.tempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let report = await LiveWorktreeScanner().scan(roots: [dir])
+        let bin = try Self.tempDir()
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.removeItem(at: bin)
+        }
+        let stub = bin.appending(path: "git")
+        try Data("#!/bin/sh\nexit 97\n".utf8).write(to: stub)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path(percentEncoded: false))
+
+        let report = await LiveWorktreeScanner(tools: ToolLocator(searchPaths: [bin])).scan(roots: [dir])
         #expect(report.missingTool == nil)
         #expect(report.items.isEmpty)
         #expect(report.skipped.isEmpty)
+        #expect(report.usageCheckFailed, "lsof is not on the search path: the probe must fail closed")
+        #expect(report.prCheck == .disabled || report.prCheck == .ghMissing)
     }
 
     @Test func cleanerWithoutGitFailsEveryItemAndKeepsFreeSpace() async {

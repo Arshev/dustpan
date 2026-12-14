@@ -301,10 +301,12 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         model.toggle(Fixture.merged.id)
         model.toggle(Fixture.fresh.id)
         var changed = Fixture.unsaved
-        if case .registered(var facts, let base, let local) = changed.kind {
-            facts.dirtyFiles.append("Sources/Secret.swift")
-            changed.kind = .registered(facts, baseRef: base, localBaseBranch: local)
+        guard case .registered(var changedFacts, let base, let local) = changed.kind else {
+            Issue.record("the unsaved fixture must be a registered worktree")
+            return
         }
+        changedFacts.dirtyFiles.append("Sources/Secret.swift")
+        changed.kind = .registered(changedFacts, baseRef: base, localBaseBranch: local)
         model.report = Fixture.report([Fixture.stale, changed, Fixture.fresh])
         await model.confirmClean()
 

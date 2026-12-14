@@ -11,7 +11,8 @@ import Testing
 /// - `DUSTPAN_RECORD_SNAPSHOTS=1` writes the references instead of comparing.
 /// - Each reference has a JSON sidecar with the environment it was recorded in. On another macOS major version, or
 ///   where the Mac's region formats byte counts differently, the view still renders and basic invariants are
-///   checked, but the pixel comparison is skipped with a message.
+///   checked, but the pixel comparison is skipped and reported as a test warning; `DUSTPAN_REQUIRE_SNAPSHOTS=1`
+///   makes such a skip a failure.
 /// - On a mismatch the actual image and a diff land in `.build/snapshot-failures/`.
 @MainActor enum Snapshot {
     enum Look: String, CaseIterable, Sendable {
@@ -124,16 +125,38 @@ import Testing
     /// Checks the invariants, then compares `image` with the reference `name` (or records it). The pixel comparison
     /// is skipped, with a message, when the reference was recorded in an incompatible environment.
     static func assertMatches(
-        _ image: Image, named name: String, size: CGSize, sourceLocation: SourceLocation = #_sourceLocation
+        _ image: Image, named name: String, size: CGSize, references: URL = referenceDir,
+        requireComparison: Bool = isComparisonRequired, sourceLocation: SourceLocation = #_sourceLocation
     ) {
         for problem in invariantProblems(image, size: size) {
             Issue.record("\(name): \(problem)", sourceLocation: sourceLocation)
         }
-        switch compare(image, named: name) {
+        switch compare(image, named: name, references: references) {
         case .matched, .recorded: break
-        case .skipped(let reason): print("Snapshot \(name): pixel comparison skipped: \(reason).")
+        case .skipped(let reason):
+            reportSkip(name: name, reason: reason, required: requireComparison, sourceLocation: sourceLocation)
         case .failed(let message): Issue.record("\(name): \(message)", sourceLocation: sourceLocation)
         }
+    }
+
+    /// `DUSTPAN_REQUIRE_SNAPSHOTS=1`: a skipped pixel comparison fails instead of warning.
+    static var isComparisonRequired: Bool { ProcessInfo.processInfo.environment["DUSTPAN_REQUIRE_SNAPSHOTS"] == "1" }
+
+    /// A skip is never silent: a warning in the test results, or a failure when the comparison is required.
+    private static func reportSkip(name: String, reason: String, required: Bool, sourceLocation: SourceLocation) {
+        if required {
+            Issue.record(
+                "\(name): pixel comparison required by DUSTPAN_REQUIRE_SNAPSHOTS=1 but cannot run: \(reason)",
+                sourceLocation: sourceLocation)
+            return
+        }
+        let message = "\(name): pixel comparison skipped: \(reason); re-record on this system to compare"
+        #if compiler(>=6.2)
+            Issue.record(Comment(rawValue: message), severity: .warning, sourceLocation: sourceLocation)
+        #else
+            // Toolchains before Swift 6.2 have no warning issues: say it on its own line.
+            print("WARNING: snapshot \(message)")
+        #endif
     }
 
     /// What is wrong with a rendering whatever the reference: the wrong size, or a blank picture.

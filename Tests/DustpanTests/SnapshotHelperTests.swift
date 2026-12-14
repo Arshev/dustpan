@@ -114,4 +114,41 @@ import Testing
         otherRegion.byteCountSample = "1.23 GB (other)"
         #expect(otherRegion.incompatibility(with: running)?.contains("byte counts") == true)
     }
+
+    /// A reference whose sidecar says another macOS: the comparison will be skipped.
+    private func recordOnOtherOS(in dir: URL) throws {
+        record(Self.image(), in: dir)
+        let sidecar = dir.appending(path: "probe.json")
+        var recorded = try JSONDecoder().decode(Snapshot.Environment.self, from: Data(contentsOf: sidecar))
+        recorded.osMajor -= 1
+        recorded.osVersion = "\(recorded.osMajor).0.0"
+        try JSONEncoder().encode(recorded).write(to: sidecar)
+    }
+
+    #if compiler(>=6.2)
+        @Test func skippedComparisonIsAWarningNotSilence() throws {
+            let dir = try Self.tempDir()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            try recordOnOtherOS(in: dir)
+            // Exactly one issue, a warning naming the skip; an error would not match and fail the test.
+            withKnownIssue {
+                Snapshot.assertMatches(
+                    Self.image(), named: "probe", size: Self.size, references: dir, requireComparison: false)
+            } matching: { issue in
+                issue.severity == .warning && "\(issue)".contains("probe: pixel comparison skipped: reference recorded on macOS")
+            }
+        }
+    #endif
+
+    @Test func requiredComparisonTurnsASkipIntoAFailure() throws {
+        let dir = try Self.tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try recordOnOtherOS(in: dir)
+        withKnownIssue {
+            Snapshot.assertMatches(
+                Self.image(), named: "probe", size: Self.size, references: dir, requireComparison: true)
+        } matching: { issue in
+            issue.isFailure && "\(issue)".contains("probe: pixel comparison required by DUSTPAN_REQUIRE_SNAPSHOTS=1")
+        }
+    }
 }
