@@ -33,7 +33,9 @@ struct UsageProbeTests {
 
     private struct StubRunner: CommandRunning {
         let result: ProcessResult
-        func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws -> ProcessResult {
+        func run(
+            _ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>
+        ) async throws -> ProcessResult {
             result
         }
     }
@@ -55,7 +57,9 @@ struct UsageProbeTests {
         private let lock = NSLock()
         private var seen: [String] = []
         var args: [String] { lock.withLock { seen } }
-        func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws -> ProcessResult {
+        func run(
+            _ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>
+        ) async throws -> ProcessResult {
             lock.withLock { seen = args }
             while true { try? await Task.sleep(for: .seconds(60)) }
         }

@@ -21,19 +21,17 @@ public enum ProcessError: Error, Equatable {
 }
 
 public protocol CommandRunning: Sendable {
-    func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws -> ProcessResult
-    /// Like `run`, without the inherited variables named in `unsetting` (`env` may set them again).
+    /// Runs `tool` with `args`, with this process's environment minus the variables named in `unsetting`, plus
+    /// `env` (which may set them again). No default: a runner cannot silently skip the scrub.
     func run(
         _ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>
     ) async throws -> ProcessResult
 }
 
 extension CommandRunning {
-    /// A runner that does not implement it ignores `unsetting` (test doubles); `ProcessRunner` implements it.
-    public func run(
-        _ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>
-    ) async throws -> ProcessResult {
-        try await run(tool, args, cwd: cwd, env: env)
+    /// Nothing unset.
+    public func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws -> ProcessResult {
+        try await run(tool, args, cwd: cwd, env: env, unsetting: [])
     }
 
     public func run(_ tool: URL, _ args: [String], cwd: URL? = nil) async throws -> ProcessResult {
@@ -44,12 +42,6 @@ extension CommandRunning {
 /// Runs external programs directly (no shell) with an argument array.
 public struct ProcessRunner: CommandRunning {
     public init() {}
-
-    public func run(
-        _ tool: URL, _ args: [String], cwd: URL?, env: [String: String]
-    ) async throws -> ProcessResult {
-        try await run(tool, args, cwd: cwd, env: env, unsetting: [])
-    }
 
     public func run(
         _ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>

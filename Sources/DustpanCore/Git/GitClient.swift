@@ -76,12 +76,16 @@ public struct GitClient: Sendable {
     ]
     static let scrubbedPrefixes = ["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_", "GIT_TRACE"]
 
+    /// Tests only: the environment `inheritedGitVariables()` reads instead of this process's, for the task that
+    /// binds it and its child tasks. A task-local, so tests never change the real environment (`setenv` while
+    /// other tests start processes races on `environ`).
+    @TaskLocal static var inheritedEnvironmentForTesting: [String: String]?
+
     /// The names in `environment` (by default this process's) that `scrubbedVariables` and `scrubbedPrefixes`
     /// take away from git, and from gh, which runs git itself.
-    static func inheritedGitVariables(
-        in environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> Set<String> {
-        Set(
+    static func inheritedGitVariables(in environment: [String: String]? = nil) -> Set<String> {
+        let environment = environment ?? inheritedEnvironmentForTesting ?? ProcessInfo.processInfo.environment
+        return Set(
             environment.keys.filter { name in
                 scrubbedVariables.contains(name) || scrubbedPrefixes.contains { name.hasPrefix($0) }
             })

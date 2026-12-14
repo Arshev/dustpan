@@ -20,12 +20,6 @@ private final class StubRunner: CommandRunning, @unchecked Sendable {
 
     var calls: [Call] { lock.withLock { _calls } }
 
-    func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws
-        -> ProcessResult
-    {
-        try await run(tool, args, cwd: cwd, env: env, unsetting: [])
-    }
-
     func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>)
         async throws -> ProcessResult
     {
@@ -123,9 +117,10 @@ private let repo = URL(fileURLWithPath: "/tmp/synthetic-repo")
     }
 
     @Test func ghRunsItsGitHardenedLikeDustpanDoes() async throws {
-        setInheritedProbe()
         let runner = StubRunner(.success(result(0, out: "[]")))
-        _ = await GitHubPRClient(runner: runner, gh: gh).states(repoDir: repo)
+        await GitClient.$inheritedEnvironmentForTesting.withValue(syntheticInherited) {
+            _ = await GitHubPRClient(runner: runner, gh: gh).states(repoDir: repo)
+        }
 
         let call = try #require(runner.calls.first)
         #expect(call.env["GH_PROMPT_DISABLED"] == "1" && call.env["NO_COLOR"] == "1")
@@ -139,7 +134,7 @@ private let repo = URL(fileURLWithPath: "/tmp/synthetic-repo")
         let fixed = zip(options, options.dropFirst()).filter { $0.0 == "-c" }.map(\.1)
         #expect(passed == fixed)
         #expect(passed.contains("core.fsmonitor=false") && passed.contains("protocol.allow=never"))
-        #expect(call.unsetting.contains(inheritedProbe))
+        #expect(call.unsetting == syntheticScrubbed)
     }
 
     @Test func failedGhGivesFailedStatus() async {

@@ -21,10 +21,6 @@ private final class RecordingRunner: CommandRunning, @unchecked Sendable {
     private var recorded: [Call] = []
     var calls: [Call] { lock.withLock { recorded } }
 
-    func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws -> ProcessResult {
-        try await run(tool, args, cwd: cwd, env: env, unsetting: [])
-    }
-
     func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>)
         async throws -> ProcessResult
     {
@@ -33,17 +29,23 @@ private final class RecordingRunner: CommandRunning, @unchecked Sendable {
     }
 }
 
-/// An inherited variable git ignores but dustpan must scrub (`GIT_TRACE*`). Set once and never unset, so tests
-/// running at the same time see one environment.
-let inheritedProbe = "GIT_TRACE_DUSTPAN_PROBE"
-func setInheritedProbe() { setenv(inheritedProbe, "0", 1) }
+/// A synthetic inherited environment, bound with `GitClient.$inheritedEnvironmentForTesting`; the real one is never
+/// changed. Three names to scrub (one exact, one by prefix, one config pair); HOME and LANG stay.
+let syntheticInherited = [
+    "GIT_DIR": "/synthetic/elsewhere", "GIT_TRACE2_EVENT": "/synthetic/trace", "GIT_CONFIG_KEY_7": "core.pager",
+    "HOME": "/Users/synthetic", "LANG": "en_US.UTF-8",
+]
+let syntheticScrubbed: Set<String> = ["GIT_DIR", "GIT_TRACE2_EVENT", "GIT_CONFIG_KEY_7"]
 
 /// Runs everything for real in the given locale.
 private struct LocaleRunner: CommandRunning {
     let locale: String
     let inner = ProcessRunner()
-    func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws -> ProcessResult {
-        try await inner.run(tool, args, cwd: cwd, env: env.merging(["LC_ALL": locale]) { _, new in new })
+    func run(
+        _ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>
+    ) async throws -> ProcessResult {
+        try await inner.run(
+            tool, args, cwd: cwd, env: env.merging(["LC_ALL": locale]) { _, new in new }, unsetting: unsetting)
     }
 }
 
@@ -153,7 +155,6 @@ private struct HardeningSetup {
 
 @Suite struct GitHardeningTests {
     @Test func everyGitCallCarriesTheHardening() async throws {
-        setInheritedProbe()
         let s = try HardeningSetup()
         defer { s.cleanup() }
         let merged = try s.mergedWorktree("ft-merged")
@@ -162,10 +163,12 @@ private struct HardeningSetup {
         try s.config("hook.dp.command", "true")
         try s.config("filter.stray", "x")  // no driver name: nothing to switch off
 
-        let report = await s.scan()
-        #expect(report.items.count == 2 && report.skipped.isEmpty)
-        _ = try await s.remove(merged)
-        _ = try await s.remove(detached, confirmed: true)
+        try await GitClient.$inheritedEnvironmentForTesting.withValue(syntheticInherited) {
+            let report = await s.scan()
+            #expect(report.items.count == 2 && report.skipped.isEmpty)
+            _ = try await s.remove(merged)
+            _ = try await s.remove(detached, confirmed: true)
+        }
 
         let calls = s.runner.calls
         let prefix = GitClient.hardeningOptions
@@ -174,7 +177,8 @@ private struct HardeningSetup {
         for call in calls {
             #expect(Array(call.args.prefix(prefix.count)) == prefix, "\(call.args)")
             for (key, value) in GitClient.hardeningEnv { #expect(call.env[key] == value, "\(call.args)") }
-            #expect(call.unsetting.contains(inheritedProbe), "\(call.args)")
+            // Exactly the names derived from the inherited environment, scan and removal alike.
+            #expect(call.unsetting == syntheticScrubbed, "\(call.args)")
             let rest = call.args.dropFirst(prefix.count)
             let command = rest.first == "-C" ? rest.dropFirst(2) : rest.dropFirst()
             let subcommand = try #require(command.first)

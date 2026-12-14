@@ -13,11 +13,13 @@ private struct TrashBoom: Error {}
 /// Fails `git update-ref -d` (branch deletion) with a canned error; everything else runs for real.
 private struct FailingBranchDelete: CommandRunning {
     let inner = ProcessRunner()
-    func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws -> ProcessResult {
+    func run(
+        _ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>
+    ) async throws -> ProcessResult {
         if args.contains("update-ref") && args.contains("-d") {
             return ProcessResult(status: 1, stdout: Data(), stderr: Data("boom: locked\nmore\n".utf8))
         }
-        return try await inner.run(tool, args, cwd: cwd, env: env)
+        return try await inner.run(tool, args, cwd: cwd, env: env, unsetting: unsetting)
     }
 }
 
@@ -27,9 +29,11 @@ private final class RecordingRunner: CommandRunning, @unchecked Sendable {
     private let lock = NSLock()
     private var configEnvs: [[String: String]] = []
     var configCalls: [[String: String]] { lock.withLock { configEnvs } }
-    func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws -> ProcessResult {
+    func run(
+        _ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>
+    ) async throws -> ProcessResult {
         if args.contains("--remove-section") { lock.withLock { configEnvs.append(env) } }
-        return try await inner.run(tool, args, cwd: cwd, env: env)
+        return try await inner.run(tool, args, cwd: cwd, env: env, unsetting: unsetting)
     }
 }
 
@@ -37,18 +41,22 @@ private final class RecordingRunner: CommandRunning, @unchecked Sendable {
 private struct FailsListingOnceTrashed: CommandRunning {
     let dir: URL
     let inner = ProcessRunner()
-    func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws -> ProcessResult {
+    func run(
+        _ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>
+    ) async throws -> ProcessResult {
         if args.contains("worktree") && !FileManager.default.fileExists(atPath: dir.path) {
             return ProcessResult(status: 128, stdout: Data(), stderr: Data("fatal: boom\n".utf8))
         }
-        return try await inner.run(tool, args, cwd: cwd, env: env)
+        return try await inner.run(tool, args, cwd: cwd, env: env, unsetting: unsetting)
     }
 }
 
 /// Every create-only `update-ref` fails and no candidate pin name holds the commit; the rest runs for real.
 private struct NoPinNameRunner: CommandRunning {
     let inner = ProcessRunner()
-    func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws -> ProcessResult {
+    func run(
+        _ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>
+    ) async throws -> ProcessResult {
         let refused = ProcessResult(status: 1, stdout: Data(), stderr: Data())
         // No filter or hook names: keeps the 2000 calls quick.
         if args.contains("--list") { return ProcessResult(status: 0, stdout: Data(), stderr: Data()) }
@@ -56,7 +64,7 @@ private struct NoPinNameRunner: CommandRunning {
         if args.contains("rev-parse") && args.contains(where: { $0.hasPrefix("refs/dustpan/kept/") }) {
             return refused
         }
-        return try await inner.run(tool, args, cwd: cwd, env: env)
+        return try await inner.run(tool, args, cwd: cwd, env: env, unsetting: unsetting)
     }
 }
 

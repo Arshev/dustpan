@@ -11,7 +11,9 @@ private struct FixedUsage: UsageProbing {
 /// Every command fails with `stderr`.
 private struct FailingRunner: CommandRunning {
     let stderr: String
-    func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws -> ProcessResult {
+    func run(
+        _ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>
+    ) async throws -> ProcessResult {
         ProcessResult(status: 128, stdout: Data(), stderr: Data(stderr.utf8))
     }
 }
