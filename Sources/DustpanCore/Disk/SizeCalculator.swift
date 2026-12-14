@@ -6,7 +6,7 @@ public struct SizeCalculator: Sendable {
 
     private static let keys: Set<URLResourceKey> = [
         .totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .isSymbolicLinkKey,
-        .isDirectoryKey, .fileResourceIdentifierKey,
+        .isDirectoryKey, .fileResourceIdentifierKey, .linkCountKey,
     ]
 
     /// Allocated bytes under `url`. A hard-linked file is counted once per call; unreadable
@@ -29,9 +29,10 @@ public struct SizeCalculator: Sendable {
         return total
     }
 
-    /// Allocated bytes of one entry; 0 for a file whose identifier was already counted.
+    /// Allocated bytes of one entry; 0 for a multi-link file already counted (only those are tracked).
     private static func allocated(_ values: URLResourceValues, seen: inout Set<AnyHashable>) -> Int64 {
         if values.isDirectory != true, values.isSymbolicLink != true,
+            (values.linkCount ?? 1) > 1,
             let id = values.fileResourceIdentifier as? AnyHashable, !seen.insert(id).inserted
         {
             return 0

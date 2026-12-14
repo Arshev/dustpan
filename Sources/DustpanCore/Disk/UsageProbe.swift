@@ -5,7 +5,7 @@ public protocol UsageProbing: Sendable {
     func pathsInUse() async throws -> Set<String>
 }
 
-/// Finds process working directories with `lsof -n -P -F n -d cwd`.
+/// Finds process working directories with `lsof -n -P -F n0 -d cwd`.
 public struct LsofUsageProbe: UsageProbing {
     private let runner: CommandRunning
     private let lsof: URL
@@ -16,7 +16,7 @@ public struct LsofUsageProbe: UsageProbing {
     }
 
     public func pathsInUse() async throws -> Set<String> {
-        let result = try await runner.run(lsof, ["-n", "-P", "-F", "n", "-d", "cwd"])
+        let result = try await runner.run(lsof, ["-n", "-P", "-F", "n0", "-d", "cwd"])
         // lsof exits 1 when some processes are inaccessible, yet its output is still valid.
         if result.status != 0 && result.stdout.isEmpty {
             throw ProcessError.nonZeroExit(
@@ -26,13 +26,16 @@ public struct LsofUsageProbe: UsageProbing {
     }
 }
 
-/// Parses `lsof -F n` output: every line starting with "n" is a path.
+/// Parses `lsof -F n0` output: NUL-terminated fields, so a path may contain a newline.
+/// Only absolute names from "n" fields are accepted.
 public func parseLsofCwd(_ data: Data) -> Set<String> {
     var paths = Set<String>()
-    for line in String(decoding: data, as: UTF8.self).split(separator: "\n") where line.hasPrefix("n") {
-        var path = String(line.dropFirst())
+    for field in data.split(separator: 0) {
+        let text = String(decoding: field, as: UTF8.self)
+        guard text.hasPrefix("n/") else { continue }
+        var path = String(text.dropFirst())
         while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
-        if !path.isEmpty { paths.insert(path) }
+        paths.insert(path)
     }
     return paths
 }

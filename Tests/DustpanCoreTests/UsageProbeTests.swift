@@ -5,8 +5,13 @@ import Testing
 
 struct UsageProbeTests {
     @Test func parsesLsofCwd() {
-        let data = Data("p123\nfcwd\nn/Users/x/dev/a b\np124\nfcwd\nn/\n".utf8)
+        let data = Data("p123\0\nfcwd\0n/Users/x/dev/a b\0\np124\0\nfcwd\0n/\0\n".utf8)
         #expect(parseLsofCwd(data) == ["/Users/x/dev/a b", "/"])
+    }
+
+    @Test func pathWithNewlineStaysOneEntry() {
+        let data = Data("p1\0\nfcwd\0n/x/a\nn/evil\0\np2\0\nfcwd\0nrelative\0\n".utf8)
+        #expect(parseLsofCwd(data) == ["/x/a\nn/evil"])
     }
 
     @Test func inUseBoundary() {
@@ -34,7 +39,7 @@ struct UsageProbeTests {
     }
 
     @Test func nonZeroWithOutputStillParsed() async throws {
-        let stub = StubRunner(result: ProcessResult(status: 1, stdout: Data("n/x/y\n".utf8), stderr: Data()))
+        let stub = StubRunner(result: ProcessResult(status: 1, stdout: Data("n/x/y\0\n".utf8), stderr: Data()))
         let probe = LsofUsageProbe(runner: stub, lsof: URL(filePath: "/usr/sbin/lsof"))
         #expect(try await probe.pathsInUse() == ["/x/y"])
     }

@@ -31,6 +31,20 @@ struct SizeCalculatorTests {
         #expect(size < 64 * 1024)
     }
 
+    @Test func symlinkToDirectoryNotFollowed() throws {
+        let tmp = try makeTemp()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let outside = tmp.appending(path: "outside", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try writeFile(outside.appending(path: "big.bin"), bytes: fiveMB)
+        let dir = tmp.appending(path: "dir", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: dir.appending(path: "link"), withDestinationURL: outside)
+
+        #expect(try SizeCalculator().allocatedSize(of: dir) < 64 * 1024)
+    }
+
     @Test func hardlinkCountedOnce() throws {
         let tmp = try makeTemp()
         defer { try? FileManager.default.removeItem(at: tmp) }
