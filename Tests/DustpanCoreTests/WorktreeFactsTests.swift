@@ -272,5 +272,43 @@ struct WorktreeFactsTests {
         #expect(try await facts(fixture, branch: "ft-116").nestedRepos.isEmpty)
     }
 
+    @Test func branchPushedBeforeAnyOwnCommitIsNotMerged() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let wt = try fixture.addWorktree(branch: "ft-117")
+        try fixture.push(branch: "ft-117", in: wt)
+        let result = try await facts(fixture, branch: "ft-117")
+        #expect(result.hasUpstream)
+        #expect(!result.upstreamMergedIntoBase)
+    }
+
+    @Test func mergedBranchWithoutReflogIsNotMerged() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let wt = try fixture.addWorktree(branch: "ft-118")
+        try fixture.commit(in: wt, file: "a.txt", message: "work")
+        try fixture.push(branch: "ft-118", in: wt)
+        try fixture.merge(branch: "ft-118", squash: false)
+        #expect(try await facts(fixture, branch: "ft-118").upstreamMergedIntoBase)
+        try FileManager.default.removeItem(at: fixture.commonGitDir.appending(path: "logs/refs/heads/ft-118"))
+        #expect(!(try await facts(fixture, branch: "ft-118").upstreamMergedIntoBase))
+    }
+
+    @Test func branchTrackingAnotherRemotesBaseIsNotMerged() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        try fixture.git(["remote", "add", "upstream", fixture.remote.path], in: fixture.repo)
+        try fixture.git(["fetch", "upstream"], in: fixture.repo)
+        let wt = try fixture.addWorktree(branch: "ft-119")
+        try fixture.git(["branch", "--set-upstream-to=upstream/main"], in: wt)
+        // The base moves on after the branch was created; the fork's main follows it.
+        try fixture.commit(in: fixture.repo, file: "later.txt", message: "later on main")
+        try fixture.git(["push", "origin", "main"], in: fixture.repo)
+        try fixture.git(["fetch", "upstream"], in: fixture.repo)
+        let result = try await facts(fixture, branch: "ft-119")
+        #expect(result.hasUpstream)
+        #expect(!result.upstreamMergedIntoBase)
+    }
+
     private func at(_ url: URL) -> String { url.path(percentEncoded: false) }
 }

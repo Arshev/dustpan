@@ -51,7 +51,7 @@ extension GitClient {
         let onBase = facts.isOnBaseBranch
         async let dirty = dirtyFiles(path)
         async let upstream = upstreamFacts(
-            path, entry: entry, baseRef: baseRef, isOnBaseBranch: onBase)
+            path, entry: entry, baseRef: baseRef, localBaseBranch: localBaseBranch, isOnBaseBranch: onBase)
         async let unpushed = unpushedCommits(path, localBaseBranch: localBaseBranch)
         async let activity = lastActivity(path)
         async let reachable = detachedReachable(path, entry: entry)
@@ -95,7 +95,8 @@ extension GitClient {
 
     /// `@{u}` fails with 128 when there is no upstream; other failures throw.
     private func upstreamFacts(
-        _ path: String, entry: GitWorktreeEntry, baseRef: String?, isOnBaseBranch: Bool
+        _ path: String, entry: GitWorktreeEntry, baseRef: String?, localBaseBranch: String?,
+        isOnBaseBranch: Bool
     ) async throws -> (hasUpstream: Bool, merged: Bool) {
         if entry.isDetached || entry.branch == nil { return (false, false) }
         // LC_ALL=C: the stderr check below matches English messages.
@@ -131,10 +132,27 @@ extension GitClient {
         if base.status == 0, base.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines) == upstream {
             return (true, false)
         }
+        // Another remote's base branch (`upstream/main` in a fork) is not the branch's own work either.
+        if let localBaseBranch, upstream.hasSuffix("/" + localBaseBranch) { return (true, false) }
         let merged = try await gitIn(path, ["merge-base", "--is-ancestor", upstream, baseRef])
         if merged.status == 1 { return (true, false) }
         try Self.requireSuccess(merged)
-        return (true, true)
+        // A branch pushed before its first own commit has its upstream at the commit it started from, which
+        // is trivially in the base. Unknown start (no reflog) is not merged.
+        guard let branch = entry.branch, let start = try await creationPoint(path, branch: branch) else {
+            return (true, false)
+        }
+        let tip = try await runner.runChecked(git, ["-C", path, "rev-parse", "--verify", "--quiet", upstream])
+        return (true, tip.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines) != start)
+    }
+
+    /// The commit the branch was created at: the oldest entry of its reflog. Nil when the reflog is missing
+    /// or cannot be read.
+    private func creationPoint(_ path: String, branch: String) async throws -> String? {
+        let result = try await gitIn(path, ["reflog", "show", "--format=%H", "refs/heads/" + branch, "--"])
+        guard result.status == 0 else { return nil }
+        let oldest = result.stdoutString.split(whereSeparator: \.isNewline).last.map(String.init)
+        return oldest?.isEmpty == false ? oldest : nil
     }
 
     /// `git config --get` exits 1 for a missing key; other failures throw.
