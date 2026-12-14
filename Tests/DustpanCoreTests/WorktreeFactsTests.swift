@@ -178,9 +178,10 @@ struct WorktreeFactsTests {
         var result = try await facts(fixture, branch: "ft-109")
         #expect(abs(result.lastActivity.timeIntervalSince(old)) < 1.5)
 
-        try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: at(index))
+        let touched = Date()
+        try FileManager.default.setAttributes([.modificationDate: touched], ofItemAtPath: at(index))
         result = try await facts(fixture, branch: "ft-109")
-        #expect(abs(result.lastActivity.timeIntervalSinceNow) < 5)
+        #expect(abs(result.lastActivity.timeIntervalSince(touched)) < 1.5)
     }
 
     @Test func prunableEntryGetsEmptyFactsWithoutTouchingDisk() async throws {
@@ -199,10 +200,13 @@ struct WorktreeFactsTests {
         let fixture = try GitFixture()
         defer { fixture.cleanup() }
         try fixture.addWorktree(branch: "ft-111")
+        let beforeFetch = Date()
         try fixture.git(["fetch", "origin"], in: fixture.repo)
+        let afterFetch = Date()
         let result = try await facts(fixture, branch: "ft-111")
         let fetched = try #require(result.remoteRefsFetchedAt)
-        #expect(abs(fetched.timeIntervalSinceNow) < 30)
+        // Bounded by the fetch itself, not by wall-clock slack (CI runners are slow under load).
+        #expect(fetched >= beforeFetch.addingTimeInterval(-2) && fetched <= afterFetch.addingTimeInterval(2))
         #expect(result.commonGitDir == URL(
             filePath: fixture.commonGitDir.path(percentEncoded: false), directoryHint: .notDirectory))
     }
@@ -211,10 +215,13 @@ struct WorktreeFactsTests {
         let fixture = try GitFixture()
         defer { fixture.cleanup() }
         let wt = try fixture.addWorktree(branch: "ft-112")
+        let beforeCommit = Date()
         try fixture.commit(in: wt, file: "main/file.txt", message: "in main dir")
+        let afterCommit = Date()
         let result = try await facts(fixture, branch: "ft-112")
         #expect(result.unpushedCommits.map(\.subject) == ["in main dir"])
-        #expect(abs(result.lastActivity.timeIntervalSinceNow) < 30)
+        #expect(result.lastActivity >= beforeCommit.addingTimeInterval(-2)
+            && result.lastActivity <= afterCommit.addingTimeInterval(2))
     }
 
     @Test func goneUpstreamMeansNoUpstreamAndCommitsStayUnpushed() async throws {

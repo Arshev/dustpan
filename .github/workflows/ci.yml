@@ -13,7 +13,9 @@ jobs:
     # Xcode path to go stale). The job prints the exact OS and toolchain.
     # The snapshot pixel comparison is off in CI by design: the tests skip it when CI=true (runner hardware and
     # Xcode differ from the recording Mac) and only check the invariants.
-    runs-on: macos-26
+    # Xcode 27 is required: older SwiftPM (Xcode 26.x) does not compile the String Catalog, so the app
+    # would build without Russian (CompiledLocalizationTests catches that). The xcode-27 image is macOS 26.
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Show environment

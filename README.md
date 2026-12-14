@@ -13,6 +13,8 @@ found, and removes only what you select. Nothing is uploaded anywhere.
 
 ## Development
 
+Requires Xcode 27 or newer: older toolchains build the app without its translations.
+
 ```sh
 swift build                                  # build
 swift test                                   # run the tests
