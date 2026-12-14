@@ -45,12 +45,13 @@ private struct Setup {
     }
 
     func remove(
-        _ dir: URL, usage: Set<String> = [], pr: PRState? = nil, confirmed: Bool = false
+        _ dir: URL, usage: Set<String> = [], pr: PRState? = nil, confirmed: Bool = false,
+        shownUnsaved: UnsavedSnapshot? = nil
     ) async throws -> RemovalOutcome {
         let e = try await entry(for: dir)
         return try await remover(usage: usage).remove(
             e, commonGitDir: fixture.commonGitDir, baseRef: "origin/main", localBaseBranch: "main", pr: pr,
-            confirmed: confirmed)
+            confirmed: confirmed, shownUnsaved: shownUnsaved)
     }
 
     func listed() throws -> String { try fixture.git(["worktree", "list", "--porcelain"], in: fixture.repo) }
@@ -93,6 +94,56 @@ private struct Setup {
 
         #expect(FileManager.default.fileExists(atPath: dir.appending(path: "note.txt").path))
         #expect(s.trash.trashedOriginals.isEmpty)
+    }
+
+    @Test func confirmationIsRefusedWhenUnsavedWorkGrewSinceShown() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let dir = try s.fixture.addWorktree(branch: "feature/grew")
+        try "scratch".write(to: dir.appending(path: "note.txt"), atomically: true, encoding: .utf8)
+        let shown = UnsavedSnapshot(dirtyFiles: ["note.txt"], unpushedShas: [])
+        try "later".write(to: dir.appending(path: "later.txt"), atomically: true, encoding: .utf8)
+
+        await #expect(throws: RemovalError.changedSinceConfirmation) {
+            _ = try await s.remove(dir, confirmed: true, shownUnsaved: shown)
+        }
+
+        #expect(FileManager.default.fileExists(atPath: dir.appending(path: "note.txt").path))
+        #expect(FileManager.default.fileExists(atPath: dir.appending(path: "later.txt").path))
+        #expect(s.trash.trashedOriginals.isEmpty)
+        #expect(try s.listed().contains("feature-grew"))
+    }
+
+    @Test func confirmationIsRefusedWhenACommitWasAddedSinceShown() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let dir = try s.fixture.addWorktree(branch: "feature/commit")
+        try s.fixture.commit(in: dir, file: "a.txt", message: "one")
+        let first = try s.fixture.git(["rev-parse", "HEAD"], in: dir)
+        let shown = UnsavedSnapshot(dirtyFiles: [], unpushedShas: [first])
+        try s.fixture.commit(in: dir, file: "b.txt", message: "two")
+
+        await #expect(throws: RemovalError.changedSinceConfirmation) {
+            _ = try await s.remove(dir, confirmed: true, shownUnsaved: shown)
+        }
+        #expect(FileManager.default.fileExists(atPath: dir.path))
+        #expect(s.trash.trashedOriginals.isEmpty)
+    }
+
+    @Test func confirmationMatchingWhatWasShownProceeds() async throws {
+        let s = try Setup()
+        defer { s.cleanup() }
+        let dir = try s.fixture.addWorktree(branch: "feature/same")
+        try "scratch".write(to: dir.appending(path: "note.txt"), atomically: true, encoding: .utf8)
+        try s.fixture.commit(in: dir, file: "a.txt", message: "one")
+        let sha = try s.fixture.git(["rev-parse", "HEAD"], in: dir)
+        let shown = UnsavedSnapshot(dirtyFiles: ["note.txt", "unrelated.txt"], unpushedShas: [sha])
+
+        let outcome = try await s.remove(dir, confirmed: true, shownUnsaved: shown)
+
+        #expect(outcome.trashedTo != nil)
+        #expect(outcome.branchKept == "feature/same")
+        #expect(!FileManager.default.fileExists(atPath: dir.path))
     }
 
     @Test func confirmedUnpushedTreeKeepsBranch() async throws {

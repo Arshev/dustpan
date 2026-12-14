@@ -19,6 +19,29 @@ public enum RemovalError: Error, Equatable {
     case notDeletable(Set<WorktreeBadge>)
     case confirmationRequired
     case outsideObject
+    /// The worktree gained unsaved work the user was not shown when confirming.
+    case changedSinceConfirmation
+}
+
+/// The unsaved work the user was shown when confirming a removal.
+public struct UnsavedSnapshot: Equatable, Sendable {
+    public var dirtyFiles: Set<String>
+    public var unpushedShas: Set<String>
+
+    public init(dirtyFiles: Set<String>, unpushedShas: Set<String>) {
+        self.dirtyFiles = dirtyFiles
+        self.unpushedShas = unpushedShas
+    }
+
+    public init(_ facts: WorktreeFacts) {
+        self.init(dirtyFiles: Set(facts.dirtyFiles), unpushedShas: Set(facts.unpushedCommits.map(\.sha)))
+    }
+
+    /// True when `facts` hold a dirty file or an unpushed commit that is not in this snapshot.
+    func isExceeded(by facts: WorktreeFacts) -> Bool {
+        !Set(facts.dirtyFiles).isSubset(of: dirtyFiles)
+            || !Set(facts.unpushedCommits.map(\.sha)).isSubset(of: unpushedShas)
+    }
 }
 
 public struct RemovalOutcome: Equatable, Sendable {
@@ -66,9 +89,11 @@ public struct WorktreeRemover: Sendable {
     }
 
     /// - Parameter pr: the pull request state already matched to this worktree by the caller.
+    /// - Parameter shownUnsaved: the unsaved work the confirmation showed; a confirmed removal is refused when
+    ///   the fresh facts hold more than that.
     public func remove(
         _ entry: GitWorktreeEntry, commonGitDir: URL, baseRef: String?, localBaseBranch: String?,
-        pr: PRState?, confirmed: Bool
+        pr: PRState?, confirmed: Bool, shownUnsaved: UnsavedSnapshot? = nil
     ) async throws -> RemovalOutcome {
         let common = canonicalURL(commonGitDir) ?? normalizedPath(commonGitDir.path(percentEncoded: false))
         // Scan data may be stale: re-read the list, the facts and the usage.
@@ -85,6 +110,9 @@ public struct WorktreeRemover: Sendable {
 
         if verdict.action == .none { throw RemovalError.notDeletable(verdict.badges) }
         if verdict.requiresConfirmation && !confirmed { throw RemovalError.confirmationRequired }
+        if confirmed, let shownUnsaved, shownUnsaved.isExceeded(by: facts) {
+            throw RemovalError.changedSinceConfirmation
+        }
         guard
             isOutsideProtectedObjects(
                 target, main: resolved(main.path), commonGitDir: common,

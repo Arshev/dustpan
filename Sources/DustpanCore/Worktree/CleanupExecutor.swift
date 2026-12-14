@@ -10,7 +10,13 @@ public enum CleanupFailure: Equatable, Sendable {
     case refused
     /// The rules, re-checked right before acting, no longer allow removing it.
     case notDeletable
-    /// Anything else (git or the Trash failed before the directory moved), with a one-line detail.
+    /// The worktree gained unsaved work after the user confirmed what was shown.
+    case changedSinceConfirmation
+    /// The git executable could not be run.
+    case gitNotFound
+    /// git exited with an error before the directory moved: its first stderr line, nil when it printed none.
+    case gitFailed(String?)
+    /// Anything else (the Trash failed before the directory moved), with the system's description.
     case failed(String)
 }
 
@@ -56,7 +62,8 @@ public struct CleanupExecutor: Sendable {
 
     /// - Parameter confirmed: ids whose unsaved work the user agreed to move to the Trash.
     /// The remover re-reads the facts itself, so an item that gained unsaved work since the scan is refused
-    /// unless confirmed.
+    /// unless confirmed. A confirmation covers only the unsaved work in the item's own facts, which is what the
+    /// user was shown.
     public func clean(_ items: [WorktreeItem], confirmed: Set<URL>) async -> CleanupReport {
         let before = try? FreeSpace.available(at: freeSpaceAt)
         var results: [CleanupResult] = []
@@ -82,7 +89,7 @@ public struct CleanupExecutor: Sendable {
         case .registered(let facts, let baseRef, let localBaseBranch):
             try await remover.remove(
                 facts.entry, commonGitDir: facts.commonGitDir, baseRef: baseRef, localBaseBranch: localBaseBranch,
-                pr: item.pr, confirmed: confirmed)
+                pr: item.pr, confirmed: confirmed, shownUnsaved: confirmed ? UnsavedSnapshot(facts) : nil)
         case .unknownToGit:
             try await remover.removeUnknownToGit(item.id, confirmed: confirmed)
         }
@@ -93,8 +100,11 @@ public struct CleanupExecutor: Sendable {
         case RemovalError.notDeletable(let badges): badges.contains(.inUse) ? .inUse : .notDeletable
         case RemovalError.confirmationRequired: .notConfirmed
         case RemovalError.outsideObject: .refused
+        case RemovalError.changedSinceConfirmation: .changedSinceConfirmation
+        case ProcessError.toolNotFound: .gitNotFound
         case ProcessError.nonZeroExit(_, let stderr):
-            .failed(stderr.split(whereSeparator: \.isNewline).first.map(String.init) ?? "git failed")
+            .gitFailed(stderr.split(whereSeparator: \.isNewline).first.map(String.init))
+        case ProcessError.emptyArgument: .gitFailed(nil)
         default: .failed(error.localizedDescription)
         }
     }

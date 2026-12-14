@@ -259,12 +259,42 @@
         }
       }
     },
+    "change in free space on the disk": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "изменение свободного места на диске"
+          }
+        }
+      }
+    },
     "Changed files": {
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
             "value": "Изменённые файлы"
+          }
+        }
+      }
+    },
+    "Changed since you confirmed — scan again": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Изменилось после подтверждения — просканируйте заново"
+          }
+        }
+      }
+    },
+    "Check before deleting": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверьте перед удалением"
           }
         }
       }
@@ -399,6 +429,16 @@
         }
       }
     },
+    "git does not know these folders": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Эти папки git не знает"
+          }
+        }
+      }
+    },
     "git does not know this folder; it will be moved to the Trash": {
       "localizations": {
         "ru": {
@@ -415,6 +455,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "git не найден"
+          }
+        }
+      }
+    },
+    "git reported an error": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "git сообщил об ошибке"
           }
         }
       }
@@ -527,6 +577,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Деревья worktree не найдены"
+          }
+        }
+      }
+    },
+    "Nothing was removed": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ничего не удалено"
           }
         }
       }
@@ -689,6 +749,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Настройки"
+          }
+        }
+      }
+    },
+    "The commits of these worktrees will be kept": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Коммиты этих деревьев будут сохранены"
           }
         }
       }

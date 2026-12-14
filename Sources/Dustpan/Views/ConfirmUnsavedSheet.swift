@@ -10,13 +10,34 @@ struct ConfirmUnsavedSheet: View {
 
     private static let shownLimit = 20
 
+    private enum Reason { case unsaved, unknownToGit, keptCommits }
+
+    /// Why an item asks for confirmation; unsaved work outweighs a detached commit to keep.
+    private static func reason(_ item: WorktreeItem) -> Reason {
+        guard case .registered(let facts, _, _) = item.kind else { return .unknownToGit }
+        return facts.dirtyFiles.isEmpty && facts.unpushedCommits.isEmpty ? .keptCommits : .unsaved
+    }
+
+    /// The title follows what the sheet lists; a mix gets a neutral one.
+    private var title: Text {
+        let reasons = Set(items.map(Self.reason))
+        guard reasons.count == 1, let only = reasons.first else {
+            return Text("Check before deleting", bundle: .module)
+        }
+        switch only {
+        case .unsaved: return Text("These worktrees have unsaved work", bundle: .module)
+        case .unknownToGit: return Text("git does not know these folders", bundle: .module)
+        case .keptCommits: return Text("The commits of these worktrees will be kept", bundle: .module)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
                     .accessibilityHidden(true)
-                Text("These worktrees have unsaved work", bundle: .module)
+                title
                     .font(.title3.weight(.semibold))
             }
             .padding([.horizontal, .top], 22)

@@ -8,6 +8,14 @@ private struct FixedUsage: UsageProbing {
     func pathsInUse() async throws -> Set<String> { paths }
 }
 
+/// Every command fails with `stderr`.
+private struct FailingRunner: CommandRunning {
+    let stderr: String
+    func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws -> ProcessResult {
+        ProcessResult(status: 128, stdout: Data(), stderr: Data(stderr.utf8))
+    }
+}
+
 private struct CleanupSetup {
     let fixture: GitFixture
     let trash: TestTrash
@@ -19,9 +27,9 @@ private struct CleanupSetup {
         client = GitClient(runner: ProcessRunner(), git: fixture.gitURL)
     }
 
-    func executor(usage: Set<String> = []) -> CleanupExecutor {
+    func executor(usage: Set<String> = [], git: GitClient? = nil) -> CleanupExecutor {
         let remover = WorktreeRemover(
-            git: client, usage: FixedUsage(paths: usage), trash: trash, policy: WorktreePolicy(),
+            git: git ?? client, usage: FixedUsage(paths: usage), trash: trash, policy: WorktreePolicy(),
             now: { Date() })
         return CleanupExecutor(remover: remover, freeSpaceAt: fixture.root)
     }
@@ -182,6 +190,39 @@ private struct CleanupSetup {
 
         #expect(report.results[0].error == .refused)
         #expect(s.exists(s.fixture.repo))
+        #expect(s.trash.trashedOriginals.isEmpty)
+    }
+
+    @Test func confirmationCoversOnlyTheUnsavedWorkShown() async throws {
+        let s = try CleanupSetup()
+        defer { s.cleanup() }
+        let dir = try s.dirtyTree("ft-110")
+        let shown = try await s.item(dir, size: 100)
+        try "later".write(to: dir.appending(path: "later.txt"), atomically: true, encoding: .utf8)
+
+        let report = await s.executor().clean([shown], confirmed: [shown.id])
+
+        try #require(report.results.count == 1)
+        #expect(report.results[0].error == .changedSinceConfirmation)
+        #expect(s.exists(dir.appending(path: "later.txt")))
+        #expect(s.trash.trashedOriginals.isEmpty)
+    }
+
+    @Test func processFailuresAreReadable() async throws {
+        let s = try CleanupSetup()
+        defer { s.cleanup() }
+        let item = try await s.item(try s.mergedTree("ft-111"), size: 100)
+        let missing = GitClient(runner: ProcessRunner(), git: s.fixture.root.appending(path: "no-such-git"))
+        let noisy = GitClient(runner: FailingRunner(stderr: "fatal: first line\nsecond\n"), git: s.fixture.gitURL)
+        let silent = GitClient(runner: FailingRunner(stderr: ""), git: s.fixture.gitURL)
+
+        let errors = [
+            await s.executor(git: missing).clean([item], confirmed: []).results.first?.error,
+            await s.executor(git: noisy).clean([item], confirmed: []).results.first?.error,
+            await s.executor(git: silent).clean([item], confirmed: []).results.first?.error,
+        ]
+
+        #expect(errors == [.gitNotFound, .gitFailed("fatal: first line"), .gitFailed(nil)])
         #expect(s.trash.trashedOriginals.isEmpty)
     }
 

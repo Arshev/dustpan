@@ -19,6 +19,8 @@ enum SettingsKey {
     var cleanupReport: CleanupReport?
     /// Selected items that need the user's confirmation; the sheet is shown while this is not empty.
     var pendingConfirmation: [WorktreeItem] = []
+    /// The whole selection as it was when the sheet opened: exactly this is cleaned on confirmation.
+    private var pendingChosen: [WorktreeItem] = []
     /// Items as they were when cleaned: the rescan drops the removed ones, the result still names them.
     private(set) var cleanedItems: [URL: WorktreeItem] = [:]
 
@@ -50,7 +52,7 @@ enum SettingsKey {
 
     /// A manual scan: clears the last cleanup result and preselects anew.
     func scan() async {
-        guard phase != .scanning, phase != .cleaning else { return }
+        guard phase != .scanning, phase != .cleaning, pendingConfirmation.isEmpty else { return }
         cleanupReport = nil
         await runScan(keepSelection: false)
     }
@@ -82,23 +84,27 @@ enum SettingsKey {
         guard !chosen.isEmpty else { return }
         let needConfirmation = chosen.filter(\.verdict.requiresConfirmation)
         if !needConfirmation.isEmpty {
+            pendingChosen = chosen
             pendingConfirmation = needConfirmation
             return
         }
         await perform(chosen, confirmed: [])
     }
 
-    /// The user agreed: the items in the sheet are confirmed, the rest of the selection is cleaned with them.
+    /// The user agreed: the items in the sheet are confirmed, with exactly the facts the sheet showed, and the
+    /// rest of the selection captured with them is cleaned too.
     func confirmClean() async {
         let confirmed = Set(pendingConfirmation.map(\.id))
-        pendingConfirmation = []
+        let chosen = pendingChosen
+        cancelClean()
         guard phase == .results, !confirmed.isEmpty else { return }
-        await perform(items.filter { selection.contains($0.id) }, confirmed: confirmed)
+        await perform(chosen, confirmed: confirmed)
     }
 
     /// Nothing at all is removed.
     func cancelClean() {
         pendingConfirmation = []
+        pendingChosen = []
     }
 
     private func perform(_ chosen: [WorktreeItem], confirmed: Set<URL>) async {
@@ -113,9 +119,8 @@ enum SettingsKey {
             result = await CleanupExecutor(remover: remover, freeSpaceAt: home).clean(chosen, confirmed: confirmed)
         } else {
             let free = freeBytes
-            let missing = String(localized: "git not found", bundle: .module)
             result = CleanupReport(
-                results: chosen.map { CleanupResult(id: $0.id, error: .failed(missing)) },
+                results: chosen.map { CleanupResult(id: $0.id, error: .gitNotFound) },
                 freeBefore: free, freeAfter: free, trashedBytes: 0)
         }
         cleanedItems = Dictionary(chosen.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
