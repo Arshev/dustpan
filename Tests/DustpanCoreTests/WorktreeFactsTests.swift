@@ -180,5 +180,39 @@ struct WorktreeFactsTests {
             filePath: fixture.commonGitDir.path(percentEncoded: false), directoryHint: .notDirectory))
     }
 
+    @Test func directoryNamedLikeBaseBranchDoesNotBreakFacts() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let wt = try fixture.addWorktree(branch: "ft-112")
+        try fixture.commit(in: wt, file: "main/file.txt", message: "in main dir")
+        let result = try await facts(fixture, branch: "ft-112")
+        #expect(result.unpushedCommits.map(\.subject) == ["in main dir"])
+        #expect(abs(result.lastActivity.timeIntervalSinceNow) < 30)
+    }
+
+    @Test func goneUpstreamMeansNoUpstreamAndCommitsStayUnpushed() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let wt = try fixture.addWorktree(branch: "ft-113")
+        try fixture.commit(in: wt, file: "a.txt", message: "work")
+        try fixture.push(branch: "ft-113", in: wt)
+        try fixture.git(["push", "origin", "--delete", "ft-113"], in: wt)
+        try fixture.git(["update-ref", "-d", "refs/remotes/origin/ft-113"], in: wt)
+        let result = try await facts(fixture, branch: "ft-113")
+        #expect(!result.hasUpstream)
+        #expect(result.unpushedCommits.map(\.subject) == ["work"])
+    }
+
+    @Test func brokenUpstreamConfigThrows() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        try fixture.addWorktree(branch: "ft-114")
+        try fixture.git(["config", "branch.ft-114.remote", "."], in: fixture.repo)
+        try fixture.git(["config", "branch.ft-114.merge", "refs/heads/missing"], in: fixture.repo)
+        await #expect(throws: ProcessError.self) {
+            _ = try await facts(fixture, branch: "ft-114")
+        }
+    }
+
     private func at(_ url: URL) -> String { url.path(percentEncoded: false) }
 }

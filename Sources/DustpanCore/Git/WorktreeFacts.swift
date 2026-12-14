@@ -80,8 +80,27 @@ extension GitClient {
         _ path: String, entry: GitWorktreeEntry, baseRef: String?
     ) async throws -> (hasUpstream: Bool, merged: Bool) {
         if entry.isDetached || entry.branch == nil { return (false, false) }
-        let result = try await gitIn(path, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
-        if result.status == 128 { return (false, false) }
+        // LC_ALL=C: the stderr check below matches English messages.
+        let result = try await runner.run(
+            git, ["-C", path, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+            cwd: nil, env: ["LC_ALL": "C"])
+        if result.status == 128 {
+            // 128 is git's generic die code: only these two messages mean "no usable upstream".
+            let stderr = String(decoding: result.stderr, as: UTF8.self)
+            if stderr.contains("no upstream configured for branch")
+                || stderr.contains("not stored as a remote-tracking branch")
+            {
+                return (false, false)
+            }
+            // A deleted remote branch (tracking ref pruned) shows up as "unknown revision":
+            // gone only if the branch tracks a configured remote; a "." (local) upstream
+            // pointing nowhere is a broken config and throws.
+            if stderr.contains("unknown revision or path"), let branch = entry.branch,
+                try await tracksConfiguredRemote(path, branch: branch)
+            {
+                return (false, false)
+            }
+        }
         try Self.requireSuccess(result)
         let upstream = result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !upstream.isEmpty else { return (false, false) }
@@ -92,10 +111,26 @@ extension GitClient {
         return (true, true)
     }
 
+    /// `git config --get` exits 1 for a missing key; other failures throw.
+    private func configValue(_ path: String, _ key: String) async throws -> String? {
+        let result = try await gitIn(path, ["config", "--get", key])
+        if result.status == 1 { return nil }
+        try Self.requireSuccess(result)
+        return result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func tracksConfiguredRemote(_ path: String, branch: String) async throws -> Bool {
+        guard let remote = try await configValue(path, "branch.\(branch).remote"), remote != ".",
+            try await configValue(path, "branch.\(branch).merge") != nil
+        else { return false }
+        return try await configValue(path, "remote.\(remote).url") != nil
+    }
+
     private func unpushedCommits(_ path: String, localBaseBranch: String?) async throws -> [CommitSummary] {
         guard try await hasCommits(path) else { return [] }
         var args = ["log", "--format=%H%x1f%s", "HEAD", "--not", "--remotes"]
         if let localBaseBranch { args.append(localBaseBranch) }
+        args.append("--")  // a top-level file or directory named like a ref must not be ambiguous
         let result = try await runner.runChecked(git, ["-C", path] + args)
         return result.stdoutString.split(separator: "\n").compactMap { line in
             let parts = line.split(separator: "\u{1F}", maxSplits: 1, omittingEmptySubsequences: false)
@@ -115,7 +150,7 @@ extension GitClient {
     private func lastActivity(_ path: String) async throws -> Date {
         var latest = Date.distantPast
         if try await hasCommits(path) {
-            let result = try await runner.runChecked(git, ["-C", path, "log", "-1", "--format=%ct"])
+            let result = try await runner.runChecked(git, ["-C", path, "log", "-1", "--format=%ct", "HEAD", "--"])
             if let seconds = TimeInterval(result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)) {
                 latest = Date(timeIntervalSince1970: seconds)
             }
