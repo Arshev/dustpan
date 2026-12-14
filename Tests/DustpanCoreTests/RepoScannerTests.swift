@@ -205,6 +205,17 @@ private func p(_ url: URL) -> String { url.path(percentEncoded: false) }
         #expect(RepoScanner.defaultRootNames == ["dev", "Developer", "Projects", "code", "src"])
     }
 
+    @Test func symlinkedDefaultRootIsKeptInItsRealForm() throws {
+        let box = try ScanSandbox()
+        defer { box.cleanup() }
+        let real = try box.dir("elsewhere/projects")
+        try box.symlink("dev", to: real)
+        try box.symlink("src", to: box.at("nowhere"))  // dangling
+        try "x".write(to: box.at("file"), atomically: true, encoding: .utf8)
+        try box.symlink("code", to: box.at("file"))  // a file, not a folder
+        #expect(RepoScanner.defaultRoots(home: box.root) == [real])
+    }
+
     @Test func targetOnAbsentVolumeIsNotReported() throws {
         let box = try ScanSandbox()
         defer { box.cleanup() }

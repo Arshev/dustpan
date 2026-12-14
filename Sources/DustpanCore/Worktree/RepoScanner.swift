@@ -19,11 +19,14 @@ public struct RepoScanner: Sendable {
         ".git", "node_modules", ".build", "target", "vendor", "Pods", "DerivedData",
     ]
 
-    /// The default project folders inside `home` that exist as real folders.
+    /// The default project folders inside `home` that are folders, a symlinked one (`~/dev` -> elsewhere)
+    /// included, in their canonical form. Only the root itself is followed; the walk never follows symlinks.
     public static func defaultRoots(home: URL) -> [URL] {
         defaultRootNames.compactMap { name in
-            let url = normalizedPath(home.path(percentEncoded: false).appendingPathComponent(name))
-            return entryKind(url.path(percentEncoded: false)) == .directory ? url : nil
+            let path = home.path(percentEncoded: false).appendingPathComponent(name)
+            var info = stat()
+            guard stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
+            return canonicalURL(URL(filePath: path))
         }
     }
 

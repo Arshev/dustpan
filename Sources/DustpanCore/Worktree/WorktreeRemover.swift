@@ -184,8 +184,10 @@ public struct WorktreeRemover: Sendable {
                 outcome.branchDeleted = branch
                 outcome.branchKept = nil
                 // A future branch of the same name must not inherit this one's upstream.
+                // LC_ALL=C: the stderr check below matches English messages.
                 let cfg = try await git.runner.run(
-                    git.git, [gitDir, "config", "--remove-section", "branch." + branch])
+                    git.git, [gitDir, "config", "--remove-section", "branch." + branch], cwd: nil,
+                    env: ["LC_ALL": "C"])
                 let err = String(decoding: cfg.stderr, as: UTF8.self)
                 if cfg.status != 0 && !err.contains("no such section") {
                     outcome.problems.append(

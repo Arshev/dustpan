@@ -21,6 +21,18 @@ private struct FailingBranchDelete: CommandRunning {
     }
 }
 
+/// Runs everything for real and remembers the environment of each `config` call.
+private final class RecordingRunner: CommandRunning, @unchecked Sendable {
+    let inner = ProcessRunner()
+    private let lock = NSLock()
+    private var configEnvs: [[String: String]] = []
+    var configCalls: [[String: String]] { lock.withLock { configEnvs } }
+    func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws -> ProcessResult {
+        if args.contains("--remove-section") { lock.withLock { configEnvs.append(env) } }
+        return try await inner.run(tool, args, cwd: cwd, env: env)
+    }
+}
+
 private struct Setup {
     let fixture: GitFixture
     let trash: TestTrash
@@ -464,6 +476,18 @@ private struct Setup {
         let r = try await ProcessRunner().run(
             s.fixture.gitURL, ["--git-dir=" + s.fixture.commonGitDir.path, "config", "--get", "branch.feature/c.merge"])
         #expect(r.status == 1)
+    }
+
+    @Test func branchConfigRemovalRunsInTheCLocale() async throws {
+        let runner = RecordingRunner()
+        let s = try Setup(runner: runner)
+        defer { s.cleanup() }
+        let dir = try mergedWorktree(s, "feature/locale")
+
+        let outcome = try await s.remove(dir)
+
+        #expect(outcome.branchDeleted == "feature/locale")
+        #expect(runner.configCalls.map { $0["LC_ALL"] } == ["C"])
     }
 
     @Test func relativeWorktreePathsAreUnderstood() async throws {

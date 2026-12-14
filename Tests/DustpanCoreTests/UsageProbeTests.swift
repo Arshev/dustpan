@@ -50,6 +50,27 @@ struct UsageProbeTests {
         await #expect(throws: ProcessError.self) { try await probe.pathsInUse() }
     }
 
+    /// Records the arguments; never returns, whatever happens.
+    private final class HangingRunner: CommandRunning, @unchecked Sendable {
+        private let lock = NSLock()
+        private var seen: [String] = []
+        var args: [String] { lock.withLock { seen } }
+        func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String]) async throws -> ProcessResult {
+            lock.withLock { seen = args }
+            while true { try? await Task.sleep(for: .seconds(60)) }
+        }
+    }
+
+    @Test func hangingLsofTimesOutAndThrows() async {
+        let runner = HangingRunner()
+        let probe = LsofUsageProbe(runner: runner, lsof: URL(filePath: "/usr/sbin/lsof"), timeout: .milliseconds(200))
+        let start = ContinuousClock.now
+        await #expect(throws: UsageProbeError.timedOut) { try await probe.pathsInUse() }
+        #expect(ContinuousClock.now - start < .seconds(5))
+        #expect(runner.args.contains("-b"))
+        #expect(LsofUsageProbe.defaultTimeout == .seconds(10))
+    }
+
     @Test func realLsofSeesOwnCwd() async throws {
         let probe = LsofUsageProbe(runner: ProcessRunner(), lsof: URL(filePath: "/usr/sbin/lsof"))
         let paths = try await probe.pathsInUse()

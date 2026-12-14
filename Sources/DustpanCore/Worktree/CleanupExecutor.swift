@@ -63,20 +63,30 @@ public struct CleanupExecutor: Sendable {
     }
 
     /// - Parameter confirmed: ids whose unsaved work the user agreed to move to the Trash.
+    /// Items are removed deepest path first, then biggest first; results come in the order of `items`.
     /// The remover re-reads the facts itself, so an item that gained unsaved work since the scan is refused
     /// unless confirmed. A confirmation covers only the unsaved work in the item's own facts, which is what the
     /// user was shown.
     public func clean(_ items: [WorktreeItem], confirmed: Set<URL>) async -> CleanupReport {
         let before = try? FreeSpace.available(at: freeSpaceAt)
-        var results: [CleanupResult] = []
-        for item in items {
+        var byIndex: [Int: CleanupResult] = [:]
+        // Deepest first, so a tree inside another selected tree goes before its parent; then the biggest.
+        let order = items.indices.sorted {
+            let (a, b) = (items[$0], items[$1])
+            let (da, db) = (a.id.pathComponents.count, b.id.pathComponents.count)
+            return da != db ? da > db : a.size > b.size
+        }
+        for index in order {
+            let item = items[index]
             do {
                 let outcome = try await remove(item, confirmed: confirmed.contains(item.id))
-                results.append(CleanupResult(id: item.id, outcome: outcome))
+                byIndex[index] = CleanupResult(id: item.id, outcome: outcome)
             } catch {
-                results.append(CleanupResult(id: item.id, error: Self.failure(error)))
+                byIndex[index] = CleanupResult(id: item.id, error: Self.failure(error))
             }
         }
+        // Reported in the order given.
+        let results = items.indices.compactMap { byIndex[$0] }
         let after = try? FreeSpace.available(at: freeSpaceAt)
         // An unmeasured side counts as unchanged: better "0 freed" than a made-up number.
         let freeBefore = before ?? after ?? 0

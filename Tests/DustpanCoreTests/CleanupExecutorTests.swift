@@ -237,4 +237,25 @@ private struct CleanupSetup {
         #expect(report.freeAfter > 0)
         #expect(report.freedBytes == max(0, report.freeAfter - report.freeBefore))
     }
+
+    @Test func deeperItemsAreRemovedFirstAndResultsKeepTheGivenOrder() async throws {
+        let s = try CleanupSetup()
+        defer { s.cleanup() }
+        let outer = try s.mergedTree("ft-112")
+        let inner = outer.appending(path: ".worktrees/ft-113", directoryHint: .isDirectory)
+        try s.fixture.git(["worktree", "add", "-b", "ft-113", inner.path, "main"], in: s.fixture.repo)
+        let exclude = s.fixture.commonGitDir.appending(path: "info/exclude")
+        try ".worktrees/\n".write(to: exclude, atomically: true, encoding: .utf8)
+        // The outer tree holds the inner one: it needs confirmation, and only goes after the inner one went.
+        let outerItem = try await s.item(outer, size: 9000)
+        #expect(outerItem.verdict.requiresConfirmation)
+        let items = [outerItem, try await s.item(inner, size: 10)]
+
+        let report = await s.executor().clean(items, confirmed: [outerItem.id])
+
+        try #require(report.results.map(\.id) == items.map(\.id))
+        #expect(report.results.map(\.error) == [nil, nil])
+        #expect(!s.exists(outer))
+        #expect(s.trash.trashedOriginals.first?.lastPathComponent == "ft-113")
+    }
 }
