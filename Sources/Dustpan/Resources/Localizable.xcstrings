@@ -1521,6 +1521,16 @@
         }
       }
     },
+    "Logs are emptied in place": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Логи обнуляются на месте"
+          }
+        }
+      }
+    },
     "looks like %@ / %@": {
       "localizations": {
         "ru": {

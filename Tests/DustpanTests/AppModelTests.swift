@@ -986,37 +986,57 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         #expect(model.fileSelection.isEmpty, "a busy item cannot be selected by hand either")
     }
 
-    @Test func groupToggleSelectsAllSelectable() async {
+    /// The group checkbox selects what a scan may preselect: never "apps need it" or "system" items, which need an
+    /// individual click; "all selected" counts only the others.
+    @Test func groupToggleSelectsOnlyAutoSelectable() async {
         let model = makeModel(FakeScanner(Fixture.report([])), files: FakeFileScanner(FileFixture.report()))
         await model.scan()
         // App caches: one preselected, one system cache, one busy.
-        #expect(model.groupState(.appCaches) == .mixed)
         #expect(model.selectedCount(in: .appCaches) == 1 && model.selectableCount(in: .appCaches) == 2)
+        #expect(model.groupState(.appCaches) == .on, "the system cache does not count")
 
         model.toggleGroup(.appCaches)
-        #expect(model.fileSelection.isSuperset(of: [FileFixture.appCache.id, FileFixture.systemCache.id]))
+        #expect(!model.fileSelection.contains(FileFixture.appCache.id))
+        #expect(model.groupState(.appCaches) == .off)
+
+        model.toggleGroup(.appCaches)
+        #expect(model.fileSelection.contains(FileFixture.appCache.id))
+        #expect(!model.fileSelection.contains(FileFixture.systemCache.id), "a system cache needs its own click")
         #expect(!model.fileSelection.contains(FileFixture.busyCache.id), "a busy item is never selected")
         #expect(model.groupState(.appCaches) == .on)
 
+        // Picked by hand, then the group switched off: everything of the group goes.
+        model.toggleFile(FileFixture.systemCache.id)
+        #expect(model.groupState(.appCaches) == .on)
         model.toggleGroup(.appCaches)
         #expect(model.fileSelection.isDisjoint(with: [FileFixture.appCache.id, FileFixture.systemCache.id]))
         #expect(model.groupState(.appCaches) == .off)
 
-        // One picked by hand: mixed; the group toggle then selects every selectable one.
-        model.toggleFile(FileFixture.systemCache.id)
-        #expect(model.groupState(.appCaches) == .mixed)
-        model.toggleGroup(.appCaches)
-        #expect(model.fileSelection.isSuperset(of: [FileFixture.appCache.id, FileFixture.systemCache.id]))
-
-        // Other groups are untouched.
+        // "Apps need it" is left out the same way; other groups are untouched.
+        model.toggleGroup(.userCaches)
+        model.toggleGroup(.userCaches)
         #expect(model.fileSelection.contains(FileFixture.uvCache.id))
         #expect(!model.fileSelection.contains(FileFixture.models.id))
+        #expect(model.groupState(.userCaches) == .on)
+        #expect(model.fileSelection.contains(FileFixture.installer.id))
+
         // A group with nothing selectable stays off and cannot be toggled on.
         let busy = makeModel(
             FakeScanner(Fixture.report([])), files: FakeFileScanner(FileFixture.report([FileFixture.busyCache])))
         await busy.scan()
         busy.toggleGroup(.appCaches)
         #expect(busy.fileSelection.isEmpty && busy.groupState(.appCaches) == .off)
+
+        // Only system items: the checkbox selects nothing, but clears a hand-picked one.
+        let system = makeModel(
+            FakeScanner(Fixture.report([])), files: FakeFileScanner(FileFixture.report([FileFixture.systemCache])))
+        await system.scan()
+        system.toggleGroup(.appCaches)
+        #expect(system.fileSelection.isEmpty && system.groupState(.appCaches) == .off)
+        system.toggleFile(FileFixture.systemCache.id)
+        #expect(system.groupState(.appCaches) == .mixed)
+        system.toggleGroup(.appCaches)
+        #expect(system.fileSelection.isEmpty && system.groupState(.appCaches) == .off)
     }
 
     @Test func fileTogglesAreRefusedWhileScanning() async {

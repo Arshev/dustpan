@@ -39,7 +39,8 @@ struct FileGroupRowView: View {
                     .padding(.leading, 4)
                 }
                 .toggleStyle(.checkbox)
-                .disabled(model.selectableCount(in: group) == 0)
+                // Enabled while it can select something, or clear a hand-picked item.
+                .disabled(model.groupSelectableIDs(in: group).isEmpty && model.selectedCount(in: group) == 0)
 
                 Spacer(minLength: 12)
 
@@ -75,7 +76,7 @@ struct FileGroupRowView: View {
     }
 
     /// Two bindings make the checkbox show mixed: "all selected" and "any selected". Clicking sets both; only the
-    /// first acts, through the model's group toggle (all selected: deselect all; otherwise select all).
+    /// first acts, through the model's group toggle (on: deselect all; otherwise select all it may).
     private var groupSources: [Binding<Bool>] {
         let state = model.groupState(group)
         return [

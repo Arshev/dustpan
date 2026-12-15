@@ -163,13 +163,23 @@ enum SettingsKey {
 
     func selectableCount(in group: FileGroup) -> Int { fileItems(in: group).count(where: \.selectable) }
 
+    /// What the group checkbox selects: selectable items without "apps need it" or "system", which need an
+    /// individual click.
+    func groupSelectableIDs(in group: FileGroup) -> Set<URL> {
+        Set(
+            fileItems(in: group).filter {
+                $0.selectable && $0.badges.isDisjoint(with: [.keepsAppsWorking, .system])
+            }.map(\.id))
+    }
+
     enum GroupState: Equatable { case on, off, mixed }
 
-    /// On when every selectable item of the group is selected, off when none is (or none can be).
+    /// Off when nothing of the group is selected; on when every item the group checkbox selects is (items that need
+    /// an individual click do not count); mixed otherwise.
     func groupState(_ group: FileGroup) -> GroupState {
-        let selected = selectedCount(in: group), selectable = selectableCount(in: group)
-        if selected == 0 { return .off }
-        return selected == selectable ? .on : .mixed
+        if selectedCount(in: group) == 0 { return .off }
+        let ids = groupSelectableIDs(in: group)
+        return !ids.isEmpty && ids.isSubset(of: fileSelection) ? .on : .mixed
     }
 
     /// `DUSTPAN_ROOTS` (paths separated by ":", for debugging only) or the default project folders.
@@ -314,12 +324,13 @@ enum SettingsKey {
         }
     }
 
-    /// Every selectable item of the group: when all are selected they are all deselected, otherwise all selected.
+    /// The group checkbox: when it is on (or has nothing of its own to select) it deselects the whole group, hand-
+    /// picked items included; otherwise it selects the items it may (`groupSelectableIDs`).
     func toggleGroup(_ group: FileGroup) {
         guard phase != .scanning, phase != .cleaning else { return }
-        let ids = Set(fileItems(in: group).filter(\.selectable).map(\.id))
-        if !ids.isEmpty && ids.isSubset(of: fileSelection) {
-            fileSelection.subtract(ids)
+        let ids = groupSelectableIDs(in: group)
+        if groupState(group) == .on || ids.isEmpty {
+            fileSelection.subtract(fileItems(in: group).map(\.id))
         } else {
             fileSelection.formUnion(ids)
         }

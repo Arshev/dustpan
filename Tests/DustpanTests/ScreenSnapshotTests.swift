@@ -120,7 +120,8 @@ import Testing
         }
     }
 
-    /// Both file cards: groups closed and App caches open (a system cache, a busy one, the group checkbox mixed),
+    /// Both file cards: groups closed and App caches open (a system cache, a busy one; the group checkbox is on: a
+    /// system cache needs its own click),
     /// Docker's disk image, and the Full Disk Access note.
     @Test(arguments: Snapshot.Look.allCases)
     func resultsJunkAndDevelopment(_ look: Snapshot.Look) async {
@@ -145,10 +146,10 @@ import Testing
         }
     }
 
-    /// Simulators are listed with their sizes and the total; the logs to empty are counted above the list.
+    /// Simulators and the logs to empty are listed with their sizes and totals; both are counted above the list.
     @Test(arguments: Snapshot.Look.allCases)
     func confirmationSheetWithSimulators(_ look: Snapshot.Look) async {
-        await check("confirm-sheet-simulators", look: look, size: CGSize(width: 500, height: 320)) {
+        await check("confirm-sheet-simulators", look: look, size: CGSize(width: 500, height: 396)) {
             ConfirmCleanSheet(
                 items: [],
                 files: [FileFixture.appCache, FileFixture.simulator, FileFixture.otherSimulator, FileFixture.bigLog],
@@ -156,11 +157,13 @@ import Testing
         }
     }
 
-    /// Only logs to empty (and a cache to the Trash): no list, so no empty area above the buttons.
+    /// Only logs to empty (and a cache to the Trash): the logs are named, like simulators, under the count line.
     @Test(arguments: Snapshot.Look.allCases)
     func confirmationSheetWithLogsOnly(_ look: Snapshot.Look) async {
-        await check("confirm-sheet-logs", look: look, size: CGSize(width: 500, height: 142)) {
-            ConfirmCleanSheet(items: [], files: [FileFixture.appCache, FileFixture.bigLog], confirm: {}, cancel: {})
+        await check("confirm-sheet-logs", look: look, size: CGSize(width: 500, height: 290)) {
+            ConfirmCleanSheet(
+                items: [], files: [FileFixture.appCache, FileFixture.bigLog, FileFixture.otherBigLog], confirm: {},
+                cancel: {})
         }
     }
 

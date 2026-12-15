@@ -2,12 +2,12 @@ import DustpanCore
 import SwiftUI
 
 /// Shows what would go to the Trash with each worktree that has unsaved work, or a folder git does not know, every
-/// selected database and simulator, which are deleted for good, and how many logs are emptied in place. "Cancel"
-/// removes nothing at all.
+/// selected database and simulator, which are deleted for good, and the logs emptied in place. "Cancel" removes
+/// nothing at all.
 struct ConfirmCleanSheet: View {
     let items: [WorktreeItem]
     var databases: [DatabaseItem] = []
-    /// The whole file selection: the sheet lists its simulators and counts its logs; the rest goes to the Trash.
+    /// The whole file selection: the sheet lists its simulators and its logs; the rest goes to the Trash.
     var files: [FileItem] = []
     let confirm: () -> Void
     let cancel: () -> Void
@@ -28,7 +28,9 @@ struct ConfirmCleanSheet: View {
         files.filter { if case .simctlDelete = $0.action { true } else { false } }
     }
 
-    private var logsToEmpty: Int { files.count { $0.action == .truncate } }
+    private var logs: [FileItem] { files.filter { $0.action == .truncate } }
+
+    private var logsToEmpty: Int { logs.count }
 
     /// The title follows what the sheet lists; a mix, and anything with databases, simulators or logs, gets a
     /// neutral one (those have their own lines).
@@ -83,8 +85,7 @@ struct ConfirmCleanSheet: View {
 
             Divider()
 
-            // A sheet for logs alone has no list: no empty area above the buttons.
-            if !items.isEmpty || !databases.isEmpty || !simulators.isEmpty {
+            if !items.isEmpty || !databases.isEmpty || !simulators.isEmpty || !logs.isEmpty {
                 details
                 Divider()
             }
@@ -126,6 +127,9 @@ struct ConfirmCleanSheet: View {
                 }
                 if !simulators.isEmpty {
                     SimulatorDetails(simulators: simulators)
+                }
+                if !logs.isEmpty {
+                    LogDetails(logs: logs)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -309,6 +313,50 @@ private struct SimulatorDetails: View {
                             .help(Text(verbatim: simulator.id.path(percentEncoded: false)))
                         Spacer(minLength: 8)
                         Text(verbatim: formattedBytes(simulator.size))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .frame(minWidth: 56, alignment: .trailing)
+                    }
+                }
+            }
+            .padding(.leading, 2)
+            Divider()
+            HStack {
+                Spacer()
+                Text("Total \(formattedBytes(total))", bundle: .module)
+                    .font(.callout.weight(.semibold))
+                    .monospacedDigit()
+            }
+        }
+    }
+}
+
+/// The selected logs, emptied in place (the files stay): title and size; then the total.
+private struct LogDetails: View {
+    let logs: [FileItem]
+
+    private var total: Int64 { logs.reduce(0) { $0 + $1.size } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "scissors")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text("Logs are emptied in place", bundle: .module)
+                    .font(.headline)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(logs) { log in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(verbatim: log.title)
+                            .font(.callout)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(Text(verbatim: log.id.path(percentEncoded: false)))
+                        Spacer(minLength: 8)
+                        Text(verbatim: formattedBytes(log.size))
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()

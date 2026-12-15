@@ -235,6 +235,11 @@ enum FileFixture {
         "\(Fixture.root)/shop/log/development.log", group: .projectLogs, title: "shop / log/development.log",
         size: 96_000_000, action: .truncate, badges: [.truncates], preselected: true, root: "\(Fixture.root)/shop")
 
+    /// Another big log, only in the confirmation sheet with logs.
+    static let otherBigLog = item(
+        "\(Fixture.root)/blog/log/test.log", group: .projectLogs, title: "blog / log/test.log", size: 61_000_000,
+        action: .truncate, badges: [.truncates], preselected: true, root: "\(Fixture.root)/blog")
+
     static func simulator(_ udid: String, title: String, size: Int64) -> FileItem {
         item(
             "\(home)/Library/Developer/CoreSimulator/Devices/\(udid)/data", group: .simulators, title: title,
