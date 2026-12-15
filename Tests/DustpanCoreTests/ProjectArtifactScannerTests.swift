@@ -173,4 +173,54 @@ struct ProjectArtifactScannerTests {
         let titles = Set(await scan(fixture).items.map(\.title))
         #expect(titles == ["repo / web/node_modules", "repo / tmp/cache", "repo / web/test-results"])
     }
+
+    @Test func hardLinkedLogIsNotOffered() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let repo = fixture.repo
+        try commitIgnore(fixture, in: repo, ["log/*.log"])
+        try write(repo, "log/linked.log", bytes: 2 * 1_048_576)
+        try write(repo, "log/own.log", bytes: 2 * 1_048_576)
+        let outside = fixture.root.appending(path: "outside.log")
+        try FileManager.default.linkItem(at: repo.appending(path: "log/linked.log"), to: outside)
+
+        let titles = await scan(fixture).items.map(\.title)
+        #expect(titles == ["repo / log/own.log"])
+        #expect(try Data(contentsOf: outside).count == 2 * 1_048_576)
+    }
+
+    @Test func trackedFileInsideOfferedFolderOnCaseInsensitiveVolume() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let repo = fixture.repo
+        let probe = repo.appending(path: "CaseProbe")
+        try FileManager.default.createDirectory(at: probe, withIntermediateDirectories: true)
+        guard FileManager.default.fileExists(atPath: repo.appending(path: "caseprobe").path(percentEncoded: false))
+        else {
+            print("SKIPPED: case-sensitive volume: this regression needs a case-insensitive one; test not exercised")
+            return
+        }
+        try FileManager.default.removeItem(at: probe)
+        try commitIgnore(fixture, in: repo, ["test-results/", "coverage/"])
+        try write(repo, "test-results/r.xml")  // the folder is created with the lower-case name
+        try write(repo, "Test-Results/keep.txt")  // same folder on disk, tracked under another spelling
+        try fixture.git(["add", "-f", "--", "Test-Results/keep.txt"], in: repo)
+        try fixture.commit(in: repo, file: "other.txt", message: "force-added tracked file", date: old)
+        try age(fixture, repo)
+        try write(repo, "coverage/lcov.info")
+
+        let titles = await scan(fixture).items.map(\.title)
+        #expect(titles == ["repo / coverage"])
+    }
+
+    @Test func candidateThatIsItsOwnRepositoryIsNotOffered() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let repo = fixture.repo
+        try commitIgnore(fixture, in: repo, ["coverage/", "test-results/"])
+        try write(repo, "coverage/lcov.info")
+        try write(repo, "test-results/r.xml")
+        try fixture.git(["init", "-q", "coverage"], in: repo)
+        #expect(await scan(fixture).items.map(\.title) == ["repo / test-results"])
+    }
 }

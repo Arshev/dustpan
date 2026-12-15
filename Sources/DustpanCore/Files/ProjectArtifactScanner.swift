@@ -79,7 +79,18 @@ public struct ProjectArtifactScanner: Sendable {
         // A folder is asked as "<path>/" so that directory-only patterns (`node_modules/`) match.
         func asked(_ candidate: Candidate) -> String { candidate.kind == .log ? candidate.relative : candidate.relative + "/" }
         let ignored = try await git.checkIgnored(candidates.map(asked), in: root)
-        let offered = candidates.filter { ignored.contains(asked($0)) }
+        var offered = candidates.filter { ignored.contains(asked($0)) }
+        // A tracked file inside an ignored folder (case-insensitive volume: `Test-Results/x` vs `test-results/`).
+        let folders = offered.filter { $0.kind != .log }.map(\.relative)
+        if !folders.isEmpty {
+            let tracked = try await git.trackedPaths(inside: folders, in: root).map { $0.lowercased() }
+            let blocked = Set(
+                folders.filter { folder in
+                    let prefix = folder.lowercased() + "/"
+                    return tracked.contains { $0.hasPrefix(prefix) }
+                })
+            offered.removeAll { blocked.contains($0.relative) }
+        }
         let offeredPaths = Set(offered.map(\.relative))
 
         var items: [FileItem] = []
@@ -89,6 +100,7 @@ public struct ProjectArtifactScanner: Sendable {
             // R3: no symlink between the checkout and the item, so the realpath is the lexical path.
             guard let id = canonicalURL(lexical), id == normalizedPath(lexical.path(percentEncoded: false)) else { continue }
             guard let size = try? sizer.allocatedSize(of: id), size > 0 else { continue }
+            // Defence in depth: a used path inside the checkout already skipped the whole checkout above.
             let busy = usage.isInUse(id)
             var badges = Set<FileBadge>()
             if busy { badges.insert(.inUse) }
@@ -131,17 +143,20 @@ public struct ProjectArtifactScanner: Sendable {
             guard let mode = lmode(child) else { continue }
             if mode == S_IFLNK { continue }
             if mode == S_IFREG {
-                if inLog, name.hasSuffix(".log"), fileSize(child) > bigLogBytes {
+                // st_nlink == 1: truncating a hard-linked file would empty its other names too.
+                if inLog, name.hasSuffix(".log"), let size = regularSingleLinkSize(child), size > bigLogBytes {
                     found.append(Candidate(relative: childRelative, kind: .log))
                 }
                 continue
             }
             guard mode == S_IFDIR else { continue }
+            // A folder that is itself a repository (own `.git`) is never an artifact, whatever its name.
+            if lmode(child + "/.git") != nil { continue }
             switch name {
             case "node_modules":
                 if set.contains("package.json") { found.append(Candidate(relative: childRelative, kind: .dependencies)) }
                 let cache = child + "/.cache"
-                if lmode(cache) == S_IFDIR {
+                if lmode(cache) == S_IFDIR, lmode(cache + "/.git") == nil {
                     found.append(
                         Candidate(relative: childRelative + "/.cache", kind: .junk, parent: childRelative))
                 }
@@ -159,7 +174,8 @@ public struct ProjectArtifactScanner: Sendable {
                 continue
             default: break
             }
-            guard depth < Self.maxDepth, lmode(child + "/.git") == nil else { continue }
+            // Depth counts folders walked into: a candidate itself can be the fifth path component.
+            guard depth < Self.maxDepth else { continue }
             walk(child, relative: childRelative, depth: depth + 1, found: &found)
         }
     }
@@ -170,9 +186,10 @@ public struct ProjectArtifactScanner: Sendable {
         return info.st_mode & S_IFMT
     }
 
-    private func fileSize(_ path: String) -> Int64 {
+    /// Allocated size of a regular file with exactly one name; nil otherwise.
+    private func regularSingleLinkSize(_ path: String) -> Int64? {
         var info = stat()
-        guard lstat(path, &info) == 0 else { return 0 }
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else { return nil }
         return Int64(info.st_blocks) * 512
     }
 

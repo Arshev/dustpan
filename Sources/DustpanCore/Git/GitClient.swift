@@ -213,6 +213,24 @@ public struct GitClient: Sendable {
         return ignored
     }
 
+    /// The paths in the index (tracked) that lie inside any of `folders` (relative, no trailing "/"), matched
+    /// case-insensitively: on a case-insensitive volume `Test-Results/x` tracked next to an ignored `test-results/`
+    /// is the same folder on disk. Throws `GitOutputError.notUTF8` for a name that is not UTF-8.
+    public func trackedPaths(inside folders: [String], in worktree: URL) async throws -> [String] {
+        let location = GitLocation.directory(worktree.path(percentEncoded: false))
+        var tracked: [String] = []
+        for start in stride(from: 0, to: folders.count, by: Self.checkIgnoreChunk) {
+            let chunk = folders[start..<min(start + Self.checkIgnoreChunk, folders.count)]
+            let specs = chunk.map { ":(icase,literal)" + $0 + "/" }
+            let result = try await runChecked(location, ["ls-files", "-z", "--cached", "--"] + specs)
+            for field in result.stdout.split(separator: 0) {
+                guard let path = String(bytes: field, encoding: .utf8) else { throw GitOutputError.notUTF8 }
+                tracked.append(path)
+            }
+        }
+        return tracked
+    }
+
     /// One line of git's path output: plain, or C-quoted (`"` ... `"` with `\\`, `\"`, `\n`, `\t`... and octal bytes
     /// for non-ASCII). Nil when the bytes are not valid UTF-8.
     static func unquotedPath(_ line: Data) -> String? {
