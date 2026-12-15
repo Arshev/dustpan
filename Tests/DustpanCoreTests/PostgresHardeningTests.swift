@@ -1,0 +1,205 @@
+import Foundation
+import Testing
+
+@testable import DustpanCore
+
+/// Runs everything for real as if `inherited` were this process's environment: the child gets `inherited` minus the
+/// names the caller unsets, plus the caller's `env`. Bind the same dictionary with
+/// `PostgresClient.$inheritedEnvironmentForTesting`, so the client derives the names to unset from it; the real
+/// environment is never changed, and its own `PG*` variables never reach the child.
+private final class InheritingRunner: CommandRunning, @unchecked Sendable {
+    struct Call {
+        let args: [String]
+        let env: [String: String]
+        let unsetting: Set<String>
+    }
+
+    let inherited: [String: String]
+    private let inner = ProcessRunner()
+    private let lock = NSLock()
+    private var recorded: [Call] = []
+    var calls: [Call] { lock.withLock { recorded } }
+
+    init(inherited: [String: String] = [:]) { self.inherited = inherited }
+
+    func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>)
+        async throws -> ProcessResult
+    {
+        try requireTestCluster(args)
+        lock.withLock { recorded.append(Call(args: args, env: env, unsetting: unsetting)) }
+        let real = Set(ProcessInfo.processInfo.environment.keys.filter { $0.hasPrefix("PG") || $0 == "PSQLRC" })
+        let passed = inherited.filter { !unsetting.contains($0.key) }.merging(env) { _, new in new }
+        return try await inner.run(tool, args, cwd: cwd, env: passed, unsetting: unsetting.union(real))
+    }
+}
+
+/// A private directory for marker and rc files.
+private struct Scratch {
+    let root: URL
+    init() throws {
+        root = FileManager.default.temporaryDirectory.appending(
+            path: "dp-pgh-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    }
+
+    func path(_ name: String) -> String { root.appending(path: name).path(percentEncoded: false) }
+    func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: path(name)) }
+    func remove() { try? FileManager.default.removeItem(at: root) }
+}
+
+private func psqlURL() async throws -> URL {
+    try #require(await PostgresTools(runner: ProcessRunner()).psql()).url
+}
+
+/// `psql` the way any caller without the hardening would run it: same server, same database.
+private func plainPsql(
+    _ runner: CommandRunning, _ server: PostgresServer, _ sql: String, options: [String] = ["-X"]
+) async throws -> ProcessResult {
+    try await runner.run(
+        try await psqlURL(),
+        options + ["-w", "-At", "--dbname=" + conninfo(server, database: "postgres"), "-c", sql],
+        cwd: nil, env: [:])
+}
+
+@Suite(.enabled(if: PostgresCluster.binariesAvailable || PostgresCluster.required))
+struct PostgresHardeningTests {
+    let cluster = PostgresCluster.shared
+
+    @Test func everyRunCarriesTheHardening() async throws {
+        let server = try await cluster.server()
+        let name = "t_\(syntheticID())_hard"
+        try await cluster.createDatabase(name)
+        let inherited = [
+            "PGHOST": "/synthetic", "PGSSLMODE": "require", "PSQLRC": "/synthetic/rc", "HOME": "/Users/synthetic",
+            "XPGHOST": "kept", "PSQL_HISTORY": "/synthetic/history",
+        ]
+        let runner = InheritingRunner()
+        let client = try await clusterClient(runner: runner)
+
+        try await PostgresClient.$inheritedEnvironmentForTesting.withValue(inherited) {
+            _ = try await client.serverMajor(server)
+            _ = try await client.databases(server)
+            try await client.drop(name, on: server)
+        }
+
+        let calls = runner.calls
+        #expect(calls.count == 3)
+        for (index, call) in calls.enumerated() {
+            let prefix = PostgresClient.psqlOptions
+            #expect(Array(call.args.prefix(prefix.count)) == prefix)
+            #expect(
+                Array(call.args.dropFirst(prefix.count).prefix(2))
+                    == ["--dbname=" + conninfo(server, database: "postgres"), "-c"])
+            #expect(call.args.count == prefix.count + 3)
+            for (key, value) in PostgresClient.hardeningEnv { #expect(call.env[key] == value) }
+            #expect(call.unsetting == ["PGHOST", "PGSSLMODE", "PSQLRC"])
+            // Read-only for the scan queries only: DROP DATABASE is a write.
+            let readOnly = index < 2
+            #expect(call.env["PGOPTIONS"] == (readOnly ? PostgresClient.readOnlyEnv["PGOPTIONS"] : nil))
+        }
+        #expect(calls.last?.args.last == "DROP DATABASE " + PostgresClient.quoteIdentifier(name))
+        // The values themselves, so that changing one is a deliberate act here too.
+        #expect(
+            PostgresClient.psqlOptions == [
+                "-X", "-w", "-A", "-t", "-F", ",", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose",
+            ])
+        #expect(
+            PostgresClient.hardeningEnv == [
+                "PGPASSFILE": "/dev/null", "PGSERVICEFILE": "/dev/null", "PGSYSCONFDIR": "/var/empty",
+                "PGCONNECT_TIMEOUT": "5", "PGAPPNAME": "dustpan", "PGGSSENCMODE": "disable", "LC_ALL": "C",
+            ])
+        #expect(
+            PostgresClient.readOnlyEnv == [
+                "PGOPTIONS": "-c default_transaction_read_only=on -c statement_timeout=15000"
+            ])
+    }
+
+    @Test func psqlrcIsIgnored() async throws {
+        let server = try await cluster.server()
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        try "\\! touch '\(scratch.path("marker"))'\n".write(
+            toFile: scratch.path("psqlrc"), atomically: true, encoding: .utf8)
+        let inherited = ["PSQLRC": scratch.path("psqlrc")]
+        let runner = InheritingRunner(inherited: inherited)
+
+        let plain = try await plainPsql(runner, server, "SELECT 1", options: [])
+        try #require(plain.status == 0)
+        try #require(scratch.exists("marker"))  // the attack works on plain psql
+        try FileManager.default.removeItem(atPath: scratch.path("marker"))
+
+        let client = try await clusterClient(runner: runner)
+        try await PostgresClient.$inheritedEnvironmentForTesting.withValue(inherited) {
+            _ = try await client.databases(server)
+            _ = try await client.serverMajor(server)
+        }
+        #expect(!scratch.exists("marker"))
+    }
+
+    @Test func pgEnvIsScrubbed() async throws {
+        let server = try await cluster.server()
+        let name = "t_\(syntheticID())_env"
+        try await cluster.createDatabase(name)
+        let inherited = [
+            "PGHOST": "/nonexistent", "PGPORT": "1", "PGDATABASE": "nope", "PGSERVICE": "evil",
+            "PGOPTIONS": "-c search_path=x",
+        ]
+        let runner = InheritingRunner(inherited: inherited)
+
+        // The attack works on plain psql: the service breaks the connection, the options reach the session.
+        let withService = try await plainPsql(runner, server, "SELECT 1")
+        try #require(withService.status == 2)
+        try #require(String(decoding: withService.stderr, as: UTF8.self).contains("evil"))
+        let noService = InheritingRunner(inherited: inherited.filter { $0.key != "PGSERVICE" })
+        let options = try await plainPsql(noService, server, "SHOW search_path")
+        try #require(options.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines) == "x")
+
+        let client = try await clusterClient(runner: runner)
+        try await PostgresClient.$inheritedEnvironmentForTesting.withValue(inherited) {
+            #expect(try await client.databases(server).rows.contains { $0.name == name })
+            let searchPath = try await client.query("SHOW search_path", on: server)
+            #expect(searchPath.trimmingCharacters(in: .whitespacesAndNewlines) == "\"$user\", public")
+            try await client.drop(name, on: server)
+        }
+        #expect(try await !cluster.exists(name))
+    }
+
+    @Test func passfileIsNotRead() async throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        try await cluster.withPasswordServer { server, password in
+            let passfile = scratch.path("pgpass")
+            try "*:*:*:*:\(password)\n".write(toFile: passfile, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: passfile)
+
+            for inherited in [["PGPASSFILE": passfile], ["PGPASSWORD": password]] {
+                let runner = InheritingRunner(inherited: inherited)
+                let plain = try await plainPsql(runner, server, "SELECT 1")
+                try #require(plain.status == 0, "\(inherited.keys)")  // the attack works on plain psql
+
+                let hardened = PostgresClient(runner: runner, psql: try await psqlURL())
+                await PostgresClient.$inheritedEnvironmentForTesting.withValue(inherited) {
+                    await #expect(throws: PostgresError.needsPassword) { try await hardened.databases(server) }
+                }
+            }
+        }
+    }
+
+    @Test func readOnlyScan() async throws {
+        let client = try await clusterClient()
+        let server = try await cluster.server()
+        let proof = "t_\(syntheticID())_rw"
+        let name = "t_\(syntheticID())_ro"
+
+        let plain = try await plainPsql(
+            InheritingRunner(), server, "CREATE DATABASE " + PostgresClient.quoteIdentifier(proof))
+        try #require(plain.status == 0)
+        try #require(try await cluster.exists(proof))  // a write works without the read-only option
+
+        #expect(
+            await sqlState {
+                _ = try await client.query("CREATE DATABASE " + PostgresClient.quoteIdentifier(name), on: server)
+            } == "25006")
+        #expect(try await !cluster.exists(name))
+    }
+}
