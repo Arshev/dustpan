@@ -9,6 +9,10 @@ Scans the usual places where junk piles up — caches, logs, old installers in
 Downloads, build artifacts left by developer tools — shows you exactly what it
 found, and removes only what you select. Nothing is uploaded anywhere.
 
+It also lists the databases of your local Postgres servers (found by their unix sockets in `/tmp`, nothing over the
+network), guesses which worktree or branch each one belongs to from its name, and drops the ones whose work is gone.
+A database without `test` in its name is dumped with `pg_dump` into the Trash first; nothing is dropped without that dump.
+
 **Status:** early design, nothing to install yet.
 
 ## Development
@@ -24,6 +28,11 @@ scripts/smoke-launch.sh                      # launch the bundled app, check it 
 scripts/check-localization.sh                # every UI string must use bundle: .module
 DUSTPAN_RECORD_SNAPSHOTS=1 swift test        # re-record the snapshot references (review the diff)
 ```
+
+The tests need Postgres (Postgres.app or `brew install postgresql@17`): they start a throwaway cluster in a temporary
+folder and never touch your own servers. Without Postgres the cluster tests are skipped;
+`DUSTPAN_REQUIRE_POSTGRES=1` turns any such skip into a failure. For debugging, `DUSTPAN_PG_SOCKET_DIRS` (folders
+separated by `:`) replaces `/tmp` as the place where server sockets are looked for.
 
 Snapshot tests compare pixels only on the macOS major and Xcode major the references were recorded with
 (macOS 26, Xcode 27). On any other system, and always in CI (`CI=true`), they log a warning and still check the
