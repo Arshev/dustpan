@@ -25,11 +25,19 @@ jobs:
           swift --version
       - name: Configure git identity
         run: git config --global user.email ci@example.invalid && git config --global user.name ci
+      # The Postgres tests start a throwaway cluster, which needs initdb and pg_ctl. The runner image may not
+      # ship them; without this step those tests would only be skipped, and a green run would say nothing
+      # about the Postgres code.
+      - name: Install PostgreSQL for tests
+        run: test -x /opt/homebrew/opt/postgresql@17/bin/initdb || brew install postgresql@17
       - name: Build
         run: swift build
       # DUSTPAN_REQUIRE_SNAPSHOTS is intentionally not set: with CI=true the snapshot tests skip the pixel
       # comparison with a warning and still check the invariants.
+      # DUSTPAN_REQUIRE_POSTGRES makes the cluster tests fail, not skip, when the Postgres programs are missing.
       - name: Test
+        env:
+          DUSTPAN_REQUIRE_POSTGRES: "1"
         run: swift test --enable-code-coverage
       - name: Check localization
         run: scripts/check-localization.sh
