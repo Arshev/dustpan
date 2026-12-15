@@ -723,6 +723,54 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         #expect(lessAfter.freedBytes == 0, "never a negative amount")
     }
 
+    /// Ruling R14: the scan makes nothing selectable while the owners are unverified; nothing counts or cleans.
+    @Test func unverifiedOwnersLeaveNothingToSelectOrClean() async {
+        let unverified = DatabaseFixture.unverified(DatabaseFixture.representative)
+        let databaseCleaner = FakeDatabaseCleaner()
+        let model = makeModel(
+            FakeScanner(Fixture.report([Fixture.merged])),
+            databases: FakeDatabaseScanner(DatabaseFixture.report(unverified, inventoryComplete: false)),
+            databaseCleaner: databaseCleaner)
+        await model.scan()
+
+        #expect(model.databaseSelection.isEmpty)
+        for item in unverified { model.toggleDatabase(item.id) }
+        #expect(model.databaseSelection.isEmpty)
+        #expect(model.selectedBytes == Fixture.merged.size)
+        #expect(model.freeableBytes == Fixture.merged.size, "no database counts as freeable")
+        #expect(model.databaseFoundBytes == unverified.reduce(0) { $0 + $1.size }, "found still shows them")
+
+        // The worktree alone cleans at once: no sheet, no database cleaner.
+        await model.clean()
+        #expect(!model.isConfirming)
+        #expect(await databaseCleaner.calls.isEmpty)
+
+        // Nothing left selected: the Clean bar has nothing to do.
+        await model.scan()
+        model.toggle(Fixture.merged.id)
+        #expect(!model.hasSelection)
+    }
+
+    /// A section whose free space could not be read reports 0 before and 0 after; the other section's reading
+    /// stands, and nothing is made up.
+    @Test func summaryIgnoresAnUnmeasuredSection() {
+        let unmeasuredDatabases = DatabaseCleanupReport(
+            results: [], freeBefore: 0, freeAfter: 0, dumpsTrashedBytes: 20)
+        let worktrees = CleanupReport(results: [], freeBefore: 300, freeAfter: 700, trashedBytes: 50)
+        let mixed = CleanupSummary(databases: unmeasuredDatabases, worktrees: worktrees)
+        #expect(mixed.freeBefore == 300 && mixed.freeAfter == 700 && mixed.freedBytes == 400)
+        #expect(mixed.trashedBytes == 70)
+
+        let databases = DatabaseCleanupReport(results: [], freeBefore: 100, freeAfter: 300, dumpsTrashedBytes: 0)
+        let unmeasuredWorktrees = CleanupReport(results: [], freeBefore: 0, freeAfter: 0, trashedBytes: 0)
+        let other = CleanupSummary(databases: databases, worktrees: unmeasuredWorktrees)
+        #expect(other.freeBefore == 100 && other.freeAfter == 300 && other.freedBytes == 200)
+
+        let neither = CleanupSummary(databases: unmeasuredDatabases, worktrees: unmeasuredWorktrees)
+        #expect(neither.freedBytes == 0)
+        #expect(CleanupSummary(databases: unmeasuredDatabases, worktrees: nil).freedBytes == 0)
+    }
+
     @Test func rescanKeepsDatabaseSelection() async {
         // The linked one fails and stays; the orphans go; on the rescan the other orphan has become in use.
         let failed: @Sendable ([DatabaseItem]) -> DatabaseCleanupReport = { items in

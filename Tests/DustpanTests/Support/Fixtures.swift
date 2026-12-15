@@ -154,6 +154,16 @@ enum DatabaseFixture {
             skippedNonUTF8: skippedNonUTF8)
     }
 
+    /// As the scan reports them when the owners could not all be read (ruling R14): nothing selectable.
+    static func unverified(_ items: [DatabaseItem]) -> [DatabaseItem] {
+        items.map { item in
+            var item = item
+            item.verdict.selectable = false
+            item.verdict.preselected = false
+            return item
+        }
+    }
+
     /// No server found: what the app tests see unless they ask for databases.
     static let none = report([], servers: [:])
 

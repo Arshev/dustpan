@@ -39,12 +39,25 @@ struct ConfirmCleanSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                    .accessibilityHidden(true)
-                title
-                    .font(.title3.weight(.semibold))
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                    title
+                        .font(.title3.weight(.semibold))
+                }
+                // Outside the scrolling list: long worktree details must not push this below the fold.
+                if !databases.isEmpty {
+                    Label {
+                        Text("\(databases.count) databases will be deleted permanently", bundle: .module)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle")
+                            .foregroundStyle(.orange)
+                            .accessibilityHidden(true)
+                    }
+                    .font(.callout)
+                }
             }
             .padding([.horizontal, .top], 22)
             .padding(.bottom, 14)
@@ -209,7 +222,7 @@ private struct DatabaseDetails: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
-                Text("Postgres \(database.serverMajor) · \(String(database.id.server.port))", bundle: .module)
+                Text(verbatim: serverLabel(database))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

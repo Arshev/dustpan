@@ -89,7 +89,7 @@ public struct DatabaseScanService: Sendable {
 
     /// Finds `psql` and the servers, lists every server's databases (at most four servers at once) while the
     /// repositories are read, then classifies each database with one matcher: a name prefix is a project's habit,
-    /// not a server's.
+    /// not a server's. With an incomplete inventory nothing is selectable (ruling R14).
     public func scan() async -> DatabaseScanReport {
         guard let psql = await tools.psql() else {
             return DatabaseScanReport(
@@ -116,9 +116,15 @@ public struct DatabaseScanService: Sendable {
                 let status = matcher.status(
                     of: row.name, isTemplate: row.isTemplate, allowsConnections: row.allowsConnections)
                 if status == .system { return nil }
+                var verdict = evaluateDatabase(row, status: status)
+                if !result.isComplete {
+                    // Ruling R14: an owner may hide in what was not read, and the drop would be refused (R12).
+                    verdict.selectable = false
+                    verdict.preselected = false
+                }
                 return DatabaseItem(
                     id: DatabaseItem.ID(server: scan.server, oid: row.oid), name: row.name, serverMajor: major,
-                    size: row.size ?? 0, row: row, status: status, verdict: evaluateDatabase(row, status: status))
+                    size: row.size ?? 0, row: row, status: status, verdict: verdict)
             }
             report.items += items.sorted { $0.name < $1.name }
         }

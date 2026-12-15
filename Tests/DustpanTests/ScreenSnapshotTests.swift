@@ -64,9 +64,30 @@ import Testing
     /// Both sections: a worktree with unsaved work, then the databases, which are deleted for good.
     @Test(arguments: Snapshot.Look.allCases)
     func confirmationSheetWithDatabases(_ look: Snapshot.Look) async {
-        await check("confirm-sheet-databases", look: look, size: CGSize(width: 500, height: 480)) {
+        await check("confirm-sheet-databases", look: look, size: CGSize(width: 500, height: 510)) {
             ConfirmCleanSheet(
                 items: [Fixture.unsaved], databases: [DatabaseFixture.orphanDump, DatabaseFixture.orphan],
+                confirm: {}, cancel: {})
+        }
+    }
+
+    /// Long worktree details push the database list below the fold: the warning above the list stays in view.
+    @Test(arguments: Snapshot.Look.allCases)
+    func confirmationSheetWithDatabasesBelowTheFold(_ look: Snapshot.Look) async {
+        let receipts = Fixture.registered(
+            Fixture.facts(
+                "receipt-pdf", daysIdle: 5,
+                dirty: (1...8).map { "Sources/Receipts/Page\($0).swift" },
+                unpushed: [
+                    CommitSummary(sha: "b2c3d4e5f6a7b8c9d0e1", subject: "Render receipts as PDF"),
+                    CommitSummary(sha: "c3d4e5f6a7b8c9d0e1f2", subject: "Add a footer"),
+                    CommitSummary(sha: "d4e5f6a7b8c9d0e1f2a3", subject: "Fix page breaks"),
+                ]),
+            size: 40_000_000)
+        await check("confirm-sheet-databases-fold", look: look, size: CGSize(width: 500, height: 560)) {
+            ConfirmCleanSheet(
+                items: [Fixture.unsaved, receipts],
+                databases: [DatabaseFixture.orphanDump, DatabaseFixture.linked, DatabaseFixture.orphan],
                 confirm: {}, cancel: {})
         }
     }

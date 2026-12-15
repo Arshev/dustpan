@@ -36,7 +36,9 @@ enum SettingsKey {
     private let databaseCleaner: any DatabaseCleaning
     private let freeSpace: @MainActor () -> Int64?
 
-    /// The defaults are the real services; tests inject fakes.
+    /// The defaults are the real services; tests inject fakes. The default database services read the process
+    /// environment (`DUSTPAN_PG_SOCKET_DIRS`), not `environment`, which only sets the roots: a test that leaves them
+    /// out would look for servers in `/tmp`, where this Mac's own servers listen. Tests always pass fakes (ruling R3).
     init(
         scanner: any WorktreeScanning = LiveWorktreeScanner(),
         cleaner: any WorktreeCleaning = LiveWorktreeCleaner(home: .homeDirectory),
@@ -212,12 +214,20 @@ struct CleanupSummary: Equatable {
 
 extension CleanupSummary {
     /// The databases are cleaned first: the free space before comes from them, the free space after from the
-    /// worktrees; a section that did not run gives way to the other.
+    /// worktrees. A section that did not run, or could not measure, gives way to the other. The executors report
+    /// 0 before and 0 after only when neither reading worked (one working reading is used for both), so that pair
+    /// means "unknown", never "the whole disk was freed".
     init(databases: DatabaseCleanupReport?, worktrees: CleanupReport?) {
-        let before = databases?.freeBefore ?? worktrees?.freeBefore ?? 0
+        func measured(_ before: Int64?, _ after: Int64?) -> (before: Int64, after: Int64)? {
+            guard let before, let after, before != 0 || after != 0 else { return nil }
+            return (before, after)
+        }
+        let first = measured(databases?.freeBefore, databases?.freeAfter)
+        let last = measured(worktrees?.freeBefore, worktrees?.freeAfter)
+        let before = first?.before ?? last?.before ?? 0
         self.init(
             databases: databases, worktrees: worktrees, freeBefore: before,
-            freeAfter: worktrees?.freeAfter ?? databases?.freeAfter ?? before,
+            freeAfter: last?.after ?? first?.after ?? before,
             trashedBytes: (worktrees?.trashedBytes ?? 0) + (databases?.dumpsTrashedBytes ?? 0))
     }
 }

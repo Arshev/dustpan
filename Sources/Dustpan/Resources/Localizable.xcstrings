@@ -21,6 +21,58 @@
         }
       }
     },
+    "%lld databases will be deleted permanently": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld database will be deleted permanently"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld databases will be deleted permanently"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld база будет удалена безвозвратно"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld базы будут удалены безвозвратно"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld баз будут удалены безвозвратно"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld базы будут удалены безвозвратно"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld databases with non-UTF-8 names are not shown": {
       "localizations": {
         "en": {
@@ -1020,58 +1072,6 @@
                 "stringUnit": {
                   "state": "translated",
                   "value": "не найден pg_dump %lld или новее"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "Postgres %lld · %@": {
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Postgres %lld · %@"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Postgres %lld · %@"
-                }
-              }
-            }
-          }
-        },
-        "ru": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Postgres %lld · %@"
-                }
-              },
-              "few": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Postgres %lld · %@"
-                }
-              },
-              "many": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Postgres %lld · %@"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Postgres %lld · %@"
                 }
               }
             }

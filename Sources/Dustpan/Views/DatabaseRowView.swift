@@ -84,7 +84,7 @@ struct DatabaseRowView: View {
 
     /// "Postgres 17 · 5434", then the guessed link.
     private var subtitle: Text {
-        let server = Text("Postgres \(item.serverMajor) · \(String(item.id.server.port))", bundle: .module)
+        let server = Text(verbatim: serverLabel(item))
         guard let link = Self.link(of: item.status) else { return server }
         let linkText: Text =
             switch link {
@@ -151,4 +151,9 @@ extension DatabaseBadge {
         case .orphan, .unlinked, .linked, .ambiguous, .sizeUnknown, .dumpFirst: .neutral
         }
     }
+}
+
+/// "Postgres 17 · 5432": a product name and two numbers, the same in every language (and the port never grouped).
+func serverLabel(_ item: DatabaseItem) -> String {
+    "Postgres \(item.serverMajor) · \(item.id.server.port)"
 }

@@ -152,6 +152,34 @@ struct DatabaseScanServiceTests {
         #expect(mine.first { $0.name.hasSuffix("ft999") }?.status == .unlinked)
     }
 
+    /// Ruling R14: while the owners cannot all be read, no database can be selected, not even a linked one (a
+    /// removal would be refused anyway, ruling R12). The badges stay.
+    @Test func incompleteInventoryMakesNothingSelectable() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        var inventory = try await inventory(fixture)
+        inventory.gitMissing = false
+        inventory.unreadablePaths = [fixture.root.appending(path: "locked", directoryHint: .isDirectory)]
+        let incomplete = inventory
+        let server = try await cluster.server()
+        let id = "t" + syntheticID()
+        for suffix in ["_test_ft111", "_test_ft999", "_dev_ft999"] { try await cluster.createDatabase(id + suffix) }
+
+        let report = await service(discovery: [server.socketDirectory], inventory: { incomplete }).scan()
+
+        #expect(!report.inventoryComplete)
+        let mine = report.items.filter { $0.name.hasPrefix(id) }
+        #expect(mine.count == 3)
+        #expect(mine.allSatisfy { !$0.verdict.selectable && !$0.verdict.preselected })
+        let linked = try #require(mine.first { $0.name.hasSuffix("_test_ft111") })
+        guard case .linked = linked.status else {
+            Issue.record("status \(linked.status)")
+            return
+        }
+        #expect(linked.verdict.badges.contains(.linked))
+        #expect(try #require(mine.first { $0.name.hasSuffix("_dev_ft999") }).verdict.badges.contains(.dumpFirst))
+    }
+
     @Test func oneServerFailingKeepsOthers() async throws {
         let server = try await cluster.server()
         let dead = try DeadSocketDir(port: server.port == 54999 ? 54998 : 54999)
