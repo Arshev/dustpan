@@ -47,10 +47,10 @@ actor PostgresCluster {
         return out.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
     }
 
-    /// Runs `sql` as the cluster's superuser on `postgres` (roles, grants and the like).
-    func execute(_ sql: String) async throws {
+    /// Runs `sql` as the cluster's superuser on `database` (roles, grants, tables and the like).
+    func execute(_ sql: String, database: String = "postgres") async throws {
         let instance = try await mainInstance()
-        _ = try await psql(instance.server, sql, database: "postgres")
+        _ = try await psql(instance.server, sql, database: database)
     }
 
     /// A `psql` session on `name` that sleeps for 60 seconds. The test ends it itself.

@@ -257,7 +257,7 @@ struct ClusterOnlyRunner: CommandRunning {
 }
 
 /// Connects as `role` instead of the user (the cluster trusts every role on its socket).
-private struct RoleRunner: CommandRunning {
+struct RoleRunner: CommandRunning {
     let role: String
     private let inner = ClusterOnlyRunner()
     func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>)

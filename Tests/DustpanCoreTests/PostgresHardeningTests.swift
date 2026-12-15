@@ -54,6 +54,12 @@ private func psqlURL() async throws -> URL {
     try #require(await PostgresTools(runner: ProcessRunner()).psql()).url
 }
 
+/// The oldest `pg_dump` not older than `server`.
+private func dumpTool(for server: PostgresServer) async throws -> URL {
+    let major = try await clusterClient().serverMajor(server)
+    return try #require(await PostgresTools(runner: ProcessRunner()).pgDump(forServerMajor: major)).url
+}
+
 /// `psql` the way any caller without the hardening would run it: same server, same database.
 private func plainPsql(
     _ runner: CommandRunning, _ server: PostgresServer, _ sql: String, options: [String] = ["-X"]
@@ -115,6 +121,39 @@ struct PostgresHardeningTests {
             PostgresClient.readOnlyEnv == [
                 "PGOPTIONS": "-c default_transaction_read_only=on -c statement_timeout=15000"
             ])
+    }
+
+    /// `pg_dump` runs with the same hardening as psql: same environment, same unset names, the connection only
+    /// through `--dbname`, never a password, and without the read-only options (it reads by itself).
+    @Test func dumpCarriesTheHardening() async throws {
+        let server = try await cluster.server()
+        let name = "t_\(syntheticID())_dump"
+        try await cluster.createDatabase(name)
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        let file = scratch.root.appending(path: "out.dump", directoryHint: .notDirectory)
+        let inherited = [
+            "PGHOST": "/synthetic", "PGDATABASE": "nope", "PGOPTIONS": "-c search_path=x", "PSQLRC": "/synthetic/rc",
+            "XPGHOST": "kept",
+        ]
+        let runner = InheritingRunner(inherited: inherited)
+        let pgDump = try await dumpTool(for: server)
+
+        try await PostgresClient.$inheritedEnvironmentForTesting.withValue(inherited) {
+            try await PostgresDumper(runner: runner).dump(name, on: server, using: pgDump, to: file)
+        }
+
+        let calls = runner.calls
+        try #require(calls.count == 1)
+        #expect(
+            calls[0].args == [
+                "-Fc", "-w", "--no-password", "-f", file.path(percentEncoded: false),
+                "--dbname=" + conninfo(server, database: name),
+            ])
+        #expect(calls[0].env == PostgresClient.hardeningEnv)
+        #expect(calls[0].unsetting == ["PGHOST", "PGDATABASE", "PGOPTIONS", "PSQLRC"])
+        let size = try FileManager.default.attributesOfItem(atPath: file.path(percentEncoded: false))[.size] as? Int
+        #expect((size ?? 0) > 0)
     }
 
     @Test func psqlrcIsIgnored() async throws {
@@ -181,8 +220,16 @@ struct PostgresHardeningTests {
                 try #require(plain.status == 0, "\(inherited.keys)")  // the attack works on plain psql
 
                 let hardened = PostgresClient(runner: runner, psql: try await psqlURL())
-                await PostgresClient.$inheritedEnvironmentForTesting.withValue(inherited) {
+                let dumper = PostgresDumper(runner: runner)
+                let pgDump = try await dumpTool(for: try await cluster.server())
+                let file = scratch.root.appending(path: "pw.dump", directoryHint: .notDirectory)
+                try await PostgresClient.$inheritedEnvironmentForTesting.withValue(inherited) {
                     await #expect(throws: PostgresError.needsPassword) { try await hardened.databases(server) }
+                    let error = await #expect(throws: PostgresDumpError.self) {
+                        try await dumper.dump("postgres", on: server, using: pgDump, to: file)
+                    }
+                    guard case .failed(let line) = try #require(error) else { return }
+                    #expect(line?.contains("no password supplied") == true, "\(String(describing: line))")
                 }
             }
         }

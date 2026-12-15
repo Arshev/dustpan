@@ -136,13 +136,10 @@ public struct PostgresClient: Sendable {
     /// by hand; the server's wording depends on its language, so psql's own English prefix is what is read), once
     /// more connected to `template1`. A connection lost during the statement is never repeated.
     private func run(_ sql: String, on server: PostgresServer, readOnly: Bool) async throws -> String {
-        var env = Self.hardeningEnv
-        if readOnly { env.merge(Self.readOnlyEnv) { _, new in new } }
-        let unsetting = Self.inheritedPostgresVariables()
         func attempt(_ database: String) async throws -> ProcessResult {
-            try await runner.run(
-                psql, Self.psqlOptions + ["--dbname=" + conninfo(server, database: database), "-c", sql], cwd: nil,
-                env: env, unsetting: unsetting)
+            try await Self.runHardened(
+                runner, psql, options: Self.psqlOptions, server: server, database: database, trailing: ["-c", sql],
+                extraEnv: readOnly ? Self.readOnlyEnv : [:])
         }
 
         let first = try await attempt("postgres")
@@ -156,6 +153,18 @@ public struct PostgresClient: Sendable {
         let retried = Self.failure(second)
         if case .connectionFailed = retried { throw failure }
         throw retried
+    }
+
+    /// How every libpq program of dustpan's runs (`psql` here, `pg_dump` in `PostgresDumper`): `hardeningEnv` plus
+    /// `extraEnv`, every inherited `PG*` and `PSQLRC` unset, and `--dbname=<conninfo>` as the one connection argument,
+    /// between the program's own `options` and `trailing`.
+    static func runHardened(
+        _ runner: CommandRunning, _ tool: URL, options: [String], server: PostgresServer, database: String,
+        trailing: [String] = [], extraEnv: [String: String] = [:]
+    ) async throws -> ProcessResult {
+        try await runner.run(
+            tool, options + ["--dbname=" + conninfo(server, database: database)] + trailing, cwd: nil,
+            env: hardeningEnv.merging(extraEnv) { _, new in new }, unsetting: inheritedPostgresVariables())
     }
 
     /// How psql (in the C locale) starts a failure to connect, as opposed to a connection lost later.

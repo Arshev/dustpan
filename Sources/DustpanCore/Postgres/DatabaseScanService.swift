@@ -18,6 +18,19 @@ public struct DatabaseItem: Identifiable, Equatable, Sendable {
     public var row: DatabaseRow
     public var status: DatabaseLinkStatus
     public var verdict: DatabaseVerdict
+
+    public init(
+        id: ID, name: String, serverMajor: Int, size: Int64, row: DatabaseRow, status: DatabaseLinkStatus,
+        verdict: DatabaseVerdict
+    ) {
+        self.id = id
+        self.name = name
+        self.serverMajor = serverMajor
+        self.size = size
+        self.row = row
+        self.status = status
+        self.verdict = verdict
+    }
 }
 
 public enum ServerState: Equatable, Sendable {
@@ -36,6 +49,17 @@ public struct DatabaseScanReport: Equatable, Sendable {
     /// False: the interface says the link between databases and trees was not checked.
     public var inventoryComplete: Bool
     public var skippedNonUTF8: Int
+
+    public init(
+        items: [DatabaseItem], servers: [PostgresServer: ServerState], missingTool: String?, inventoryComplete: Bool,
+        skippedNonUTF8: Int
+    ) {
+        self.items = items
+        self.servers = servers
+        self.missingTool = missingTool
+        self.inventoryComplete = inventoryComplete
+        self.skippedNonUTF8 = skippedNonUTF8
+    }
 }
 
 public struct DatabaseScanService: Sendable {
