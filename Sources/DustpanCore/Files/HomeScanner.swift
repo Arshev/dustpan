@@ -129,10 +129,15 @@ public struct HomeScanner: Sendable {
             return
         case .file, .folder: break
         }
-        // realpath must put the item exactly in the folder the rule names: no link in between.
-        guard let id = canonicalURL(path), let folder = canonicalURL(allowedFolder),
-            normalizedPath(id.deletingLastPathComponent().path(percentEncoded: false)) == folder
+        // R3: no symlink anywhere between home and the item. `path` is built lexically from the canonical home,
+        // so its realpath must be the very same string; then the id, the lexical path and the root all agree.
+        let lexical = normalizedPath(path.path(percentEncoded: false))
+        guard let id = canonicalURL(path), id == lexical,
+            let folder = canonicalURL(allowedFolder), folder == normalizedPath(allowedFolder.path(percentEncoded: false))
         else { return }
+        if classify(path) == .folder, !probeReadable(path, &run) { return }
+        // Both sides are in the same form here: lexical == canonical for the item, exact paths are lexical paths
+        // under the canonical home, and a claimed child is compared by its canonical id.
         let idPath = id.path(percentEncoded: false)
         if claimed, run.exactPaths.contains(where: { idPath == $0 || idPath.hasPrefix($0 + "/") }) { return }
         guard !run.seen.contains(id) else { return }
@@ -232,6 +237,7 @@ public struct HomeScanner: Sendable {
             return nil
         default: return nil
         }
+        guard canonicalURL(folder) == normalizedPath(folder.path(percentEncoded: false)) else { return nil }
         guard let dir = opendir(folder.path(percentEncoded: false)) else {
             if errno == EACCES || errno == EPERM { noteDenied(folder, &run) }
             return nil
@@ -245,6 +251,16 @@ public struct HomeScanner: Sendable {
             if name != "." && name != ".." { names.append(name) }
         }
         return names
+    }
+
+    /// `SizeCalculator` swallows walker errors, so an unreadable folder would size to 0 and vanish: open it first.
+    private func probeReadable(_ folder: URL, _ run: inout Run) -> Bool {
+        guard let dir = opendir(folder.path(percentEncoded: false)) else {
+            if errno == EACCES || errno == EPERM { noteDenied(folder, &run) }
+            return false
+        }
+        closedir(dir)
+        return true
     }
 
     private func noteIfDenied(_ url: URL, _ run: inout Run) {

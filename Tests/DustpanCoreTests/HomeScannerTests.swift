@@ -217,6 +217,47 @@ struct HomeScannerTests {
         #expect(!result.needsFullDiskAccess)
     }
 
+    @Test func symlinkedContainerFolderIsSkipped() throws {
+        let home = try TempHome()
+        let outside = try TempHome()
+        try outside.make("c/Data/Library/Caches/blob", size: 100_000)
+        try home.folder("Library/Containers")
+        try home.symlink("Library/Containers/org.example.linked", to: outside.url.appending(path: "c"))
+        #expect(scan(home).items.isEmpty)
+    }
+
+    @Test func symlinkedXcodeFolderIsSkipped() throws {
+        let home = try TempHome()
+        let outside = try TempHome()
+        try outside.make("x/DerivedData/a", size: 100_000)
+        try home.folder("Library/Developer")
+        try home.symlink("Library/Developer/Xcode", to: outside.url.appending(path: "x"))
+        #expect(scan(home).items.isEmpty)
+    }
+
+    @Test func symlinkedParentOfChildrenRuleIsSkipped() throws {
+        let home = try TempHome()
+        let outside = try TempHome()
+        try outside.make("n/_npx/pkg/a", size: 100_000)
+        try home.symlink(".npm", to: outside.url.appending(path: "n"))
+        try outside.make("l/org.example.app/a", size: 100_000)
+        try home.symlink("Library", to: outside.url.appending(path: "l"))
+        #expect(scan(home).items.isEmpty)
+    }
+
+    @Test func unreadableChildIsReported() throws {
+        try #require(getuid() != 0)
+        let home = try TempHome()
+        try home.make("Library/Caches/org.example.locked/a")
+        try home.make("Library/Caches/org.example.fine/a")
+        home.makeUnreadable("Library/Caches/org.example.locked")
+        let result = scan(home)
+        #expect(result.skipped == [home.url.appending(path: "Library/Caches/org.example.locked")])
+        #expect(result.needsFullDiskAccess)
+        #expect(item(result, .appCaches, "org.example.fine") != nil)
+        #expect(item(result, .appCaches, "org.example.locked") == nil)
+    }
+
     @Test func missingFoldersAreNotGaps() throws {
         let home = try TempHome()
         let result = scan(home)

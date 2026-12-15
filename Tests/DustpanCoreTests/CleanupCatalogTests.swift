@@ -15,6 +15,21 @@ private func exactPaths() -> [String] {
 }
 
 @Suite struct CleanupCatalogTests {
+    /// Trashing a child of a `children` rule must never take an exact item with it.
+    @Test func noExactPathLiesBelowAChildOfAChildrenRule() {
+        let folders = CleanupCatalog.homeRules.compactMap { rule -> String? in
+            if case .children(let path) = rule.kind { return path }
+            return nil
+        }
+        for exact in exactPaths() {
+            for folder in folders where exact.hasPrefix(folder + "/") {
+                let rest = exact.dropFirst(folder.count + 1)
+                #expect(!rest.contains("/"), "\(exact) lies below a child of \(folder)")
+            }
+        }
+    }
+
+
     @Test func catalogPinsSpecValues() {
         #expect(rules(.xcodeDerivedData).map(\.preselect) == [.always])
         #expect(rules(.xcodeDerivedData).map(\.kind) == [.exact("Library/Developer/Xcode/DerivedData")])
