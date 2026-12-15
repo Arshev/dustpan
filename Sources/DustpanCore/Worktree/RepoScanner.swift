@@ -143,6 +143,13 @@ public struct RepoScanner: Sendable {
     }
 }
 
+/// Folder name of the main worktree (a bare repository: its name without ".git"). The one rule for the name a
+/// repository goes by, shared by the worktree scan and the database owners.
+func repositoryName(mainWorktree main: GitWorktreeEntry) -> String {
+    let name = main.path.lastPathComponent
+    return main.isBare && name.hasSuffix(".git") && name.count > 4 ? String(name.dropLast(4)) : name
+}
+
 /// True when `path` lies under `/Volumes/<v>` and `/Volumes/<v>` does not exist: the disk is not connected,
 /// so nothing about the path is known.
 func isOnUnmountedVolume(_ path: String) -> Bool {

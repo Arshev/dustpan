@@ -163,7 +163,7 @@ public struct WorktreeScanService: Sendable {
                 prStates = answer.states
                 outcome.prStatus = answer.status
             }
-            let repoName = Self.repoName(of: main)
+            let repoName = repositoryName(mainWorktree: main)
             let at = now()
             for entry in linked {
                 // One failing worktree is skipped and reported; its siblings are unaffected.
@@ -205,11 +205,6 @@ public struct WorktreeScanService: Sendable {
         guard let record = try? missingRecord(of: entry.path, common: commonDir), let real = canonicalURL(record)
         else { return false }
         return liveRecords.contains(real.path(percentEncoded: false))
-    }
-
-    private static func repoName(of main: GitWorktreeEntry) -> String {
-        let name = main.path.lastPathComponent
-        return main.isBare && name.hasSuffix(".git") && name.count > 4 ? String(name.dropLast(4)) : name
     }
 
     /// A PR applies when it is open, or the local tip equals its head, or the tip is an ancestor of it.
