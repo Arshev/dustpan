@@ -101,13 +101,13 @@ private func status(_ m: DatabaseNameMatcher, _ name: String) -> DatabaseLinkSta
     @Test func workerStripRules() {
         let a = DatabaseOwner(repoName: "shop", branch: "ft-0", worktreePath: nil)
         let live = DatabaseOwner(repoName: "shop", branch: "ft-5", worktreePath: nil)
-        let m = matcher([a, live], databases: ["shop_test_ft5", "shop_test_ft07", "shop_test_ft51", "shop_test_ft1"])
+        let m = matcher([a, live], databases: ["shop_test_ft5", "shop_test_ft07", "shop_test_ft51", "shop_test_ft101"])
         // "07" has a leading zero; the trailing "7" is worker 7 and leaves "ft0".
         #expect(status(m, "shop_test_ft07") == .linked([a]))
         // "51" is worker 51 and leaves "ft", which has no digit: the name is not proven to be an orphan.
         #expect(status(m, "shop_test_ft51") == .unlinked)
-        // "1" is not a glued worker number (2...99): the suffix stays "ft1".
-        #expect(status(m, "shop_test_ft1") == .orphan)
+        // The trailing "1" is not a glued worker number (2...99): the suffix stays "ft101".
+        #expect(status(m, "shop_test_ft101") == .orphan)
     }
 
     @Test func leadingZeroIsNotAWorker() {
@@ -155,7 +155,7 @@ private func status(_ m: DatabaseNameMatcher, _ name: String) -> DatabaseLinkSta
 
     @Test func separatedWorkerOfProjectBase() {
         let m = matcher([live212], databases: ["shop_test", "shop_test_ft212"])
-        for name in ["shop_test_2", "shop_test-0", "shop_test-1", "shop_test2"] {
+        for name in ["shop_test_2", "shop_test-0", "shop_test-1", "shop_test2", "shop_test_10", "shop_test-12"] {
             #expect(status(m, name) == .projectBase)
         }
     }
@@ -172,7 +172,7 @@ private func status(_ m: DatabaseNameMatcher, _ name: String) -> DatabaseLinkSta
         #expect(m.knownPrefixes == [["shop"], ["shop", "t1"]])
         // Under [shop, t1] the remainder "staging" has no digit; under [shop] it would look like an orphan.
         #expect(status(m, "shop_t1_staging") == .unlinked)
-        #expect(status(m, "shop_t2_staging") == .orphan)
+        #expect(status(m, "shop_t200_staging") == .orphan)
     }
 
     @Test func worksAcrossInventories() {
@@ -180,19 +180,38 @@ private func status(_ m: DatabaseNameMatcher, _ name: String) -> DatabaseLinkSta
         let a = RepoInventory(repoName: "shop", commonGitDir: URL(filePath: "/tmp/a/.git"), owners: [live212, blog])
         let b = RepoInventory(repoName: "blog", commonGitDir: URL(filePath: "/tmp/b/.git"), owners: [blog])
         let m = DatabaseNameMatcher(
-            inventories: [a, b], databaseNames: ["shop_test_ft212", "blog_test_ft9", "blog_test_ft1"],
+            inventories: [a, b], databaseNames: ["shop_test_ft212", "blog_test_ft9", "blog_test_ft101"],
             inventoryComplete: true)
         #expect(m.knownPrefixes == [["blog", "test"], ["shop", "test"]])
         #expect(status(m, "blog_test_ft9") == .linked([blog]))
         #expect(status(m, "shop_test_ft9") == .linked([blog]))
-        #expect(status(m, "blog_test_ft1") == .orphan)
+        #expect(status(m, "blog_test_ft101") == .orphan)
     }
 
-    @Test func nothingLiveReadings() {
-        let m = matcher()
-        #expect(status(m, "shop_test_ft404_2") == .orphan)
+    @Test func featureLikeNumberReadings() {
+        #expect(status(matcher(), "shop_test_ft404_2") == .orphan)
         let none = matcher([shopMain])
         #expect(status(none, "shop_test_ft2") == .unlinked)
+    }
+
+    @Test func orphanNeedsAThreeDigitRun() {
+        let m = matcher(databases: allDatabases + ["shop_test_e2e", "shop_test_oauth2", "shop_e2e"])
+        #expect(m.knownPrefixes.contains(["shop", "test"]))
+        #expect(status(m, "shop_test_e2e") == .unlinked)
+        #expect(status(m, "shop_test_oauth2") == .unlinked)
+        #expect(status(m, "shop_test_ft404") == .orphan)
+        let shopOnly = matcher([live212], databases: ["shop_ft212", "shop_e2e"])
+        #expect(shopOnly.knownPrefixes == [["shop"]])
+        #expect(status(shopOnly, "shop_e2e") == .unlinked)
+    }
+
+    @Test func ownerOrderIsConsistentWithEquality() {
+        let dir = URL(filePath: "/tmp/dustpan-names/x", directoryHint: .isDirectory)
+        let file = URL(filePath: "/tmp/dustpan-names/x", directoryHint: .notDirectory)
+        let a = DatabaseOwner(repoName: "r", branch: nil, worktreePath: dir)
+        let b = DatabaseOwner(repoName: "r", branch: nil, worktreePath: file)
+        #expect(a == b || a < b || b < a)
+        #expect(!(a == b && (a < b || b < a)))
     }
 
     @Test func ownerOrdering() {

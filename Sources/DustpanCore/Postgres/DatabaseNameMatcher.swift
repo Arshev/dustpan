@@ -69,6 +69,7 @@ public struct DatabaseNameMatcher: Sendable {
                 .max(by: { $0.count < $1.count })
         else { return .unlinked }
         let remainder = Array(tokens[prefix.count...])
+        guard Self.hasDigitRun(remainder.joined(), length: 3) else { return .unlinked }
         let allWithDigit = Self.bases(remainder).allSatisfy { $0.joined().contains(where: \.isASCIIDigit) }
         return allWithDigit ? .orphan : .unlinked
     }
@@ -84,6 +85,16 @@ public struct DatabaseNameMatcher: Sendable {
         }
         if tokens.count > 1, isWorker(last, allowing: 0...99) { bases.append(Array(tokens.dropLast())) }
         return bases
+    }
+
+    /// Whether `s` has `length` consecutive ASCII digits. Environment names like `e2e` must never look like features.
+    private static func hasDigitRun(_ s: String, length: Int) -> Bool {
+        var run = 0
+        for c in s {
+            run = c.isASCIIDigit ? run + 1 : 0
+            if run >= length { return true }
+        }
+        return false
     }
 
     /// 1-2 ASCII digits, no leading zero (except "0" itself), value within `range`.
