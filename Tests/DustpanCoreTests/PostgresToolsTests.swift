@@ -138,7 +138,9 @@ private struct BinDirs {
         let held = try await PostgresCluster.shared.holdConnection(to: name)
         #expect(held.isRunning)
         held.terminate()
-        held.waitUntilExit()
+        // Not `waitUntilExit()`: on a test's task thread it can wait forever for a termination it already missed.
+        for _ in 0..<200 where held.isRunning { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(!held.isRunning)
 
         let main = try await PostgresCluster.shared.server()
         try await PostgresCluster.shared.withPasswordServer { server, password in

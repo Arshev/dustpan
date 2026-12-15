@@ -20,6 +20,8 @@ public enum PostgresError: Error, Equatable {
     case sql(state: String, message: String)
     /// The output did not read as expected.
     case unparsable
+    /// Over 63 bytes: the server would cut the name and drop another database. Nothing ran.
+    case nameTooLong
 }
 
 public struct DatabaseRow: Equatable, Sendable {
@@ -30,7 +32,7 @@ public struct DatabaseRow: Equatable, Sendable {
     /// nil without the CONNECT privilege.
     public var size: Int64?
     public var connections: Int
-    /// Superuser, or a member of the owning role.
+    /// Superuser, or holds the owning role's privileges (`USAGE`: a NOINHERIT member does not, and cannot drop).
     public var canDrop: Bool
 
     public init(
@@ -101,8 +103,13 @@ public struct PostgresClient: Sendable {
         try Self.parseDatabases(try await query(Self.listQuery, on: server))
     }
 
-    /// `DROP DATABASE` without `FORCE`: a database in use stays (`55006`).
+    /// The longest identifier Postgres keeps (NAMEDATALEN - 1 bytes); it cuts a longer one without a word.
+    static let maxNameBytes = 63
+
+    /// `DROP DATABASE` without `FORCE`: a database in use stays (`55006`). A name over `maxNameBytes` is refused
+    /// before anything runs: the server would cut it and drop the database the shorter name belongs to.
     public func drop(_ name: String, on server: PostgresServer) async throws {
+        guard name.utf8.count <= Self.maxNameBytes else { throw PostgresError.nameTooLong }
         _ = try await run("DROP DATABASE " + Self.quoteIdentifier(name), on: server, readOnly: false)
     }
 
@@ -116,7 +123,7 @@ public struct PostgresClient: Sendable {
         SELECT d.oid, encode(textsend(d.datname::text), 'hex'), d.datistemplate, d.datallowconn, \
         CASE WHEN has_database_privilege(d.oid, 'CONNECT') THEN pg_database_size(d.oid) END, \
         (SELECT count(*) FROM pg_stat_activity a WHERE a.datid = d.oid), \
-        (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) OR pg_has_role(current_user, d.datdba, 'MEMBER') \
+        (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) OR pg_has_role(current_user, d.datdba, 'USAGE') \
         FROM pg_database d ORDER BY d.datname
         """
 

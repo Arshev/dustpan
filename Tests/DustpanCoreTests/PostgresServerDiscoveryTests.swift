@@ -108,6 +108,19 @@ private struct SocketDir {
         #expect(real.path(percentEncoded: false).hasPrefix("/private/tmp/dp-sock-"))
     }
 
+    /// `/tmp` is world-writable: another local user could plant a socket that poses as a server.
+    @Test func acceptsOnlySocketsOfThisUser() throws {
+        let dir = try SocketDir()
+        defer { dir.remove() }
+        try dir.socket(".s.PGSQL.5544")
+
+        #expect(PostgresServerDiscovery(socketDirectories: [dir.url]).servers().map(\.port) == [5544])
+        #expect(
+            PostgresServerDiscovery(socketDirectories: [dir.url], ownerAllowed: { $0 == getuid() }).servers()
+                .map(\.port) == [5544])
+        #expect(PostgresServerDiscovery(socketDirectories: [dir.url], ownerAllowed: { _ in false }).servers().isEmpty)
+    }
+
     @Test func missingDirectoryGivesNothing() throws {
         let dir = try SocketDir()
         dir.remove()

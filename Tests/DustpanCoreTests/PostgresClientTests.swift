@@ -195,6 +195,19 @@ private func hex(_ text: String) -> String {
         #expect(runner.calls.count == 1)
     }
 
+    /// The server cuts an identifier to 63 bytes without a word: a longer name would drop another database.
+    @Test func dropRefusesNamesTheServerWouldTruncate() async throws {
+        let runner = ScriptedRunner([result(0)])
+        let client = PostgresClient(runner: runner, psql: fakePsql)
+        for name in [String(repeating: "a", count: 64), String(repeating: "я", count: 32)] {
+            await #expect(throws: PostgresError.nameTooLong) { try await client.drop(name, on: fakeServer) }
+        }
+        #expect(runner.calls.isEmpty)
+
+        try await client.drop(String(repeating: "a", count: 63), on: fakeServer)
+        #expect(runner.calls.count == 1)
+    }
+
     @Test func unreadableVersionIsUnparsable() async {
         let runner = ScriptedRunner([result(0, out: "seventeen\n")])
         let client = PostgresClient(runner: runner, psql: fakePsql)
@@ -230,14 +243,28 @@ func requireTestCluster(_ args: [String]) throws {
     }
 }
 
-/// Runs everything for real, but only against a test cluster.
+/// Runs everything for real, but only against a test cluster, and never with the user's password or service files.
 struct ClusterOnlyRunner: CommandRunning {
     private let inner = ProcessRunner()
     func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>)
         async throws -> ProcessResult
     {
         try requireTestCluster(args)
-        return try await inner.run(tool, args, cwd: cwd, env: env, unsetting: unsetting)
+        return try await inner.run(
+            tool, args, cwd: cwd, env: PostgresTestEnvironment.safeDefaults.merging(env) { _, new in new },
+            unsetting: unsetting.union(PostgresTestEnvironment.scrubbed()))
+    }
+}
+
+/// Connects as `role` instead of the user (the cluster trusts every role on its socket).
+private struct RoleRunner: CommandRunning {
+    let role: String
+    private let inner = ClusterOnlyRunner()
+    func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>)
+        async throws -> ProcessResult
+    {
+        try await inner.run(
+            tool, args, cwd: cwd, env: env.merging(["PGUSER": role]) { _, new in new }, unsetting: unsetting)
     }
 }
 
@@ -313,6 +340,34 @@ struct PostgresClientClusterTests {
         let initdb = try #require(
             await PostgresTools(runner: ProcessRunner()).all("initdb").max { $0.major < $1.major })
         #expect(try await client.serverMajor(server) == initdb.major)
+    }
+
+    /// Postgres checks ownership with the owner's privileges, not mere membership: a NOINHERIT member of the owning
+    /// role cannot drop the database, and the list must say so.
+    @Test func canDropFollowsPrivilegesNotMembership() async throws {
+        let server = try await cluster.server()
+        let id = syntheticID()
+        let (owner, member, heir) = ("o_\(id)", "r_\(id)", "i_\(id)")
+        let name = "t_\(id)_owned"
+        let q = PostgresClient.quoteIdentifier
+        try await cluster.execute("CREATE ROLE \(q(owner)) NOLOGIN")
+        try await cluster.execute("CREATE ROLE \(q(member)) LOGIN NOINHERIT")
+        try await cluster.execute("CREATE ROLE \(q(heir)) LOGIN INHERIT")
+        try await cluster.execute("GRANT \(q(owner)) TO \(q(member)), \(q(heir))")
+        try await cluster.execute("CREATE DATABASE \(q(name)) OWNER \(q(owner))")
+        let asMember = try await clusterClient(runner: RoleRunner(role: member))
+        let asHeir = try await clusterClient(runner: RoleRunner(role: heir))
+
+        let memberRow = try #require(try await asMember.databases(server).rows.first { $0.name == name })
+        #expect(!memberRow.canDrop)
+        // The server agrees: "must be owner of database".
+        #expect(await sqlState { try await asMember.drop(name, on: server) } == "42501")
+        #expect(try await cluster.exists(name))
+
+        let heirRow = try #require(try await asHeir.databases(server).rows.first { $0.name == name })
+        #expect(heirRow.canDrop)
+        try await asHeir.drop(name, on: server)
+        #expect(try await !cluster.exists(name))
     }
 
     @Test func passwordServerSaysNeedsPassword() async throws {

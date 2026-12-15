@@ -47,6 +47,12 @@ actor PostgresCluster {
         return out.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
     }
 
+    /// Runs `sql` as the cluster's superuser on `postgres` (roles, grants and the like).
+    func execute(_ sql: String) async throws {
+        let instance = try await mainInstance()
+        _ = try await psql(instance.server, sql, database: "postgres")
+    }
+
     /// A `psql` session on `name` that sleeps for 60 seconds. The test ends it itself.
     func holdConnection(to name: String) async throws -> Process {
         let instance = try await mainInstance()
@@ -54,7 +60,7 @@ actor PostgresCluster {
         let process = Process()
         process.executableURL = bin.appending(path: "psql", directoryHint: .notDirectory)
         process.arguments = Self.connectionArguments(instance.server, database: name) + ["-c", "SELECT pg_sleep(60)"]
-        process.environment = Self.cleanEnvironment()
+        process.environment = PostgresTestEnvironment.processEnvironment()
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
@@ -119,12 +125,6 @@ actor PostgresCluster {
         return dir
     }
 
-    private static func cleanEnvironment() -> [String: String] {
-        var env = ProcessInfo.processInfo.environment
-        for key in env.keys where key.hasPrefix("PG") { env[key] = nil }
-        return env
-    }
-
     private static func connectionArguments(_ server: PostgresServer, database: String) -> [String] {
         [
             "-h", server.socketDirectory.path(percentEncoded: false), "-p", String(server.port),
@@ -137,7 +137,7 @@ actor PostgresCluster {
         let result = try await runner.run(
             bin.appending(path: "psql", directoryHint: .notDirectory),
             Self.connectionArguments(server, database: database) + ["-At", "-v", "ON_ERROR_STOP=1", "-c", sql],
-            cwd: nil, env: [:], unsetting: Set(ProcessInfo.processInfo.environment.keys.filter { $0.hasPrefix("PG") }))
+            cwd: nil, env: PostgresTestEnvironment.safeDefaults, unsetting: PostgresTestEnvironment.scrubbed())
         guard result.status == 0 else {
             throw ClusterError.commandFailed(String(decoding: result.stderr, as: UTF8.self))
         }
@@ -161,7 +161,8 @@ actor PostgresCluster {
         let data = directory.appending(path: "data", directoryHint: .isDirectory)
         // Registered before anything starts, so a crash in between still cleans up.
         ExitCleanup.register(pgCtl: pgCtl, directory: directory)
-        let unset = Set(ProcessInfo.processInfo.environment.keys.filter { $0.hasPrefix("PG") })
+        let env = PostgresTestEnvironment.safeDefaults
+        let unset = PostgresTestEnvironment.scrubbed()
 
         do {
             let initResult = try await runner.run(
@@ -169,7 +170,7 @@ actor PostgresCluster {
                 [
                     "-D", data.path(percentEncoded: false), "-A", "trust", "-U", NSUserName(), "-E", "UTF8",
                     "--locale=C", "--no-instructions",
-                ] + extraInitdbArgs, cwd: nil, env: [:], unsetting: unset)
+                ] + extraInitdbArgs, cwd: nil, env: env, unsetting: unset)
             guard initResult.status == 0 else {
                 throw ClusterError.startFailed("initdb: " + String(decoding: initResult.stderr, as: UTF8.self))
             }
@@ -183,7 +184,7 @@ actor PostgresCluster {
                         "-D", data.path(percentEncoded: false), "-l",
                         directory.appending(path: "log").path(percentEncoded: false), "-w", "-o",
                         "-k \(directory.path(percentEncoded: false)) -c listen_addresses= -p \(port)", "start",
-                    ], cwd: nil, env: [:], unsetting: unset)
+                    ], cwd: nil, env: env, unsetting: unset)
                 if start.status == 0 {
                     return Instance(directory: directory, server: PostgresServer(socketDirectory: directory, port: port))
                 }
@@ -252,6 +253,7 @@ private enum ExitCleanup {
             let stop = Process()
             stop.executableURL = entry.pgCtl
             stop.arguments = ["-D", data, "-m", "immediate", "-w", "stop"]
+            stop.environment = PostgresTestEnvironment.processEnvironment()
             stop.standardOutput = FileHandle.nullDevice
             stop.standardError = FileHandle.nullDevice
             stop.standardInput = FileHandle.nullDevice

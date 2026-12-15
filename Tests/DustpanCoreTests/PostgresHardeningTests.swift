@@ -3,10 +3,10 @@ import Testing
 
 @testable import DustpanCore
 
-/// Runs everything for real as if `inherited` were this process's environment: the child gets `inherited` minus the
-/// names the caller unsets, plus the caller's `env`. Bind the same dictionary with
-/// `PostgresClient.$inheritedEnvironmentForTesting`, so the client derives the names to unset from it; the real
-/// environment is never changed, and its own `PG*` variables never reach the child.
+/// Runs everything for real as if `inherited` were this process's environment: the child gets
+/// `PostgresTestEnvironment.safeDefaults`, then `inherited` minus the names the caller unsets, then the caller's
+/// `env`. Bind the same dictionary with `PostgresClient.$inheritedEnvironmentForTesting`, so the client derives the
+/// names to unset from it; the real environment is never changed, and its own `PG*` variables never reach the child.
 private final class InheritingRunner: CommandRunning, @unchecked Sendable {
     struct Call {
         let args: [String]
@@ -27,9 +27,12 @@ private final class InheritingRunner: CommandRunning, @unchecked Sendable {
     {
         try requireTestCluster(args)
         lock.withLock { recorded.append(Call(args: args, env: env, unsetting: unsetting)) }
-        let real = Set(ProcessInfo.processInfo.environment.keys.filter { $0.hasPrefix("PG") || $0 == "PSQLRC" })
-        let passed = inherited.filter { !unsetting.contains($0.key) }.merging(env) { _, new in new }
-        return try await inner.run(tool, args, cwd: cwd, env: passed, unsetting: unsetting.union(real))
+        // The safe defaults stand in for the real environment; the inherited (attack) values go over them.
+        let passed = PostgresTestEnvironment.safeDefaults
+            .merging(inherited.filter { !unsetting.contains($0.key) }) { _, new in new }
+            .merging(env) { _, new in new }
+        return try await inner.run(
+            tool, args, cwd: cwd, env: passed, unsetting: unsetting.union(PostgresTestEnvironment.scrubbed()))
     }
 }
 
