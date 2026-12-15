@@ -35,14 +35,10 @@ public struct FileScanService: Sendable {
 
         var items = homePart.items + projectPart.items + simulatorPart.items
         var missing: [String] = []
-        // `InUseProbe` does not say which of its two tools failed; "lsof" names the probe.
         if snapshot.probeFailed {
+            // "lsof" in `missingTools` stands for the whole in-use probe (lsof and ps): `InUseProbe` does not say which failed.
             missing.append("lsof")
-            for index in items.indices {
-                items[index].selectable = false
-                items[index].preselected = false
-                items[index].badges.insert(.inUse)
-            }
+            items = Self.applyProbeFailure(items)
         }
         if projectPart.gitMissing { missing.append("git") }
         if simulatorPart.missingTool { missing.append("xcrun") }
@@ -50,6 +46,17 @@ public struct FileScanService: Sendable {
         return FileScanReport(
             items: Self.ordered(items), needsFullDiskAccess: homePart.needsFullDiskAccess,
             skipped: homePart.skipped + projectPart.skipped, docker: dockerInfo(), missingTools: missing)
+    }
+
+    /// When the in-use check failed nothing may be selected: every item is busy.
+    static func applyProbeFailure(_ items: [FileItem]) -> [FileItem] {
+        items.map { item in
+            var item = item
+            item.selectable = false
+            item.preselected = false
+            item.badges.insert(.inUse)
+            return item
+        }
     }
 
     /// Section (junk, developer), then group order, then size descending, then path: a stable, deterministic list.
@@ -68,8 +75,14 @@ public struct FileScanService: Sendable {
 
     /// Docker is only shown: the size is the allocated blocks (the file is sparse), and it is never an item.
     private func dockerInfo() -> DockerInfo? {
-        let path = home.appending(path: Self.dockerRelativePath, directoryHint: .notDirectory)
-        guard FileManager.default.fileExists(atPath: path.path(percentEncoded: false)),
+        // No symlink anywhere between home and the file: the canonical path must equal the lexical one (R3), and
+        // the file itself must be a regular file (lstat), never a link.
+        guard let canonicalHome = canonicalURL(home) else { return nil }
+        let path = canonicalHome.appending(path: Self.dockerRelativePath, directoryHint: .notDirectory)
+        let lexical = path.path(percentEncoded: false)
+        var info = stat()
+        guard lstat(lexical, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+            canonicalURL(path)?.path(percentEncoded: false) == lexical,
             let bytes = try? sizer.allocatedSize(of: path)
         else { return nil }
         return DockerInfo(path: path, allocatedBytes: bytes)

@@ -128,4 +128,37 @@ struct FileScanServiceTests {
         let report = await noTools.scan(roots: [setup.fixture.root])
         #expect(report.missingTools.sorted() == ["git", "xcrun"])
     }
+
+    @Test func probeFailureOverrideOnItsOwn() {
+        let item = FileItem(
+            id: URL(filePath: "/x/a"), group: .appCaches, title: "a", size: 1, action: .trash,
+            allowedRoot: URL(filePath: "/x"), badges: [], selectable: true, preselected: true)
+        let result = FileScanService.applyProbeFailure([item])
+        #expect(result.count == 1 && !result[0].selectable && !result[0].preselected)
+        #expect(result[0].badges.contains(.inUse))
+    }
+
+    private func bigFile(_ url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(repeating: 0x41, count: 1 << 20).write(to: url)
+    }
+
+    @Test func dockerSymlinkFileIsNotShown() async throws {
+        let setup = try makeService()
+        defer { setup.fixture.cleanup() }
+        let target = setup.home.path("elsewhere/big.raw")
+        try bigFile(target)
+        try setup.home.symlink("Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw", to: target)
+        let report = await setup.service.scan(roots: [setup.fixture.root])
+        #expect(report.docker == nil)
+    }
+
+    @Test func dockerBehindSymlinkedContainersIsNotShown() async throws {
+        let setup = try makeService()
+        defer { setup.fixture.cleanup() }
+        try bigFile(setup.home.path("elsewhere/Containers/com.docker.docker/Data/vms/0/data/Docker.raw"))
+        try setup.home.symlink("Library/Containers", to: setup.home.url.appending(path: "elsewhere/Containers"))
+        let report = await setup.service.scan(roots: [setup.fixture.root])
+        #expect(report.docker == nil)
+    }
 }
