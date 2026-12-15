@@ -194,6 +194,20 @@ public struct GitClient: Sendable {
         return parseWorktreePorcelain(result.stdout)
     }
 
+    /// Short names of `refs/heads/*`. A name that is not UTF-8 cannot be passed on exactly: `GitOutputError.notUTF8`.
+    public func localBranches(commonGitDir: URL) async throws -> [String] {
+        let result = try await runChecked(
+            .gitDir(commonGitDir), ["for-each-ref", "--format=%(refname)%00", "refs/heads/"])
+        // for-each-ref ends every record with a newline after the NUL; a ref name cannot hold one.
+        return try result.stdout.split(separator: 0).compactMap { field in
+            let bytes = field.drop { $0 == 0x0A }
+            guard !bytes.isEmpty else { return nil }
+            guard let ref = String(bytes: bytes, encoding: .utf8) else { throw GitOutputError.notUTF8 }
+            let prefix = "refs/heads/"
+            return ref.hasPrefix(prefix) ? String(ref.dropFirst(prefix.count)) : ref
+        }
+    }
+
     /// `origin/main`, `main`, ... or nil when none exists.
     public func baseRef(commonGitDir: URL) async throws -> String? {
         if let name = try await originHead(commonGitDir) { return "origin/" + name }

@@ -8,10 +8,13 @@ public struct RepoScanResult: Equatable, Sendable {
     /// Canonical worktree records (`<common>/worktrees/<id>`) that a live `.git` file found here points to: a
     /// tree git lists at an old, missing path may have been moved to where this file is.
     public var liveWorktreeRecords: Set<String> = []
+    /// Folders the walk could not read (a failed listing other than "does not exist", a root or a `.git` that
+    /// exists but cannot be resolved), canonical where possible. Repositories below them are unknown.
+    public var unreadable: [URL] = []
 }
 
 /// Pure filesystem search for repositories under project folders. Runs no processes; never follows
-/// symlinks; silently skips unreadable directories.
+/// symlinks; a directory it cannot read is recorded in `unreadable` (ruling R10) and the walk goes on.
 public struct RepoScanner: Sendable {
     public static let defaultRootNames = ["dev", "Developer", "Projects", "code", "src"]
 
@@ -39,11 +42,15 @@ public struct RepoScanner: Sendable {
     public func scan(roots: [URL]) -> RepoScanResult {
         var state = ScanState()
         for root in roots {
-            guard let canonical = canonicalURL(root) else { continue }
+            guard let canonical = canonicalURL(root) else {
+                if Self.existsOrUnknown(root.path(percentEncoded: false)) { state.addUnreadable(root) }
+                continue
+            }
             visit(canonical, depth: 0, state: &state)
         }
         return RepoScanResult(
-            commonGitDirs: state.common, unknownToGitDirs: state.unknown, liveWorktreeRecords: state.liveRecords)
+            commonGitDirs: state.common, unknownToGitDirs: state.unknown, liveWorktreeRecords: state.liveRecords,
+            unreadable: state.unreadable)
     }
 
     // MARK: - Walk
@@ -54,6 +61,12 @@ public struct RepoScanner: Sendable {
         var seenCommon: Set<String> = []
         var seenUnknown: Set<String> = []
         var liveRecords: Set<String> = []
+        var unreadable: [URL] = []
+        var seenUnreadable: Set<String> = []
+
+        mutating func addUnreadable(_ url: URL) {
+            if seenUnreadable.insert(url.path(percentEncoded: false)).inserted { unreadable.append(url) }
+        }
 
         mutating func addCommon(_ url: URL) {
             if seenCommon.insert(url.path(percentEncoded: false)).inserted { common.append(url) }
@@ -69,7 +82,11 @@ public struct RepoScanner: Sendable {
         let gitPath = path.appendingPathComponent(".git")
         switch Self.entryKind(gitPath) {
         case .directory:
-            if let git = canonicalURL(URL(filePath: gitPath, directoryHint: .notDirectory)) { state.addCommon(git) }
+            if let git = canonicalURL(URL(filePath: gitPath, directoryHint: .notDirectory)) {
+                state.addCommon(git)
+            } else {
+                state.addUnreadable(dir)
+            }
         case .file:
             if classifyGitFile(at: gitPath, in: dir, state: &state) == .submodule { return }
         default:
@@ -78,7 +95,11 @@ public struct RepoScanner: Sendable {
                 return
             }
         }
-        guard depth < maxDepth, let names = try? FileManager.default.contentsOfDirectory(atPath: path) else { return }
+        guard depth < maxDepth else { return }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: path) else {
+            if Self.existsOrUnknown(path, listing: true) { state.addUnreadable(canonicalURL(dir) ?? dir) }
+            return
+        }
         for name in names.sorted() where !Self.skippedNames.contains(name) {
             let child = path.appendingPathComponent(name)
             guard Self.entryKind(child) == .directory else { continue }
@@ -136,11 +157,30 @@ public struct RepoScanner: Sendable {
         }
     }
 
+    /// False only when the path provably is not there (ENOENT/ENOTDIR): a gap needs something to be missed.
+    /// `listing` re-tries the directory open, so a permission error is told from a vanished folder.
+    private static func existsOrUnknown(_ path: String, listing: Bool = false) -> Bool {
+        errno = 0
+        var info = stat()
+        if lstat(path, &info) != 0 { return errno != ENOENT && errno != ENOTDIR }
+        guard listing else { return true }
+        guard let handle = opendir(path) else { return errno != ENOENT && errno != ENOTDIR }
+        closedir(handle)
+        return true
+    }
+
     private static func isBareRepo(_ path: String) -> Bool {
         entryKind(path.appendingPathComponent("HEAD")) == .file
             && entryKind(path.appendingPathComponent("objects")) == .directory
             && entryKind(path.appendingPathComponent("refs")) == .directory
     }
+}
+
+/// Folder name of the main worktree (a bare repository: its name without ".git"). The one rule for the name a
+/// repository goes by, shared by the worktree scan and the database owners.
+func repositoryName(mainWorktree main: GitWorktreeEntry) -> String {
+    let name = main.path.lastPathComponent
+    return main.isBare && name.hasSuffix(".git") && name.count > 4 ? String(name.dropLast(4)) : name
 }
 
 /// True when `path` lies under `/Volumes/<v>` and `/Volumes/<v>` does not exist: the disk is not connected,

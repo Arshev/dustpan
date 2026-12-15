@@ -1,10 +1,11 @@
 import DustpanCore
 import SwiftUI
 
-/// Shows what would go to the Trash with each worktree that has unsaved work, or a folder git does not know.
-/// "Cancel" removes nothing at all.
-struct ConfirmUnsavedSheet: View {
+/// Shows what would go to the Trash with each worktree that has unsaved work, or a folder git does not know, and
+/// every selected database, which is deleted for good. "Cancel" removes nothing at all.
+struct ConfirmCleanSheet: View {
     let items: [WorktreeItem]
+    var databases: [DatabaseItem] = []
     let confirm: () -> Void
     let cancel: () -> Void
 
@@ -20,9 +21,11 @@ struct ConfirmUnsavedSheet: View {
         return facts.nestedRepos.isEmpty ? .keptCommits : .nestedRepos
     }
 
-    /// The title follows what the sheet lists; a mix gets a neutral one.
+    /// The title follows what the sheet lists; a mix, and anything with databases, gets a neutral one (the databases
+    /// have their own heading).
     private var title: Text {
         let reasons = Set(items.map(Self.reason))
+        guard databases.isEmpty else { return Text("Check before deleting", bundle: .module) }
         guard reasons.count == 1, let only = reasons.first else {
             return Text("Check before deleting", bundle: .module)
         }
@@ -36,12 +39,25 @@ struct ConfirmUnsavedSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                    .accessibilityHidden(true)
-                title
-                    .font(.title3.weight(.semibold))
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                    title
+                        .font(.title3.weight(.semibold))
+                }
+                // Outside the scrolling list: long worktree details must not push this below the fold.
+                if !databases.isEmpty {
+                    Label {
+                        Text("\(databases.count) databases will be deleted permanently", bundle: .module)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle")
+                            .foregroundStyle(.orange)
+                            .accessibilityHidden(true)
+                    }
+                    .font(.callout)
+                }
             }
             .padding([.horizontal, .top], 22)
             .padding(.bottom, 14)
@@ -51,6 +67,9 @@ struct ConfirmUnsavedSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     ForEach(items) { ItemDetails(item: $0, limit: Self.shownLimit) }
+                    if !databases.isEmpty {
+                        DatabaseDetails(databases: databases)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(22)
@@ -67,7 +86,15 @@ struct ConfirmUnsavedSheet: View {
                 }
                 .keyboardShortcut(.cancelAction)
                 Button(role: .destructive, action: confirm) {
-                    Text("Delete to Trash", bundle: .module).frame(minWidth: 110)
+                    // Databases do not go to the Trash.
+                    Group {
+                        if databases.isEmpty {
+                            Text("Delete to Trash", bundle: .module)
+                        } else {
+                            Text("Delete", bundle: .module)
+                        }
+                    }
+                    .frame(minWidth: 110)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
@@ -153,5 +180,66 @@ private struct ItemDetails: View {
         Label { text } icon: { Image(systemName: symbol).accessibilityHidden(true) }
             .font(.callout)
             .foregroundStyle(.secondary)
+    }
+}
+
+/// The selected databases: name, server, size and whether a dump goes to the Trash first; then the total.
+private struct DatabaseDetails: View {
+    let databases: [DatabaseItem]
+
+    private var total: Int64 { databases.reduce(0) { $0 + $1.size } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+                Text("Databases are deleted permanently", bundle: .module)
+                    .font(.headline)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(databases) { database in
+                    row(database)
+                }
+            }
+            .padding(.leading, 2)
+            Divider()
+            HStack {
+                Spacer()
+                Text("Total \(formattedBytes(total))", bundle: .module)
+                    .font(.callout.weight(.semibold))
+                    .monospacedDigit()
+            }
+        }
+    }
+
+    private func row(_ database: DatabaseItem) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: database.name)
+                    .font(.callout.monospaced())
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                Text(verbatim: serverLabel(database))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            if database.verdict.badges.contains(.dumpFirst) {
+                BadgeCapsule(symbol: "arrow.down.doc", tone: .neutral) { Text("dump to Trash", bundle: .module) }
+            }
+            Group {
+                if database.row.size == nil {
+                    Text(verbatim: "—").foregroundStyle(.tertiary)
+                } else {
+                    Text(verbatim: formattedBytes(database.size)).foregroundStyle(.secondary)
+                }
+            }
+            .font(.callout)
+            .monospacedDigit()
+            .frame(minWidth: 56, alignment: .trailing)
+        }
     }
 }

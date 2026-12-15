@@ -11,6 +11,130 @@
         }
       }
     },
+    "%@: password required — dustpan does not guess passwords": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: нужен пароль — dustpan не подбирает пароли"
+          }
+        }
+      }
+    },
+    "%@: the server did not answer": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: сервер не ответил"
+          }
+        }
+      }
+    },
+    "%lld databases will be deleted permanently": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld database will be deleted permanently"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld databases will be deleted permanently"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld база будет удалена безвозвратно"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld базы будут удалены безвозвратно"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld баз будет удалено безвозвратно"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld базы будут удалены безвозвратно"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld databases with non-UTF-8 names are not shown": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld database with a non-UTF-8 name is not shown"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld databases with non-UTF-8 names are not shown"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld база с именем не в UTF-8 не показана"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld базы с именем не в UTF-8 не показаны"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld баз с именем не в UTF-8 не показаны"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld базы с именем не в UTF-8 не показаны"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld days ago": {
       "localizations": {
         "en": {
@@ -341,12 +465,12 @@
         }
       }
     },
-    "Changed since you confirmed — scan again": {
+    "changed since you confirmed — scan again": {
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Изменилось после подтверждения — просканируйте заново"
+            "value": "изменилось после подтверждения — просканируйте заново"
           }
         }
       }
@@ -421,12 +545,52 @@
         }
       }
     },
+    "Could not delete database %@: %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось удалить базу %@: %@"
+          }
+        }
+      }
+    },
     "Could not remove %@: %@": {
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
             "value": "Не удалось удалить %@: %@"
+          }
+        }
+      }
+    },
+    "Databases (Postgres)": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Базы (Postgres)"
+          }
+        }
+      }
+    },
+    "Databases are deleted permanently": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Базы удаляются безвозвратно"
+          }
+        }
+      }
+    },
+    "Delete": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить"
           }
         }
       }
@@ -457,6 +621,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "папки нет"
+          }
+        }
+      }
+    },
+    "Dump of %@ is in the Trash": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дамп %@ — в Корзине"
+          }
+        }
+      }
+    },
+    "dump to Trash": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "дамп в Корзину"
           }
         }
       }
@@ -603,12 +787,42 @@
         }
       }
     },
+    "it is a project or system database": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "это база проекта или системная база"
+          }
+        }
+      }
+    },
+    "it no longer exists": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "её больше нет"
+          }
+        }
+      }
+    },
     "Its commits will be kept in a git reference": {
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
             "value": "Коммиты сохранятся в отдельной ссылке git"
+          }
+        }
+      }
+    },
+    "its size is unknown (no access to it), so the space for the dump cannot be checked": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "размер неизвестен (нет доступа к базе), поэтому место под дамп не проверить"
           }
         }
       }
@@ -623,12 +837,132 @@
         }
       }
     },
+    "links could not be checked": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "связи не проверены"
+          }
+        }
+      }
+    },
+    "Links guessed from database names, checked against %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Связи угаданы по именам баз и сверены с репозиториями в %@"
+          }
+        }
+      }
+    },
+    "Links guessed from database names; no project folders found": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Связи угаданы по именам баз; папки проектов не найдены"
+          }
+        }
+      }
+    },
+    "Links not checked: can't read %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Связи не проверены: нет доступа к %@"
+          }
+        }
+      }
+    },
+    "links not checked: can't read %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "связи не проверены: нет доступа к %@"
+          }
+        }
+      }
+    },
+    "Links not checked: git could not read %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Связи не проверены: git не смог прочитать %@"
+          }
+        }
+      }
+    },
+    "links not checked: git could not read %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "связи не проверены: git не смог прочитать %@"
+          }
+        }
+      }
+    },
+    "Links not checked: git not found": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Связи не проверены: git не найден"
+          }
+        }
+      }
+    },
+    "links not checked: git not found": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "связи не проверены: git не найден"
+          }
+        }
+      }
+    },
     "locked": {
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
             "value": "заблокировано"
+          }
+        }
+      }
+    },
+    "looks like %@ / %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "похоже на %@ / %@"
+          }
+        }
+      }
+    },
+    "looks like branch %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "похоже на ветку %@"
+          }
+        }
+      }
+    },
+    "looks like: %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "похоже на: %@"
           }
         }
       }
@@ -653,6 +987,46 @@
         }
       }
     },
+    "No local Postgres servers found": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Локальных серверов Postgres не найдено"
+          }
+        }
+      }
+    },
+    "no naming convention": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "без соглашения об именах"
+          }
+        }
+      }
+    },
+    "no permission": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "нет прав"
+          }
+        }
+      }
+    },
+    "no permission to delete it": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "нет прав на удаление"
+          }
+        }
+      }
+    },
     "No worktrees found": {
       "localizations": {
         "ru": {
@@ -663,12 +1037,32 @@
         }
       }
     },
+    "not enough free space for the dump": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "не хватает места для дампа"
+          }
+        }
+      }
+    },
     "Nothing was removed": {
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
             "value": "Ничего не удалено"
+          }
+        }
+      }
+    },
+    "orphan": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "сирота"
           }
         }
       }
@@ -713,6 +1107,68 @@
         }
       }
     },
+    "pg_dump %lld or newer not found": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "pg_dump %lld or newer not found"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "pg_dump %lld or newer not found"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "не найден pg_dump %lld или новее"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "не найден pg_dump %lld или новее"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "не найден pg_dump %lld или новее"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "не найден pg_dump %lld или новее"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Postgres reported an error": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Postgres сообщил об ошибке"
+          }
+        }
+      }
+    },
     "PR closed": {
       "localizations": {
         "ru": {
@@ -749,6 +1205,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "После удаления %@ возникла проблема: %@"
+          }
+        }
+      }
+    },
+    "project database": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "база проекта"
+          }
+        }
+      }
+    },
+    "psql not found": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "psql не найден"
+          }
+        }
+      }
+    },
+    "psql not found — install Postgres.app or Homebrew postgresql": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "psql не найден — установите Postgres.app или Homebrew postgresql"
           }
         }
       }
@@ -885,6 +1371,16 @@
         }
       }
     },
+    "someone is connected to it": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "к ней подключены"
+          }
+        }
+      }
+    },
     "The branch and these commits stay in the repository": {
       "localizations": {
         "ru": {
@@ -905,6 +1401,46 @@
         }
       }
     },
+    "the dump could not be moved to the Trash; it is at %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "дамп не удалось переместить в Корзину, он лежит здесь: %@"
+          }
+        }
+      }
+    },
+    "the dump failed": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "дамп не удался"
+          }
+        }
+      }
+    },
+    "the dump failed: %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "дамп не удался: %@"
+          }
+        }
+      }
+    },
+    "the server requires a password": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "сервер требует пароль"
+          }
+        }
+      }
+    },
     "These worktrees have unsaved work": {
       "localizations": {
         "ru": {
@@ -921,6 +1457,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "сегодня"
+          }
+        }
+      }
+    },
+    "Total %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Всего %@"
           }
         }
       }

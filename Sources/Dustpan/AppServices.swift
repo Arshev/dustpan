@@ -49,6 +49,102 @@ struct LiveWorktreeCleaner: WorktreeCleaning {
     }
 }
 
+/// Finds the Postgres databases and links them to the worktrees under the roots. The app uses `LiveDatabaseScanner`;
+/// tests pass a fake.
+protocol DatabaseScanning: Sendable {
+    func scan(roots: [URL]) async -> DatabaseScanReport
+}
+
+/// Drops the chosen databases, dumping first where the rules say so. The app uses `LiveDatabaseCleaner`; tests pass a
+/// fake.
+protocol DatabaseCleaning: Sendable {
+    /// - Parameter roots: where the worktrees are read again before the first `DROP` (ruling 7).
+    func clean(_ items: [DatabaseItem], roots: [URL]) async -> DatabaseCleanupReport
+}
+
+/// Where the servers' sockets are looked for: `DUSTPAN_PG_SOCKET_DIRS` (folders separated by ":", for debugging only,
+/// like `DUSTPAN_ROOTS`), or `/tmp`, where Postgres.app and Homebrew put them.
+func postgresSocketDirectories(environment: [String: String]) -> [URL] {
+    let custom = (environment["DUSTPAN_PG_SOCKET_DIRS"] ?? "")
+        .split(separator: ":").map { URL(filePath: String($0), directoryHint: .isDirectory) }
+    return custom.isEmpty ? [URL(filePath: "/tmp", directoryHint: .isDirectory)] : custom
+}
+
+/// The real database scan: `psql` over the local sockets, git for the worktrees and branches.
+struct LiveDatabaseScanner: DatabaseScanning {
+    var socketDirectories: [URL]
+    /// Finds git for the worktrees and branches.
+    var tools = ToolLocator()
+    /// Where `psql` builds are looked for; nil: the usual places, read at each scan.
+    var postgresSearchDirectories: [URL]?
+
+    init(environment: [String: String] = ProcessInfo.processInfo.environment, tools: ToolLocator = ToolLocator()) {
+        socketDirectories = postgresSocketDirectories(environment: environment)
+        self.tools = tools
+    }
+
+    func scan(roots: [URL]) async -> DatabaseScanReport {
+        let runner = ProcessRunner()
+        let inventory = RepoInventoryReader(tools: tools, runner: runner)
+        let service = DatabaseScanService(
+            discovery: PostgresServerDiscovery(socketDirectories: socketDirectories),
+            tools: postgresTools(postgresSearchDirectories, runner: runner), runner: runner,
+            inventory: { await inventory.read(roots: roots) })
+        return await service.scan()
+    }
+}
+
+/// The real cleanup: dumps go to `~/Library/Caches/io.github.arshev.dustpan/dumps` and from there to the Trash, free
+/// space is measured at `home`.
+struct LiveDatabaseCleaner: DatabaseCleaning {
+    let home: URL
+    var socketDirectories: [URL]
+    /// Finds git for the worktrees and branches.
+    var tools = ToolLocator()
+    /// Where `psql` and `pg_dump` builds are looked for; nil: the usual places, read at each cleanup.
+    var postgresSearchDirectories: [URL]?
+
+    init(
+        home: URL, environment: [String: String] = ProcessInfo.processInfo.environment,
+        tools: ToolLocator = ToolLocator()
+    ) {
+        self.home = home
+        socketDirectories = postgresSocketDirectories(environment: environment)
+        self.tools = tools
+    }
+
+    var dumpDirectory: URL {
+        home.appending(path: "Library/Caches/io.github.arshev.dustpan/dumps", directoryHint: .isDirectory)
+    }
+
+    func clean(_ items: [DatabaseItem], roots: [URL]) async -> DatabaseCleanupReport {
+        let runner = ProcessRunner()
+        let postgres = postgresTools(postgresSearchDirectories, runner: runner)
+        guard !items.isEmpty, let psql = await postgres.psql() else {
+            // Nothing to drop, or no psql to drop with: nothing changed on the disk.
+            let free = (try? FreeSpace.available(at: home)) ?? 0
+            return DatabaseCleanupReport(
+                results: items.map { DatabaseCleanupResult(id: $0.id, name: $0.name, error: .psqlMissing) },
+                freeBefore: free, freeAfter: free, dumpsTrashedBytes: 0)
+        }
+        let client = PostgresClient(runner: runner, psql: psql.url)
+        let home = home
+        let remover = DatabaseRemover(
+            client: client, tools: postgres, dumper: PostgresDumper(runner: runner), trash: FileManagerTrash(),
+            dumpDirectory: dumpDirectory, freeSpace: { try? FreeSpace.available(at: home) }, now: { Date() })
+        let inventory = RepoInventoryReader(tools: tools, runner: runner)
+        return await DatabaseCleanupExecutor(
+            remover: remover, client: client,
+            discovery: PostgresServerDiscovery(socketDirectories: socketDirectories),
+            inventory: { await inventory.read(roots: roots) }, freeSpaceAt: home
+        ).clean(items)
+    }
+}
+
+private func postgresTools(_ searchDirectories: [URL]?, runner: ProcessRunner) -> PostgresTools {
+    PostgresTools(searchDirectories: searchDirectories ?? PostgresTools.defaultSearchDirectories(), runner: runner)
+}
+
 /// A missing lsof makes the probe fail, which the scan treats as "everything in use" (nothing preselected).
 private func usageProbe(runner: ProcessRunner, tools: ToolLocator) -> UsageProbing {
     guard let lsof = tools.find("lsof") else { return UnavailableUsageProbe() }

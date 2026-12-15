@@ -61,13 +61,15 @@ extension WorktreeRowView {
     }
 }
 
-/// A small capsule: always a symbol and a word, never color alone.
-private struct BadgeView: View {
-    let badge: WorktreeBadge
+/// A small capsule: always a symbol and a word, never color alone. Shared by both sections.
+struct BadgeCapsule<Label: View>: View {
+    let symbol: String
+    let tone: BadgeTone
+    @ViewBuilder let label: Label
 
     var body: some View {
         HStack(spacing: 3) {
-            Image(systemName: badge.symbol)
+            Image(systemName: symbol)
                 .imageScale(.small)
                 .accessibilityHidden(true)
             label
@@ -75,9 +77,17 @@ private struct BadgeView: View {
         .font(.caption)
         .padding(.horizontal, 7)
         .padding(.vertical, 2)
-        .foregroundStyle(badge.tone.foreground)
-        .background(badge.tone.background, in: Capsule())
+        .foregroundStyle(tone.foreground)
+        .background(tone.background, in: Capsule())
         .fixedSize()
+    }
+}
+
+private struct BadgeView: View {
+    let badge: WorktreeBadge
+
+    var body: some View {
+        BadgeCapsule(symbol: badge.symbol, tone: badge.tone) { label }
     }
 
     @ViewBuilder private var label: some View {
@@ -99,7 +109,7 @@ private struct BadgeView: View {
     }
 }
 
-private enum BadgeTone {
+enum BadgeTone {
     case neutral, warning, busy, absent
 
     var foreground: AnyShapeStyle {

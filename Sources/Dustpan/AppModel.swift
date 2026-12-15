@@ -14,50 +14,84 @@ enum SettingsKey {
     var phase: Phase = .idle
     var report: WorktreeScanReport?
     var selection: Set<URL> = []
+    var databaseReport: DatabaseScanReport?
+    var databaseSelection: Set<DatabaseItem.ID> = []
     var freeBytes: Int64 = 0
     /// The last cleanup; stays visible through the automatic rescan until the next manual scan.
-    var cleanupReport: CleanupReport?
-    /// Selected items that need the user's confirmation; the sheet is shown while this is not empty.
+    var cleanupSummary: CleanupSummary?
+    /// Selected worktrees that need the user's confirmation.
     var pendingConfirmation: [WorktreeItem] = []
-    /// The whole selection as it was when the sheet opened: exactly this is cleaned on confirmation.
+    /// Selected databases, as the sheet shows them: a `DROP` cannot be undone, so every one is confirmed.
+    var pendingDatabases: [DatabaseItem] = []
+    /// The whole worktree selection as it was when the sheet opened: exactly this is cleaned on confirmation.
     private var pendingChosen: [WorktreeItem] = []
     /// Items as they were when cleaned: the rescan drops the removed ones, the result still names them.
     private(set) var cleanedItems: [URL: WorktreeItem] = [:]
 
-    private let home: URL
+    /// Paths inside it are shown as `~/…`.
+    let home: URL
+    /// The project folders the last scan read the worktrees and branches from: the database card names them.
+    private(set) var scannedRoots: [URL] = []
     private let environment: [String: String]
     private let scanner: any WorktreeScanning
     private let cleaner: any WorktreeCleaning
+    private let databaseScanner: any DatabaseScanning
+    private let databaseCleaner: any DatabaseCleaning
     private let freeSpace: @MainActor () -> Int64?
 
-    /// The defaults are the real services; tests inject fakes.
+    /// The defaults are the real services; tests inject fakes. The default database services read the process
+    /// environment (`DUSTPAN_PG_SOCKET_DIRS`), not `environment`, which only sets the roots: a test that leaves them
+    /// out would look for servers in `/tmp`, where this Mac's own servers listen. Tests always pass fakes (ruling R3).
     init(
         scanner: any WorktreeScanning = LiveWorktreeScanner(),
         cleaner: any WorktreeCleaning = LiveWorktreeCleaner(home: .homeDirectory),
+        databaseScanner: any DatabaseScanning = LiveDatabaseScanner(),
+        databaseCleaner: any DatabaseCleaning = LiveDatabaseCleaner(home: .homeDirectory),
         freeSpace: @escaping @MainActor () -> Int64? = { try? FreeSpace.available(at: .homeDirectory) },
         environment: [String: String] = ProcessInfo.processInfo.environment,
         home: URL = .homeDirectory
     ) {
         self.scanner = scanner
         self.cleaner = cleaner
+        self.databaseScanner = databaseScanner
+        self.databaseCleaner = databaseCleaner
         self.freeSpace = freeSpace
         self.environment = environment
         self.home = home
         refreshFreeSpace()
     }
 
+    /// The confirmation sheet is open.
+    var isConfirming: Bool { !pendingConfirmation.isEmpty || !pendingDatabases.isEmpty }
+
+    /// Something is selected in either section.
+    var hasSelection: Bool { !selection.isEmpty || !selectedDatabases.isEmpty }
+
     private var items: [WorktreeItem] { report?.items ?? [] }
+    private var databases: [DatabaseItem] { databaseReport?.items ?? [] }
 
-    /// Sum of the selected items; an item inside another selected item is not counted twice.
-    var selectedBytes: Int64 { WorktreeSelection.totalSize(selection, items: items) }
-
-    /// Everything the rules allow to clean, whether selected or not.
-    var freeableBytes: Int64 {
-        WorktreeSelection.totalSize(Set(items.filter { $0.verdict.action != .none }.map(\.id)), items: items)
+    /// Selected databases the rules allow to drop, in the scan's order.
+    private var selectedDatabases: [DatabaseItem] {
+        databases.filter { databaseSelection.contains($0.id) && $0.verdict.selectable }
     }
 
-    /// Everything found, selectable or not.
-    var foundBytes: Int64 { WorktreeSelection.totalSize(Set(items.map(\.id)), items: items) }
+    /// Sum of the selected items of both sections; a worktree inside another selected one is not counted twice.
+    var selectedBytes: Int64 {
+        WorktreeSelection.totalSize(selection, items: items) + Self.total(selectedDatabases)
+    }
+
+    /// Everything the rules allow to clean in both sections, whether selected or not.
+    var freeableBytes: Int64 {
+        WorktreeSelection.totalSize(Set(items.filter { $0.verdict.action != .none }.map(\.id)), items: items)
+            + Self.total(databases.filter(\.verdict.selectable))
+    }
+
+    /// Everything found in both sections, selectable or not.
+    var foundBytes: Int64 { worktreeFoundBytes + databaseFoundBytes }
+    var worktreeFoundBytes: Int64 { WorktreeSelection.totalSize(Set(items.map(\.id)), items: items) }
+    var databaseFoundBytes: Int64 { Self.total(databases) }
+
+    private static func total(_ databases: [DatabaseItem]) -> Int64 { databases.reduce(0) { $0 + $1.size } }
 
     /// `DUSTPAN_ROOTS` (paths separated by ":", for debugging only) or the default project folders.
     var roots: [URL] {
@@ -68,58 +102,83 @@ enum SettingsKey {
 
     /// A manual scan: clears the last cleanup result and preselects anew.
     func scan() async {
-        guard phase != .scanning, phase != .cleaning, pendingConfirmation.isEmpty else { return }
-        cleanupReport = nil
+        guard phase != .scanning, phase != .cleaning, !isConfirming else { return }
+        cleanupSummary = nil
         await runScan(keepSelection: false)
     }
 
+    /// Both sections at once.
     private func runScan(keepSelection: Bool) async {
         phase = .scanning
-        let report = await scanner.scan(roots: roots)
+        let roots = roots
+        scannedRoots = roots
+        let scanner = scanner
+        let databaseScanner = databaseScanner
+        async let worktrees = scanner.scan(roots: roots)
+        async let databases = databaseScanner.scan(roots: roots)
+        let (report, databaseReport) = await (worktrees, databases)
         self.report = report
+        self.databaseReport = databaseReport
         selection =
             keepSelection
             ? WorktreeSelection.reconcile(selection, with: report.items)
             : WorktreeSelection.preselected(report.items)
+        let selectable = databaseReport.items.filter(\.verdict.selectable)
+        databaseSelection =
+            keepSelection
+            ? databaseSelection.intersection(selectable.map(\.id))
+            : Set(selectable.filter(\.verdict.preselected).map(\.id))
         refreshFreeSpace()
         phase = .results
     }
 
-    /// Cleans the selection, asking first when some selected item has unsaved work or is unknown to git.
+    /// Cleans the selection. Asks first when a database is selected (a `DROP` cannot be undone) or when a selected
+    /// worktree has unsaved work or is unknown to git.
     func clean() async {
-        guard phase == .results, pendingConfirmation.isEmpty else { return }
+        guard phase == .results, !isConfirming else { return }
         let chosen = items.filter { selection.contains($0.id) }
-        guard !chosen.isEmpty else { return }
+        let databases = selectedDatabases
+        guard !chosen.isEmpty || !databases.isEmpty else { return }
         let needConfirmation = chosen.filter(\.verdict.requiresConfirmation)
-        if !needConfirmation.isEmpty {
+        if !needConfirmation.isEmpty || !databases.isEmpty {
             pendingChosen = chosen
             pendingConfirmation = needConfirmation
+            pendingDatabases = databases
             return
         }
-        await perform(chosen, confirmed: [])
+        await perform(chosen, confirmed: [], databases: [])
     }
 
     /// The user agreed: the items in the sheet are confirmed, with exactly the facts the sheet showed, and the
     /// rest of the selection captured with them is cleaned too.
     func confirmClean() async {
+        guard isConfirming else { return }
         let confirmed = Set(pendingConfirmation.map(\.id))
         let chosen = pendingChosen
+        let databases = pendingDatabases
         cancelClean()
-        guard phase == .results, !confirmed.isEmpty else { return }
-        await perform(chosen, confirmed: confirmed)
+        guard phase == .results else { return }
+        await perform(chosen, confirmed: confirmed, databases: databases)
     }
 
     /// Nothing at all is removed.
     func cancelClean() {
         pendingConfirmation = []
         pendingChosen = []
+        pendingDatabases = []
     }
 
-    private func perform(_ chosen: [WorktreeItem], confirmed: Set<URL>) async {
+    /// Databases first, then worktrees (ruling 8): removing a worktree cannot make a database "more alive", and the
+    /// databases are checked again against the very state the user saw.
+    private func perform(_ chosen: [WorktreeItem], confirmed: Set<URL>, databases: [DatabaseItem]) async {
         phase = .cleaning
-        let result = await cleaner.clean(chosen, confirmed: confirmed, freeBytes: freeBytes)
+        let databaseResult = databases.isEmpty ? nil : await databaseCleaner.clean(databases, roots: roots)
+        let worktreeResult =
+            chosen.isEmpty
+            ? nil
+            : await cleaner.clean(chosen, confirmed: confirmed, freeBytes: databaseResult?.freeAfter ?? freeBytes)
         cleanedItems = Dictionary(chosen.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        cleanupReport = result
+        cleanupSummary = CleanupSummary(databases: databaseResult, worktrees: worktreeResult)
         await runScan(keepSelection: true)
     }
 
@@ -129,8 +188,51 @@ enum SettingsKey {
         selection = WorktreeSelection.toggle(id, in: selection, items: items)
     }
 
+    /// A database the rules do not allow to drop (in use, the project's own, no permission) cannot be selected.
+    func toggleDatabase(_ id: DatabaseItem.ID) {
+        guard phase != .scanning, phase != .cleaning,
+            databases.contains(where: { $0.id == id && $0.verdict.selectable })
+        else { return }
+        if databaseSelection.contains(id) {
+            databaseSelection.remove(id)
+        } else {
+            databaseSelection.insert(id)
+        }
+    }
+
     private func refreshFreeSpace() {
         if let bytes = freeSpace() { freeBytes = bytes }
+    }
+}
+
+/// One cleanup across both sections: free space is measured before the first and after the last.
+struct CleanupSummary: Equatable {
+    var databases: DatabaseCleanupReport?
+    var worktrees: CleanupReport?
+    var freeBefore: Int64
+    var freeAfter: Int64
+    var freedBytes: Int64 { max(0, freeAfter - freeBefore) }
+    /// Worktrees and dumps: they take space until the Trash is emptied.
+    var trashedBytes: Int64
+}
+
+extension CleanupSummary {
+    /// The databases are cleaned first: the free space before comes from them, the free space after from the
+    /// worktrees. A section that did not run, or could not measure, gives way to the other. The executors report
+    /// 0 before and 0 after only when neither reading worked (one working reading is used for both), so that pair
+    /// means "unknown", never "the whole disk was freed".
+    init(databases: DatabaseCleanupReport?, worktrees: CleanupReport?) {
+        func measured(_ before: Int64?, _ after: Int64?) -> (before: Int64, after: Int64)? {
+            guard let before, let after, before != 0 || after != 0 else { return nil }
+            return (before, after)
+        }
+        let first = measured(databases?.freeBefore, databases?.freeAfter)
+        let last = measured(worktrees?.freeBefore, worktrees?.freeAfter)
+        let before = first?.before ?? last?.before ?? 0
+        self.init(
+            databases: databases, worktrees: worktrees, freeBefore: before,
+            freeAfter: last?.after ?? first?.after ?? before,
+            trashedBytes: (worktrees?.trashedBytes ?? 0) + (databases?.dumpsTrashedBytes ?? 0))
     }
 }
 
