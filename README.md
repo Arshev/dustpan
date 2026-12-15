@@ -11,7 +11,10 @@ found, and removes only what you select. Nothing is uploaded anywhere.
 
 It also lists the databases of your local Postgres servers (found by their unix sockets in `/tmp`, nothing over the
 network), guesses which worktree or branch each one belongs to from its name, and drops the ones whose work is gone.
-A database without `test` in its name is dumped with `pg_dump` into the Trash first; nothing is dropped without that dump.
+A database whose name has no `test` part (`test`, `tests`, `testing` or `test2`, split at anything but ASCII letters and
+digits; `latest` does not count) is dumped with `pg_dump` into the Trash first; nothing is dropped without that dump.
+Only repositories under your project folders (`~/dev`, `~/Developer`, `~/Projects`, `~/code`, `~/src`) are read; the
+card names the ones it used.
 
 **Status:** early design, nothing to install yet.
 
