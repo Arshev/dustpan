@@ -67,8 +67,9 @@ public struct DatabaseRemover: Sendable {
     ///    longer droppable → refused;
     /// 2. `fresh` (built right before the cleanup from a fresh inventory and fresh names) must not make it a system or
     ///    project database, nor link it to an owner the confirmation did not show; a lost owner does not matter;
-    /// 3. a name without "test" is dumped with `pg_dump -Fc` (the oldest one not older than the server) into
-    ///    `dumpDirectory`, which needs as much free space as the database's size, and the dump goes to the Trash;
+    /// 3. a name without a test token (`needsDump`, ruling R15) is dumped with `pg_dump -Fc` (the oldest one not
+    ///    older than the server) into `dumpDirectory`, which needs as much free space as the database's size (an
+    ///    unknown size is refused), and the dump goes to the Trash;
     /// 4. after a dump, the database is read once more (step 1 again: the dump took time), then `DROP DATABASE`
     ///    without `FORCE`. When either fails after the dump went to the Trash, the error carries the dump.
     ///

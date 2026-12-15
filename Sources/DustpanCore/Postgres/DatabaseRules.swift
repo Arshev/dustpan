@@ -2,7 +2,7 @@ import Foundation
 
 public enum DatabaseBadge: Hashable, Sendable {
     case orphan, linked, ambiguous, projectBase, unlinked, inUse, noPermission, sizeUnknown
-    /// The name has no "test": a `pg_dump` goes to the Trash before the `DROP`.
+    /// The name has no test token (`needsDump`): a `pg_dump` goes to the Trash before the `DROP`.
     case dumpFirst
 }
 
@@ -18,9 +18,30 @@ public struct DatabaseVerdict: Equatable, Sendable {
     }
 }
 
-/// A database without "test" in its name (any case) is dumped before it is dropped.
+/// Ruling R15: a database is dumped before it is dropped unless its name, lowercased in ASCII and split at every
+/// character other than `a`-`z` and `0`-`9`, has a token `test`, `tests`, `testing`, or `test` followed only by
+/// digits (`test2`). "test" inside a word (`latest`, `contest`) or spelled with non-ASCII letters (`teſt`) does not
+/// count: when in doubt, the dump is made.
 public func needsDump(_ name: String) -> Bool {
-    name.range(of: "test", options: .caseInsensitive) == nil
+    var tokens: [String] = []
+    var current = ""
+    for scalar in name.unicodeScalars {
+        switch scalar {
+        case "a"..."z", "0"..."9": current.unicodeScalars.append(scalar)
+        case "A"..."Z": current.unicodeScalars.append(Unicode.Scalar(scalar.value + 32)!)
+        default:
+            if !current.isEmpty { tokens.append(current) }
+            current = ""
+        }
+    }
+    if !current.isEmpty { tokens.append(current) }
+    return !tokens.contains(where: isTestToken)
+}
+
+private func isTestToken(_ token: String) -> Bool {
+    if token == "tests" || token == "testing" { return true }
+    guard token.hasPrefix("test") else { return false }
+    return token.dropFirst(4).allSatisfy { ("0"..."9").contains($0) }
 }
 
 /// Badges, selectability and preselection of one database. Pure. Only an orphan is ever preselected: a `DROP` cannot

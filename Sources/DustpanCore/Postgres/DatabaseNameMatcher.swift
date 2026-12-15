@@ -25,7 +25,8 @@ public enum NameTokens {
 /// (`test2` -> `test`), and D without a separated Rails `parallelize` worker token (`-0`, `_12`). A database is
 /// linked to an owner when any contiguous window of any base joins to one of the owner's keys. The rule errs toward
 /// `linked`/`unlinked`, never toward `orphan`: an orphan needs a complete inventory, a known prefix, no link, and a
-/// digit in every base of the remainder after the longest known prefix.
+/// digit in every base of the remainder after the longest known prefix, and a run of three digits inside one piece
+/// of that remainder (rulings R8, R16).
 public struct DatabaseNameMatcher: Sendable {
     private let owners: [(owner: DatabaseOwner, keys: Set<String>)]
     /// False when the worktrees and branches could not all be read: no orphans, and no drop (ruling R12).
@@ -70,7 +71,8 @@ public struct DatabaseNameMatcher: Sendable {
                 .max(by: { $0.count < $1.count })
         else { return .unlinked }
         let remainder = Array(tokens[prefix.count...])
-        guard Self.hasDigitRun(remainder.joined(), length: 3) else { return .unlinked }
+        // Ruling R16: the run lies inside one piece; joined pieces (`oauth2-10`, `s3_12`) would fake one.
+        guard remainder.contains(where: { Self.hasDigitRun($0, length: 3) }) else { return .unlinked }
         let allWithDigit = Self.bases(remainder).allSatisfy { $0.joined().contains(where: \.isASCIIDigit) }
         return allWithDigit ? .orphan : .unlinked
     }

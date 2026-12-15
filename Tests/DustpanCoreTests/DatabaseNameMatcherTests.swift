@@ -205,6 +205,41 @@ private func status(_ m: DatabaseNameMatcher, _ name: String) -> DatabaseLinkSta
         #expect(status(shopOnly, "shop_e2e") == .unlinked)
     }
 
+    /// Ruling R16: the run of three digits lies inside one piece of the remainder, never across pieces.
+    @Test(arguments: [
+        ("shop_test_oauth2-10", DatabaseLinkStatus.unlinked),
+        ("shop_test_s3_12", .unlinked),
+        ("shop_test_ft12x", .unlinked),
+        ("shop_test_ft404", .orphan),
+        ("shop_test_ft404_12", .orphan),
+    ])
+    func digitRunInsideOnePiece(name: String, expected: DatabaseLinkStatus) {
+        let m = matcher()
+        try? #require(m.knownPrefixes.contains(["shop", "test"]))
+        #expect(status(m, name) == expected)
+    }
+
+    /// The accepted cost of ruling R16: a glued worker 10...99 on an environment name reads like a feature number
+    /// (`oauth2` + worker 10 cannot be told from `ft2` + worker 55 in `ft255`), so the name may become an orphan.
+    @Test func gluedTwoDigitWorkerOnAnEnvironmentNameIsAnAcceptedOrphan() {
+        #expect(status(matcher(), "shop_test_oauth210") == .orphan)
+    }
+
+    /// Ruling R15 together with the matcher: "latest" is no test token, so this orphan is dumped before the DROP.
+    @Test func developmentOrphanWithLatestNeedsADump() {
+        let m = matcher()
+        try? #require(m.knownPrefixes.contains(["shop", "development"]))
+        let name = "shop_development_latest_20241201"
+        let status = status(m, name)
+        #expect(status == .orphan)
+        let row = DatabaseRow(
+            oid: 1, name: name, isTemplate: false, allowsConnections: true, size: 1_000, connections: 0,
+            canDrop: true)
+        let verdict = evaluateDatabase(row, status: status)
+        #expect(verdict.badges == [.orphan, .dumpFirst])
+        #expect(verdict.preselected)
+    }
+
     @Test func ownerOrderIsConsistentWithEquality() {
         let dir = URL(filePath: "/tmp/dustpan-names/x", directoryHint: .isDirectory)
         let file = URL(filePath: "/tmp/dustpan-names/x", directoryHint: .notDirectory)

@@ -79,4 +79,21 @@ private let cases: [Case] = [
         #expect(!needsDump("shop_test"))
         #expect(!needsDump("SHOP_Test_1"))
     }
+
+    /// Ruling R15: only a whole ASCII token `test`, `tests`, `testing` or `test<digits>` spares the dump. A "test"
+    /// inside a word, or one spelled with non-ASCII letters, does not.
+    @Test(arguments: [
+        "latest", "contest", "attestation", "te\u{017F}t", "te\u{FB06}", "shop_development_latest_20241201",
+        "shop_testdata", "shop_retest", "shop_tester", "shop_test2x", "shop_ft404",
+    ])
+    func dumpUnlessATestToken(name: String) {
+        #expect(needsDump(name))
+    }
+
+    @Test(arguments: [
+        "api_test", "API_TEST2", "shop_testing", "test_db", "shop_tests", "shop.test-7", "TEST", "shop_test_x",
+    ])
+    func noDumpForATestToken(name: String) {
+        #expect(!needsDump(name))
+    }
 }
