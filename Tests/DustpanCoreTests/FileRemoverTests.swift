@@ -129,16 +129,31 @@ struct FileRemoverTests {
         let other = bench.home.path("proj/keep.log")
         try FileManager.default.linkItem(at: log, to: other)
         let item = bench.item("proj/log/x.log", action: .truncate)
-        do {
-            _ = try await bench.remover().remove(item, usage: free)
-            Issue.record("hard-linked log was truncated")
-        } catch let failure as FileFailure {
-            guard case .truncateFailed = failure else {
-                Issue.record("expected truncateFailed, got \(failure)")
-                return
-            }
-        }
+        await expectFailure(.hasOtherLinks) { try await bench.remover().remove(item, usage: free) }
         #expect(fileSize(log) == 30_000 && fileSize(other) == 30_000)
+    }
+
+    /// A folder above the log swapped for a symlink after the checks: `lstat` and a plain `O_NOFOLLOW` open both
+    /// follow the parent and agree on the foreign file, so only refusing a symlink anywhere in the path stops it.
+    @Test func truncateRefusesSymlinkedParentAtOpen() throws {
+        let bench = try RemoverBench()
+        let outside = try TempHome()
+        let target = try outside.make("logs/x.log", size: 40_000)
+        try bench.home.symlink("proj/log", to: outside.path("logs"))
+        let path = bench.home.path("proj/log/x.log").path(percentEncoded: false)
+        var seen = stat()
+        #expect(lstat(path, &seen) == 0)
+        #expect(throws: FileFailure.changed) { try FileRemover.truncateLog(at: path, checked: seen) }
+        #expect(fileSize(target) == 40_000)
+
+        // The last component swapped for a symlink is refused by the same flag.
+        let other = try outside.make("y.log", size: 20_000)
+        try bench.home.symlink("proj/z.log", to: other)
+        let link = bench.home.path("proj/z.log").path(percentEncoded: false)
+        var followed = stat()
+        #expect(stat(link, &followed) == 0)
+        #expect(throws: FileFailure.changed) { try FileRemover.truncateLog(at: link, checked: followed) }
+        #expect(fileSize(other) == 20_000)
     }
 
     @Test func truncateRefusesFolder() async throws {
@@ -267,6 +282,16 @@ struct FileRemoverTests {
                 .remove(bench.item("proj/sim/data", action: .simctlDelete(udid: "--all")), usage: free)
         }
         #expect(simctl.calls.isEmpty)
+    }
+
+    @Test func simulatorUdidMustNameItsDataFolder() async throws {
+        let bench = try RemoverBench()
+        let other = "BBBBBBBB-1111-2222-3333-444444444444"
+        try bench.home.make("proj/\(other)/data/file.bin")
+        let simctl = FakeSimctlDelete()
+        let item = bench.item("proj/\(other)/data", action: .simctlDelete(udid: udid))
+        await expectFailure(.notAllowed) { try await bench.remover(simctl: simctl).remove(item, usage: free) }
+        #expect(simctl.calls.isEmpty && exists(item.id))
     }
 
     @Test func simulatorDataReplacedBySymlinkNeverRuns() async throws {

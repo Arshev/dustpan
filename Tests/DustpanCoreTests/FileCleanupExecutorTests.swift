@@ -45,6 +45,33 @@ struct FileCleanupExecutorTests {
         #expect(usage.calls == 1)
     }
 
+    /// R5: the outer item is tried first; when it fails, the inner one runs with its own checks.
+    @Test func innerCleanedWhenOuterFails() async throws {
+        let bench = try RemoverBench()
+        try bench.home.make("proj/node_modules/.cache/x", size: 1000)
+        let open = try bench.home.make("proj/node_modules/pkg/index.js")
+        let inner = bench.item("proj/node_modules/.cache", size: 1000)
+        let outer = bench.item("proj/node_modules", size: 5000)
+        let usage = CountingUsage(UsageSnapshot(paths: [open.path(percentEncoded: false)]))
+        let report = await executor(bench, usage: usage).clean([inner, outer], alsoRemoved: [])
+        #expect(report.results.map(\.id) == [inner.id, outer.id])
+        #expect(!report.results[0].skippedAsNested && report.results[0].outcome?.trashedTo != nil)
+        #expect(report.results[1].error == .inUse)
+        #expect(bench.trash.trashedOriginals == [inner.id])
+        #expect(report.trashedBytes == 1000)
+        #expect(exists(open))
+    }
+
+    @Test func innerStillSkippedInsideRemovedTreeWhenOuterFails() async throws {
+        let bench = try RemoverBench()
+        try bench.home.make("proj/node_modules/.cache/x")
+        let report = await executor(bench).clean(
+            [bench.item("proj/node_modules/.cache"), bench.item("proj/node_modules", selectable: false)],
+            alsoRemoved: [bench.root])
+        #expect(report.results.map(\.skippedAsNested) == [true, true])
+        #expect(bench.trash.trashedOriginals.isEmpty)
+    }
+
     @Test func samePathTwiceRemovedOnce() async throws {
         let bench = try RemoverBench()
         try bench.home.make("proj/coverage/x")

@@ -39,8 +39,8 @@ public struct FileCleanupReport: Equatable, Sendable {
     }
 }
 
-/// Cleans the selected file items one by one, in the given order, against one fresh usage snapshot. A failing
-/// item does not stop the others.
+/// Cleans the selected file items one by one, outermost first, against one fresh usage snapshot. A failing item
+/// does not stop the others; results come back in the given order.
 public struct FileCleanupExecutor: Sendable {
     private let remover: FileRemover
     private let usage: any UsageSnapshotting
@@ -64,25 +64,37 @@ public struct FileCleanupExecutor: Sendable {
             return [lexical] + (canonicalURL(lexical).map { [$0] } ?? [])
         }
 
-        let insideSelected = nestedIndices(ids)
-
-        var results: [FileCleanupResult] = []
+        // R5: outermost first (fewer path components; equal paths in input order), so every selected item that
+        // contains another one has its result before the inner one is considered.
+        let order = ids.indices.sorted {
+            let (a, b) = (ids[$0].pathComponents.count, ids[$1].pathComponents.count)
+            return a != b ? a < b : $0 < $1
+        }
+        var byIndex: [Int: FileCleanupResult] = [:]
         var trashedBytes: Int64 = 0
-        for (index, item) in items.enumerated() {
-            let id = ids[index]
-            if insideSelected.contains(index) || removed.contains(where: { $0 == id || isStrictlyInside(id, $0) }) {
-                results.append(FileCleanupResult(id: item.id, title: item.title, skippedAsNested: true))
+        for index in order {
+            let item = items[index], id = ids[index]
+            // Skipped when a removed tree takes it, or a selected item holding it (or an earlier copy of the same
+            // path) was cleaned. Inside one that failed, it runs with its own checks.
+            let takenByOuter = ids.indices.contains { other in
+                other != index && byIndex[other]?.outcome != nil
+                    && (isStrictlyInside(id, ids[other]) || (other < index && ids[other] == id))
+            }
+            if takenByOuter || removed.contains(where: { $0 == id || isStrictlyInside(id, $0) }) {
+                byIndex[index] = FileCleanupResult(id: item.id, title: item.title, skippedAsNested: true)
                 continue
             }
             do {
                 let outcome = try await remover.remove(item, usage: snapshot)
                 if item.action == .trash { trashedBytes += item.size }
-                results.append(FileCleanupResult(id: item.id, title: item.title, outcome: outcome))
+                byIndex[index] = FileCleanupResult(id: item.id, title: item.title, outcome: outcome)
             } catch {
                 let failure = error as? FileFailure ?? .trashFailed(error.localizedDescription)
-                results.append(FileCleanupResult(id: item.id, title: item.title, error: failure))
+                byIndex[index] = FileCleanupResult(id: item.id, title: item.title, error: failure)
             }
         }
+        // Reported in the order given.
+        let results = items.indices.compactMap { byIndex[$0] }
 
         let after = try? FreeSpace.available(at: freeSpaceAt)
         // An unmeasured side counts as unchanged: better "0 freed" than a made-up number.

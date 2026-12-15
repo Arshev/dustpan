@@ -47,4 +47,6 @@ final class TestTrash: Trashing, @unchecked Sendable {
     }
 
     func cleanup() { try? FileManager.default.removeItem(at: folder) }
+
+    deinit { cleanup() }
 }

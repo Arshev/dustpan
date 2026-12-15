@@ -14,6 +14,8 @@ public enum FileFailure: Error, Equatable, Sendable {
     case notAllowed
     case trashFailed(String)
     case truncateFailed(String)
+    /// The log has another hard link: emptying it would empty that other name too.
+    case hasOtherLinks
     /// `simctl delete` failed: its first stderr line, nil when there is none.
     case simulatorFailed(String?)
     /// `simctl delete` reported success, yet the simulator's data folder is still there.
@@ -48,13 +50,19 @@ public struct FileRemover: Sendable {
     public func remove(_ item: FileItem, usage: UsageSnapshot) async throws -> FileOutcome {
         guard item.selectable else { throw FileFailure.notAllowed }
         if item.action == .none { throw FileFailure.notAllowed }
-        if case .simctlDelete(let udid) = item.action, !isValidSimulatorUdid(udid) { throw FileFailure.notAllowed }
-
         let id = normalizedPath(item.id.path(percentEncoded: false))
+        // simctl's data path is `<Devices>/<UDID>/data`: the udid must name this very folder's parent, so a delete
+        // can only ever remove the device whose data is checked here.
+        if case .simctlDelete(let udid) = item.action,
+            !isValidSimulatorUdid(udid) || id.deletingLastPathComponent().lastPathComponent != udid
+        {
+            throw FileFailure.notAllowed
+        }
         let info = try lstatOrFail(id)
         guard Self.typeMatches(info.st_mode, item.action) else { throw FileFailure.changed }
         // `id` was built lexically from canonical parts: any symlink on the way (or `..`) makes realpath differ.
-        guard let real = canonicalURL(id) else { throw FileFailure.gone }
+        // lstat just succeeded: a realpath failure now means the path changed under us, not that it is gone.
+        guard let real = canonicalURL(id) else { throw FileFailure.changed }
         guard real == id else { throw FileFailure.changed }
         guard isStrictlyInside(id, normalizedPath(item.allowedRoot.path(percentEncoded: false))) else {
             throw FileFailure.outsideRoot
@@ -63,13 +71,15 @@ public struct FileRemover: Sendable {
 
         switch item.action {
         case .trash:
+            // `FileManager.trashItem` resolves the folders above the item, so a parent swapped for a symlink after
+            // the checks above could redirect it. Accepted: the Trash is reversible, unlike truncate and simctl.
             do {
                 return FileOutcome(trashedTo: try trash.trash(id))
             } catch {
                 throw FileFailure.trashFailed(error.localizedDescription)
             }
         case .truncate:
-            return FileOutcome(freedByTruncate: try truncate(id, checked: info))
+            return FileOutcome(freedByTruncate: try Self.truncateLog(at: id.path(percentEncoded: false), checked: info))
         case .simctlDelete(let udid):
             try await deleteSimulator(udid, dataPath: id)
             return FileOutcome()
@@ -90,13 +100,13 @@ public struct FileRemover: Sendable {
         }
     }
 
-    /// Empties the log in place. Opened without following a symlink and without blocking (a FIFO swapped in), then
-    /// the open descriptor must be the very regular file `checked` describes (the `lstat` taken before the realpath
-    /// check, so a folder above swapped for a symlink since then is caught too), with no other hard link:
-    /// truncating a file another name points to would empty that one too. Returns the size before.
-    private func truncate(_ id: URL, checked before: stat) throws -> Int64 {
-        let path = id.path(percentEncoded: false)
-        let fd = open(path, O_WRONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    /// Empties the log in place. Opened with no symlink allowed anywhere in the path, the last component included
+    /// (`O_NOFOLLOW_ANY`: a folder above swapped for a symlink after the checks gives ELOOP; combining it with
+    /// `O_NOFOLLOW` is EINVAL) and without blocking (a FIFO swapped in). The open descriptor must then be the very
+    /// regular file `checked` describes, with no other hard link: truncating a file another name points to would
+    /// empty that one too. Returns the size before.
+    static func truncateLog(at path: String, checked before: stat) throws -> Int64 {
+        let fd = open(path, O_WRONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else {
             let code = errno
             if code == ELOOP { throw FileFailure.changed }
@@ -108,7 +118,9 @@ public struct FileRemover: Sendable {
         guard fstat(fd, &opened) == 0 else { throw FileFailure.truncateFailed(String(cString: strerror(errno))) }
         guard opened.st_mode & S_IFMT == S_IFREG, opened.st_dev == before.st_dev, opened.st_ino == before.st_ino
         else { throw FileFailure.changed }
-        guard opened.st_nlink == 1 else { throw FileFailure.truncateFailed("the file has other hard links") }
+        guard opened.st_nlink == 1 else { throw FileFailure.hasOtherLinks }
+        // A hard link created between this fstat and ftruncate cannot be prevented: there is no atomic
+        // "truncate if the link count is 1". The window is a few instructions long.
         guard ftruncate(fd, 0) == 0 else { throw FileFailure.truncateFailed(String(cString: strerror(errno))) }
         return Int64(opened.st_size)
     }
