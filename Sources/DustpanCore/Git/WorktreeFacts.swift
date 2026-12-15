@@ -53,7 +53,7 @@ extension GitClient {
         async let upstream = upstreamFacts(
             path, entry: entry, baseRef: baseRef, localBaseBranch: localBaseBranch, isOnBaseBranch: onBase)
         async let unpushed = unpushedCommits(path, localBaseBranch: localBaseBranch)
-        async let activity = lastActivity(path)
+        async let activity = lastActivity(worktree: entry.path)
         async let reachable = detachedReachable(path, entry: entry)
 
         facts.dirtyFiles = try await dirty
@@ -217,7 +217,9 @@ extension GitClient {
         return true
     }
 
-    private func lastActivity(_ path: String) async throws -> Date {
+    /// The latest of: the HEAD commit date, the mtime of `index`, and the mtime of the HEAD reflog.
+    public func lastActivity(worktree: URL) async throws -> Date {
+        let path = worktree.path(percentEncoded: false)
         var latest = Date.distantPast
         if try await hasCommits(path) {
             let result = try await runChecked(

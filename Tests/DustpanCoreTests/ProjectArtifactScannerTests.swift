@@ -1,0 +1,176 @@
+import Foundation
+import Testing
+
+@testable import DustpanCore
+
+struct ProjectArtifactScannerTests {
+    private let old = Date().addingTimeInterval(-30 * 86400)
+
+    private func scanner(_ fixture: GitFixture, bigLogBytes: Int64 = 1_048_576) -> ProjectArtifactScanner {
+        ProjectArtifactScanner(
+            tools: ToolLocator(), runner: ProcessRunner(), staleAfterDays: 14, bigLogBytes: bigLogBytes,
+            now: { Date() })
+    }
+
+    private func scan(
+        _ fixture: GitFixture, usage: UsageSnapshot = UsageSnapshot(paths: [])
+    ) async -> (items: [FileItem], skipped: [URL], gitMissing: Bool) {
+        await scanner(fixture).scan(roots: [fixture.root], usage: usage)
+    }
+
+    private func write(_ dir: URL, _ relative: String, bytes: Int = 4096) throws {
+        let file = dir.appending(path: relative, directoryHint: .notDirectory)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(repeating: 0x41, count: bytes).write(to: file)
+    }
+
+    /// Commits `.gitignore` with an old date and moves the index and reflog times back: an idle checkout.
+    private func commitIgnore(_ fixture: GitFixture, in dir: URL, _ lines: [String], date: Date? = nil) throws {
+        try (lines.joined(separator: "\n") + "\n").write(
+            to: dir.appending(path: ".gitignore", directoryHint: .notDirectory), atomically: true, encoding: .utf8)
+        try fixture.commit(in: dir, file: ".gitignore", message: "ignore", date: date ?? old)
+        guard date == nil else { return }
+        try age(fixture, dir)
+    }
+
+    private func age(_ fixture: GitFixture, _ dir: URL) throws {
+        let gitDir = URL(filePath: try fixture.git(["rev-parse", "--absolute-git-dir"], in: dir), directoryHint: .isDirectory)
+        for name in ["index", "logs/HEAD"] {
+            try FileManager.default.setAttributes(
+                [.modificationDate: old],
+                ofItemAtPath: gitDir.appending(path: name, directoryHint: .notDirectory).path(percentEncoded: false))
+        }
+    }
+
+    private func item(_ items: [FileItem], _ title: String) -> FileItem? { items.first { $0.title == title } }
+
+    @Test func idleCheckoutOffersIgnoredArtifacts() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let repo = fixture.repo
+        try commitIgnore(fixture, in: repo, ["node_modules/", "coverage/", "target/", "log/*.log"])
+        try write(repo, "package.json")
+        try write(repo, "node_modules/pkg/index.js")
+        try write(repo, "coverage/lcov.info")
+        try write(repo, "Cargo.toml")
+        try write(repo, "target/debug/app")
+        try write(repo, "log/test.log", bytes: 2 * 1_048_576)
+        try write(repo, "log/small.log", bytes: 100 * 1024)
+
+        let result = await scan(fixture)
+        #expect(!result.gitMissing)
+        let deps = try #require(item(result.items, "repo / node_modules"))
+        #expect(deps.group == .projectDependencies && deps.action == .trash && deps.preselected && deps.selectable)
+        #expect(deps.id == repo.appending(path: "node_modules") && deps.allowedRoot == repo && deps.size > 0)
+        #expect(try #require(item(result.items, "repo / target")).group == .projectDependencies)
+        #expect(try #require(item(result.items, "repo / coverage")).group == .projectJunk)
+        let log = try #require(item(result.items, "repo / log/test.log"))
+        #expect(log.group == .projectLogs && log.action == .truncate && log.badges == [.truncates] && log.preselected)
+        #expect(log.size >= 2 * 1_048_576)
+        #expect(item(result.items, "repo / log/small.log") == nil)
+        #expect(result.items.count == 4)
+    }
+
+    @Test func trackedFolderIsNotOffered() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let repo = fixture.repo
+        try fixture.commit(in: repo, file: "coverage/index.html", message: "tracked report", date: old)
+        try commitIgnore(fixture, in: repo, ["node_modules/", "coverage/"])
+        try write(repo, "package.json")
+        try write(repo, "node_modules/pkg/index.js")
+
+        let result = await scan(fixture)
+        #expect(item(result.items, "repo / node_modules") != nil)  // the scan works
+        #expect(item(result.items, "repo / coverage") == nil)
+    }
+
+    @Test func targetNeedsManifest() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let repo = fixture.repo
+        try commitIgnore(fixture, in: repo, ["target/", "node_modules/"])
+        try write(repo, "target/out.bin")
+        try write(repo, "node_modules/pkg/index.js")  // no package.json either
+        #expect(await scan(fixture).items.isEmpty)
+        try write(repo, "pom.xml")
+        #expect(item(await scan(fixture).items, "repo / target") != nil)
+    }
+
+    @Test func activeCheckoutOffersNothing() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let repo = fixture.repo
+        try commitIgnore(fixture, in: repo, ["node_modules/"], date: Date())
+        try write(repo, "package.json")
+        try write(repo, "node_modules/pkg/index.js")
+        let result = await scan(fixture)
+        #expect(result.items.isEmpty && result.skipped.isEmpty)
+    }
+
+    @Test func checkoutInUseOffersNothing() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let repo = fixture.repo
+        try commitIgnore(fixture, in: repo, ["node_modules/"])
+        try write(repo, "package.json")
+        try write(repo, "node_modules/pkg/index.js")
+        #expect(item(await scan(fixture).items, "repo / node_modules") != nil)
+
+        let busy = UsageSnapshot(paths: [repo.appending(path: "src").path(percentEncoded: false)])
+        #expect(await scan(fixture, usage: busy).items.isEmpty)
+        #expect(await scan(fixture, usage: .everythingInUse).items.isEmpty)
+    }
+
+    @Test func symlinkedNodeModulesSkipped() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let repo = fixture.repo
+        try commitIgnore(fixture, in: repo, ["node_modules/"])
+        let linked = try fixture.addWorktree(branch: "feature-x")
+        try age(fixture, linked)
+        try write(repo, "package.json")
+        try write(repo, "node_modules/pkg/index.js")
+        try write(linked, "package.json")
+        try FileManager.default.createSymbolicLink(
+            at: linked.appending(path: "node_modules"), withDestinationURL: repo.appending(path: "node_modules"))
+
+        let result = await scan(fixture)
+        #expect(result.items.count == 1)
+        #expect(result.items.first?.id == repo.appending(path: "node_modules"))
+    }
+
+    @Test func cacheInsideOfferedNodeModulesNotSeparate() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let repo = fixture.repo
+        try commitIgnore(fixture, in: repo, ["node_modules/"])
+        try write(repo, "package.json")
+        try write(repo, "node_modules/.cache/babel/a.json")
+        try write(repo, "node_modules/pkg/index.js")
+        var result = await scan(fixture)
+        #expect(result.items.map(\.title) == ["repo / node_modules"])
+
+        // Without a package.json the folder is not offered, but its cache still is.
+        try FileManager.default.removeItem(at: repo.appending(path: "package.json"))
+        result = await scan(fixture)
+        let cache = try #require(result.items.first)
+        #expect(result.items.count == 1 && cache.title == "repo / node_modules/.cache" && cache.group == .projectJunk)
+    }
+
+    @Test func nestedFoldersAndNestedRepositories() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let repo = fixture.repo
+        try commitIgnore(fixture, in: repo, ["node_modules/", "tmp/cache/", "test-results/"])
+        try write(repo, "web/package.json")
+        try write(repo, "web/node_modules/a/b.js")
+        try write(repo, "tmp/cache/x")
+        try write(repo, "web/test-results/r.xml")
+        try write(repo, "inner/.git/HEAD")  // another repository: left to its own scan
+        try write(repo, "inner/package.json")
+        try write(repo, "inner/node_modules/c.js")
+        let titles = Set(await scan(fixture).items.map(\.title))
+        #expect(titles == ["repo / web/node_modules", "repo / tmp/cache", "repo / web/test-results"])
+    }
+}
