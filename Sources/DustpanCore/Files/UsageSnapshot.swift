@@ -24,18 +24,37 @@ public struct UsageSnapshot: Sendable, Equatable {
     /// "in use" (a folder `/x/My` next to a used `/x/My Cache`) for never missing a path with spaces.
     public func isInUse(_ url: URL) -> Bool {
         if probeFailed { return true }
-        let root = (canonicalURL(url) ?? normalizedPath(url.path(percentEncoded: false))).path(percentEncoded: false)
-        let prefix = root.hasSuffix("/") ? root : root + "/"
-        if paths.contains(where: { $0 == root || $0.hasPrefix(prefix) }) { return true }
-        return argumentLines.contains { line in lineMentions(line, root: root) }
+        let given = normalizedPath(url.path(percentEncoded: false)).path(percentEncoded: false)
+        let canonical = canonicalURL(url)?.path(percentEncoded: false) ?? given
+        let prefix = canonical.hasSuffix("/") ? canonical : canonical + "/"
+        if paths.contains(where: { $0 == canonical || $0.hasPrefix(prefix) }) { return true }
+        // Raw lines are not canonicalized, so a symlinked prefix (/tmp vs /private/tmp) needs both spellings.
+        var roots: Set<String> = [canonical, given]
+        for root in roots { roots.formUnion(Self.systemAliases(of: root)) }
+        return argumentLines.contains { line in roots.contains { lineMentions(line, root: $0) } }
+    }
+
+    /// Characters that may follow a path inside an argument line: separators of path lists (`:`, `,`, `;`), option
+    /// values (`=`), quotes, a space (a path with spaces is not tokenized) and "/".
+    private static let boundaries: Set<Character> = ["/", " ", ":", ",", "\"", "'", ";", "="]
+
+    /// The macOS root symlinks (`/tmp` -> `/private/tmp`, also `/var`, `/etc`) spelled the other way round, so a
+    /// line written with either spelling matches a target written with either.
+    private static func systemAliases(of path: String) -> [String] {
+        var result: [String] = []
+        for name in ["tmp", "var", "etc"] {
+            let short = "/" + name, long = "/private/" + name
+            if path == short || path.hasPrefix(short + "/") { result.append(long + path.dropFirst(short.count)) }
+            if path == long || path.hasPrefix(long + "/") { result.append(short + path.dropFirst(long.count)) }
+        }
+        return result
     }
 
     private func lineMentions(_ line: String, root: String) -> Bool {
         var searchRange = line.startIndex..<line.endIndex
         while let found = line.range(of: root, options: .literal, range: searchRange) {
             if found.upperBound == line.endIndex { return true }
-            let next = line[found.upperBound]
-            if next == "/" || next == " " || root.hasSuffix("/") { return true }
+            if root.hasSuffix("/") || Self.boundaries.contains(line[found.upperBound]) { return true }
             searchRange = found.upperBound..<line.endIndex
         }
         return false
@@ -62,7 +81,7 @@ public struct InUseProbe: UsageSnapshotting {
         self.timeout = timeout
     }
 
-    /// A missing tool, a non-zero exit without output, an error or a timeout give `everythingInUse`.
+    /// A missing tool, empty output, an error or a timeout give `everythingInUse`.
     public func snapshot() async -> UsageSnapshot {
         guard let lsof, let ps else { return .everythingInUse }
         let runner = runner
@@ -72,9 +91,8 @@ public struct InUseProbe: UsageSnapshotting {
                 async let psResult = runner.run(ps, ["-axww", "-o", "args="])
                 let (lsofOut, psOut) = try await (lsofResult, psResult)
                 // lsof exits 1 when some processes are inaccessible, yet its output is still valid.
-                guard !(lsofOut.status != 0 && lsofOut.stdout.isEmpty),
-                    !(psOut.status != 0 && psOut.stdout.isEmpty)
-                else { return .everythingInUse }
+                // Both tools always list at least themselves: empty output means the probe did not work.
+                guard !lsofOut.stdout.isEmpty, !psOut.stdout.isEmpty else { return .everythingInUse }
                 let lines = String(decoding: psOut.stdout, as: UTF8.self)
                     .split(whereSeparator: \.isNewline).map(String.init)
                 return UsageSnapshot(

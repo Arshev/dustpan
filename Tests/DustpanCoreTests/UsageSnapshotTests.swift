@@ -57,6 +57,34 @@ struct UsageSnapshotTests {
         #expect(!snapshot.isInUse(URL(filePath: "/tmp/x/app.lo")))
     }
 
+    @Test func argumentLineThroughSymlinkedPrefix() throws {
+        let name = "dustpan-sym-\(UUID().uuidString)"
+        let dir = URL(filePath: "/tmp/\(name)/My Cache", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: URL(filePath: "/tmp/\(name)")) }
+        let viaTmp = UsageSnapshot(paths: [], argumentLines: ["node /tmp/\(name)/My Cache/a.js"])
+        #expect(viaTmp.isInUse(URL(filePath: "/private/tmp/\(name)/My Cache")))
+        let viaPrivate = UsageSnapshot(paths: [], argumentLines: ["node /private/tmp/\(name)/My Cache/a.js"])
+        #expect(viaPrivate.isInUse(URL(filePath: "/tmp/\(name)/My Cache")))
+    }
+
+    @Test func argumentLineSeparatorsAfterPath() {
+        let snapshot = UsageSnapshot(
+            paths: [], argumentLines: ["node --require=/x/a.js:/x/b.js", "run \"/y/c\"", "p /z/d,/z/e;"])
+        for path in ["/x/a.js", "/x/b.js", "/y/c", "/z/d", "/z/e"] {
+            #expect(snapshot.isInUse(URL(filePath: path)), "\(path)")
+        }
+        #expect(!snapshot.isInUse(URL(filePath: "/x/a")))
+    }
+
+    @Test func exitZeroWithEmptyOutputMeansEverythingInUse() async {
+        let lsof = URL(filePath: "/usr/sbin/lsof"), ps = URL(filePath: "/bin/ps")
+        let emptyLsof = InUseProbe(runner: NamedRunner(lsof: .empty, ps: .result(ok("x"))), lsof: lsof, ps: ps)
+        #expect(await emptyLsof.snapshot().probeFailed)
+        let emptyPs = InUseProbe(runner: NamedRunner(lsof: .result(ok("fcwd\0n/q\0")), ps: .empty), lsof: lsof, ps: ps)
+        #expect(await emptyPs.snapshot().probeFailed)
+    }
+
     @Test func failedProbeMeansEverythingInUse() async {
         let probe = InUseProbe(runner: NamedRunner(lsof: .empty, ps: .empty), lsof: nil, ps: URL(filePath: "/bin/ps"))
         let snapshot = await probe.snapshot()
