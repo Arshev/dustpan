@@ -47,10 +47,10 @@ struct RemoverBench {
 
     func item(
         _ relative: String, action: FileAction = .trash, size: Int64 = 4096, root: URL? = nil,
-        selectable: Bool = true
+        selectable: Bool = true, group: FileGroup = .projectJunk
     ) -> FileItem {
         FileItem(
-            id: home.path(relative), group: .projectJunk, title: relative, size: size, action: action,
+            id: home.path(relative), group: group, title: relative, size: size, action: action,
             allowedRoot: root ?? self.root, selectable: selectable, preselected: selectable)
     }
 }
@@ -156,6 +156,61 @@ struct FileRemoverTests {
         #expect(fileSize(other) == 20_000)
     }
 
+    /// The open file must be the very file the check saw: a file put in its place under the same name is refused.
+    @Test func truncateRefusesAnotherFileUnderTheSameName() throws {
+        let bench = try RemoverBench()
+        let log = try bench.home.make("proj/log/x.log", size: 30_000)
+        let path = log.path(percentEncoded: false)
+        var checked = stat()
+        #expect(lstat(path, &checked) == 0)
+        // Replaced after the check: same path, another inode.
+        let keep = try bench.home.make("proj/log/keep.log", size: 25_000)
+        try FileManager.default.removeItem(at: log)
+        #expect(rename(keep.path(percentEncoded: false), path) == 0)
+        var now = stat()
+        #expect(lstat(path, &now) == 0 && now.st_ino != checked.st_ino)
+        #expect(throws: FileFailure.changed) { try FileRemover.truncateLog(at: path, checked: checked) }
+        #expect(fileSize(log) == 25_000)
+
+        // The same file passes.
+        #expect(try FileRemover.truncateLog(at: path, checked: now) == 25_000)
+        #expect(fileSize(log) == 0)
+    }
+
+    /// The Trash takes regular files and folders only: never a FIFO or a socket.
+    @Test func trashRefusesFifoAndSocket() async throws {
+        let bench = try RemoverBench()
+        try bench.home.folder("proj")
+        let fifo = bench.home.path("proj/pipe")
+        #expect(mkfifo(fifo.path(percentEncoded: false), 0o600) == 0)
+        await expectFailure(.changed) { try await bench.remover().remove(bench.item("proj/pipe"), usage: free) }
+        #expect(exists(fifo))
+
+        // A socket path must fit in sun_path (104 bytes): a short folder of its own.
+        var template = Array("/private/tmp/dustpan-sock-XXXXXX".utf8CString)
+        let folder = try #require(template.withUnsafeMutableBufferPointer { mkdtemp($0.baseAddress!) }.map { String(cString: $0) })
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let socketPath = folder + "/s"
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        #expect(fd >= 0)
+        defer { close(fd) }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { buffer in
+            for (index, byte) in socketPath.utf8.enumerated() { buffer[index] = byte }
+        }
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        #expect(bound == 0)
+        let item = FileItem(
+            id: URL(filePath: socketPath), group: .projectJunk, title: "s", size: 1, action: .trash,
+            allowedRoot: URL(filePath: folder, directoryHint: .isDirectory), selectable: true, preselected: true)
+        await expectFailure(.changed) { try await bench.remover().remove(item, usage: free) }
+        #expect(exists(item.id))
+        #expect(bench.trash.trashedOriginals.isEmpty)
+    }
+
     @Test func truncateRefusesFolder() async throws {
         let bench = try RemoverBench()
         try bench.home.make("proj/log/x.log/inner", size: 100)
@@ -206,6 +261,30 @@ struct FileRemoverTests {
         await expectFailure(.inUse) { try await bench.remover().remove(item, usage: usage) }
         await expectFailure(.inUse) { try await bench.remover().remove(item, usage: .everythingInUse) }
         #expect(exists(open))
+    }
+
+    /// R8: a project item is refused while a program uses its checkout, even outside the item itself.
+    @Test func projectItemRefusedWhenItsCheckoutIsInUse() async throws {
+        let bench = try RemoverBench()
+        try bench.home.make("proj/node_modules/pkg/index.js")
+        try bench.home.make("proj/coverage/lcov.info")
+        try bench.home.make("proj/log/development.log", size: 50_000)
+        let source = try bench.home.make("proj/src/main.rb")
+        let usage = UsageSnapshot(paths: [source.path(percentEncoded: false)])
+        for (relative, group, action) in [
+            ("proj/node_modules", FileGroup.projectDependencies, FileAction.trash),
+            ("proj/coverage", .projectJunk, .trash), ("proj/log/development.log", .projectLogs, .truncate),
+        ] {
+            let item = bench.item(relative, action: action, group: group)
+            await expectFailure(.inUse) { try await bench.remover().remove(item, usage: usage) }
+        }
+        #expect(bench.trash.trashedOriginals.isEmpty)
+        #expect(fileSize(bench.home.path("proj/log/development.log")) == 50_000)
+
+        // Other groups check the item only: a used sibling does not block a cache.
+        let cache = bench.item("proj/coverage", group: .appCaches)
+        _ = try await bench.remover().remove(cache, usage: usage)
+        #expect(bench.trash.trashedOriginals == [cache.id])
     }
 
     @Test func goneIsReported() async throws {

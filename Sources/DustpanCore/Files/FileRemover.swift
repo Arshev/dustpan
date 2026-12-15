@@ -36,7 +36,7 @@ public struct FileOutcome: Equatable, Sendable {
 
 /// Cleans one file item after checking, right before acting, that it is still exactly what the scan showed: it
 /// exists, it is not a symlink and has no symlink above it (`realpath` equals the path), it lies strictly inside its
-/// allowed root, and no running program uses it.
+/// allowed root, and no running program uses it (for a project item: nor its checkout).
 public struct FileRemover: Sendable {
     private let trash: Trashing
     private let simulators: SimulatorClient
@@ -68,6 +68,8 @@ public struct FileRemover: Sendable {
             throw FileFailure.outsideRoot
         }
         if usage.isInUse(id) { throw FileFailure.inUse }
+        // R8: a project item belongs to a checkout that must still be idle, as at the scan.
+        if Self.checksCheckout(item.group), usage.isInUse(item.allowedRoot) { throw FileFailure.inUse }
 
         switch item.action {
         case .trash:
@@ -85,6 +87,14 @@ public struct FileRemover: Sendable {
             return FileOutcome()
         case .none:
             throw FileFailure.notAllowed
+        }
+    }
+
+    /// Items of a project checkout; their allowed root is that checkout.
+    private static func checksCheckout(_ group: FileGroup) -> Bool {
+        switch group {
+        case .projectDependencies, .projectJunk, .projectLogs: true
+        default: false
         }
     }
 

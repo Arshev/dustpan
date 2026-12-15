@@ -50,8 +50,9 @@ struct FileCleanupExecutorTests {
         let bench = try RemoverBench()
         try bench.home.make("proj/node_modules/.cache/x", size: 1000)
         let open = try bench.home.make("proj/node_modules/pkg/index.js")
-        let inner = bench.item("proj/node_modules/.cache", size: 1000)
-        let outer = bench.item("proj/node_modules", size: 5000)
+        // Not a project group: R8 would refuse every item of a checkout in use, the inner one too.
+        let inner = bench.item("proj/node_modules/.cache", size: 1000, group: .packageCaches)
+        let outer = bench.item("proj/node_modules", size: 5000, group: .packageCaches)
         let usage = CountingUsage(UsageSnapshot(paths: [open.path(percentEncoded: false)]))
         let report = await executor(bench, usage: usage).clean([inner, outer], alsoRemoved: [])
         #expect(report.results.map(\.id) == [inner.id, outer.id])
@@ -112,7 +113,8 @@ struct FileCleanupExecutorTests {
         try bench.home.make("proj/c/x")
         let used = try bench.home.make("proj/d/open.txt")
         let usage = CountingUsage(UsageSnapshot(paths: [used.path(percentEncoded: false)]))
-        let items = [bench.item("proj/a"), bench.item("proj/b-gone"), bench.item("proj/d"), bench.item("proj/c")]
+        // Not a project group: R8 would refuse every item of a checkout in use.
+        let items = ["proj/a", "proj/b-gone", "proj/d", "proj/c"].map { bench.item($0, group: .packageCaches) }
         let report = await executor(bench, usage: usage).clean(items, alsoRemoved: [])
         #expect(report.results.map(\.id) == items.map(\.id))
         #expect(report.results.map(\.error) == [nil, .gone, .inUse, nil])
