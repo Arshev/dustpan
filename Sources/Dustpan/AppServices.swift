@@ -159,3 +159,66 @@ private struct UnavailableUsageProbe: UsageProbing {
     struct Missing: Error {}
     func pathsInUse() async throws -> Set<String> { throw Missing() }
 }
+
+/// Finds the Junk and Development items. The app uses `LiveFileScanner`; tests pass a fake.
+protocol FileScanning: Sendable {
+    func scan(roots: [URL]) async -> FileScanReport
+}
+
+/// Cleans the chosen file items. The app uses `LiveFileCleaner`; tests pass a fake.
+protocol FileCleaning: Sendable {
+    /// - Parameter alsoRemoved: worktrees the same cleanup moves to the Trash whole: items inside them are skipped.
+    func clean(_ items: [FileItem], alsoRemoved: [URL]) async -> FileCleanupReport
+}
+
+/// The real file scan: the home folder's caches, logs and installers, the artifacts of idle checkouts under the
+/// roots and the unavailable simulators, all judged by one lsof and ps snapshot. The idle threshold is the
+/// worktrees' setting, read when the scan starts.
+struct LiveFileScanner: FileScanning {
+    var home: URL = .homeDirectory
+    var tools = ToolLocator()
+
+    func scan(roots: [URL]) async -> FileScanReport {
+        let runner = ProcessRunner()
+        let now: @Sendable () -> Date = { Date() }
+        let service = FileScanService(
+            home: home, usage: inUseProbe(runner: runner, tools: tools),
+            homeScanner: HomeScanner(home: home, now: now),
+            projects: ProjectArtifactScanner(
+                tools: tools, runner: runner, staleAfterDays: currentPolicy().staleAfterDays, now: now),
+            simulators: SimulatorScanner(
+                client: SimulatorClient(runner: runner, xcrun: tools.find("xcrun")),
+                devicesRoot: simulatorDevicesRoot(home: home)))
+        return await service.scan(roots: roots)
+    }
+}
+
+/// The real file cleanup: the Trash, `truncate` and `simctl delete`, each after a fresh lsof and ps snapshot; free
+/// space is measured at `home`.
+struct LiveFileCleaner: FileCleaning {
+    let home: URL
+    var tools = ToolLocator()
+
+    func clean(_ items: [FileItem], alsoRemoved: [URL]) async -> FileCleanupReport {
+        let runner = ProcessRunner()
+        let remover = FileRemover(
+            trash: FileManagerTrash(), simulators: SimulatorClient(runner: runner, xcrun: tools.find("xcrun")))
+        return await FileCleanupExecutor(
+            remover: remover, usage: inUseProbe(runner: runner, tools: tools), freeSpaceAt: home
+        ).clean(items, alsoRemoved: alsoRemoved)
+    }
+}
+
+/// Where Xcode keeps the simulator devices of the user whose home this is.
+func simulatorDevicesRoot(home: URL) -> URL {
+    home.appending(path: "Library/Developer/CoreSimulator/Devices", directoryHint: .isDirectory)
+}
+
+/// A missing lsof or ps makes the snapshot "everything in use": nothing is preselected or cleaned.
+private func inUseProbe(runner: ProcessRunner, tools: ToolLocator) -> InUseProbe {
+    InUseProbe(runner: runner, lsof: tools.find("lsof"), ps: tools.find("ps"))
+}
+
+/// System Settings, Privacy & Security, Full Disk Access.
+let fullDiskAccessSettingsURL = URL(
+    string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!

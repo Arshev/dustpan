@@ -152,3 +152,54 @@ actor Hold {
         return readings.count > 1 ? readings.removeFirst() : readings[0]
     }
 }
+
+/// Answers each file scan with the next queued report (the last one repeats). Can hold a scan until released.
+actor FakeFileScanner: FileScanning {
+    private var reports: [FileScanReport]
+    private(set) var calls: [[URL]] = []
+    private let hold = Hold()
+
+    init(_ reports: FileScanReport...) { self.reports = reports.isEmpty ? [FileScanReport()] : reports }
+
+    var callCount: Int { calls.count }
+
+    func holdNextScan() async { await hold.arm() }
+    func waitUntilHeld() async { await hold.waitUntilHeld() }
+    func release() async { await hold.release() }
+    func enqueue(_ report: FileScanReport) { reports.append(report) }
+
+    func scan(roots: [URL]) async -> FileScanReport {
+        calls.append(roots)
+        await hold.passOrWait()
+        return reports.count > 1 ? reports.removeFirst() : reports[0]
+    }
+}
+
+/// Records what the model asked to clean and answers with `answer` (every item cleaned by default).
+actor FakeFileCleaner: FileCleaning {
+    struct Call: Equatable {
+        var items: [FileItem]
+        var alsoRemoved: [URL]
+    }
+
+    private(set) var calls: [Call] = []
+    private let answer: (@Sendable ([FileItem]) -> FileCleanupReport)?
+    private let journal: CallJournal?
+    private let hold = Hold()
+
+    init(answer: (@Sendable ([FileItem]) -> FileCleanupReport)? = nil, journal: CallJournal? = nil) {
+        self.answer = answer
+        self.journal = journal
+    }
+
+    func holdNextClean() async { await hold.arm() }
+    func waitUntilHeld() async { await hold.waitUntilHeld() }
+    func release() async { await hold.release() }
+
+    func clean(_ items: [FileItem], alsoRemoved: [URL]) async -> FileCleanupReport {
+        calls.append(Call(items: items, alsoRemoved: alsoRemoved))
+        await journal?.record("files")
+        await hold.passOrWait()
+        return answer?(items) ?? FileFixture.cleanedAll(items)
+    }
+}
