@@ -223,4 +223,71 @@ struct ProjectArtifactScannerTests {
         try fixture.git(["init", "-q", "coverage"], in: repo)
         #expect(await scan(fixture).items.map(\.title) == ["repo / test-results"])
     }
+
+    /// Makes a folder `onDisk` and force-adds a tracked file under another spelling of the same folder.
+    private func trackUnderOtherSpelling(
+        _ fixture: GitFixture, ignore: [String], onDisk: String, tracked: String
+    ) throws {
+        let repo = fixture.repo
+        try commitIgnore(fixture, in: repo, ignore)
+        try write(repo, onDisk)
+        try write(repo, tracked)
+        try fixture.git(["add", "-f", "--", tracked], in: repo)
+        try fixture.commit(in: repo, file: "other.txt", message: "tracked under another spelling", date: old)
+        try age(fixture, repo)
+    }
+
+    private func caseInsensitiveVolume(_ repo: URL) -> Bool {
+        let probe = repo.appending(path: "CaseProbe")
+        try? FileManager.default.createDirectory(at: probe, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: probe) }
+        let insensitive = FileManager.default.fileExists(atPath: repo.appending(path: "caseprobe").path(percentEncoded: false))
+        if !insensitive { print("SKIPPED: case-sensitive volume, this regression needs a case-insensitive one") }
+        return insensitive
+    }
+
+    @Test func nonAsciiCaseDifferenceIsTracked() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        guard caseInsensitiveVolume(fixture.repo) else { return }
+        try write(fixture.repo, "Keep/coverage/ok.txt")
+        try trackUnderOtherSpelling(
+            fixture, ignore: ["coverage/"], onDisk: "\u{FC}ber/coverage/a", tracked: "\u{DC}ber/coverage/keep")
+        try write(fixture.repo, "Keep/coverage/ok.txt")
+        #expect(await scan(fixture).items.map(\.title) == ["repo / Keep/coverage"])
+    }
+
+    @Test func decomposedAndComposedNamesAreTheSameFolder() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        guard caseInsensitiveVolume(fixture.repo) else { return }
+        try write(fixture.repo, "Keep/coverage/ok.txt")
+        try trackUnderOtherSpelling(
+            fixture, ignore: ["coverage/"], onDisk: "caf\u{E9}/coverage/a", tracked: "cafe\u{301}/coverage/keep")
+        #expect(await scan(fixture).items.map(\.title) == ["repo / Keep/coverage"])
+    }
+
+    @Test func trackedLogOnCaseInsensitiveVolumeIsNotOffered() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        guard caseInsensitiveVolume(fixture.repo) else { return }
+        try trackUnderOtherSpelling(
+            fixture, ignore: ["log/*.log"], onDisk: "log/own.log", tracked: "Log/big.log")
+        try write(fixture.repo, "log/own.log", bytes: 2 * 1_048_576)
+        try write(fixture.repo, "Log/big.log", bytes: 2 * 1_048_576)
+        #expect(await scan(fixture).items.map(\.title) == ["repo / log/own.log"])
+    }
+
+    @Test func folderWithRepositoryDeepInsideIsNotOffered() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let repo = fixture.repo
+        try commitIgnore(fixture, in: repo, ["coverage/", "test-results/", "tmp/cache/", "node_modules/"])
+        try write(repo, "coverage/sub/.git/HEAD")
+        try write(repo, "test-results/a/b/.git")  // a file: a linked worktree or submodule
+        try write(repo, "tmp/cache/x")
+        // node_modules has no package.json (not offered itself); its cache holds a repository.
+        try write(repo, "node_modules/.cache/inner/.git/HEAD")
+        #expect(await scan(fixture).items.map(\.title) == ["repo / tmp/cache"])
+    }
 }

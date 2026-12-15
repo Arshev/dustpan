@@ -80,16 +80,18 @@ public struct ProjectArtifactScanner: Sendable {
         func asked(_ candidate: Candidate) -> String { candidate.kind == .log ? candidate.relative : candidate.relative + "/" }
         let ignored = try await git.checkIgnored(candidates.map(asked), in: root)
         var offered = candidates.filter { ignored.contains(asked($0)) }
-        // A tracked file inside an ignored folder (case-insensitive volume: `Test-Results/x` vs `test-results/`).
-        let folders = offered.filter { $0.kind != .log }.map(\.relative)
-        if !folders.isEmpty {
-            let tracked = try await git.trackedPaths(inside: folders, in: root).map { $0.lowercased() }
-            let blocked = Set(
-                folders.filter { folder in
-                    let prefix = folder.lowercased() + "/"
-                    return tracked.contains { $0.hasPrefix(prefix) }
-                })
-            offered.removeAll { blocked.contains($0.relative) }
+        // Tracked paths (R4): compared here with Unicode case folding, because git's `icase` folds ASCII only and a
+        // case-insensitive volume treats `über/` and `Über/` as one folder. Any match drops the candidate.
+        if !offered.isEmpty {
+            let tracked = try await git.trackedPaths(in: root).map(Self.folded)
+            let trackedSet = Set(tracked)
+            offered.removeAll { candidate in
+                let name = Self.folded(candidate.relative)
+                if candidate.kind == .log { return trackedSet.contains(name) }
+                let prefix = name + "/"
+                return tracked.contains { $0.hasPrefix(prefix) }
+                    || containsGit(root.appending(path: candidate.relative).path(percentEncoded: false))
+            }
         }
         let offeredPaths = Set(offered.map(\.relative))
 
@@ -118,6 +120,24 @@ public struct ProjectArtifactScanner: Sendable {
                     selectable: !busy, preselected: !busy))
         }
         return items
+    }
+
+    /// NFC, then Unicode case folding.
+    static func folded(_ path: String) -> String {
+        path.precomposedStringWithCanonicalMapping.folding(options: .caseInsensitive, locale: nil)
+            .precomposedStringWithCanonicalMapping
+    }
+
+    /// True when a `.git` (file or folder) lies anywhere inside `folder`. lstat only, symlinks are not followed,
+    /// the first hit ends the walk; an unreadable folder counts as a hit (not provably free of repositories).
+    private func containsGit(_ folder: String) -> Bool {
+        guard let names = listNames(folder) else { return true }
+        for name in names {
+            if name == ".git" { return true }
+            let child = folder + "/" + name
+            if lmode(child) == S_IFDIR, containsGit(child) { return true }
+        }
+        return false
     }
 
     // MARK: - Walk
@@ -156,7 +176,7 @@ public struct ProjectArtifactScanner: Sendable {
             case "node_modules":
                 if set.contains("package.json") { found.append(Candidate(relative: childRelative, kind: .dependencies)) }
                 let cache = child + "/.cache"
-                if lmode(cache) == S_IFDIR, lmode(cache + "/.git") == nil {
+                if lmode(cache) == S_IFDIR {
                     found.append(
                         Candidate(relative: childRelative + "/.cache", kind: .junk, parent: childRelative))
                 }

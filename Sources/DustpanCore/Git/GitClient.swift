@@ -73,6 +73,8 @@ public struct GitClient: Sendable {
         "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT",
         "GIT_EXTERNAL_DIFF", "GIT_EXEC_PATH", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_PROXY_COMMAND", "GIT_EDITOR",
         "GIT_SEQUENCE_EDITOR", "GIT_PAGER",
+        // Pathspec switches would change what `ls-files`, `check-ignore` and the like match.
+        "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS",
     ]
     static let scrubbedPrefixes = ["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_", "GIT_TRACE"]
 
@@ -213,22 +215,15 @@ public struct GitClient: Sendable {
         return ignored
     }
 
-    /// The paths in the index (tracked) that lie inside any of `folders` (relative, no trailing "/"), matched
-    /// case-insensitively: on a case-insensitive volume `Test-Results/x` tracked next to an ignored `test-results/`
-    /// is the same folder on disk. Throws `GitOutputError.notUTF8` for a name that is not UTF-8.
-    public func trackedPaths(inside folders: [String], in worktree: URL) async throws -> [String] {
-        let location = GitLocation.directory(worktree.path(percentEncoded: false))
-        var tracked: [String] = []
-        for start in stride(from: 0, to: folders.count, by: Self.checkIgnoreChunk) {
-            let chunk = folders[start..<min(start + Self.checkIgnoreChunk, folders.count)]
-            let specs = chunk.map { ":(icase,literal)" + $0 + "/" }
-            let result = try await runChecked(location, ["ls-files", "-z", "--cached", "--"] + specs)
-            for field in result.stdout.split(separator: 0) {
-                guard let path = String(bytes: field, encoding: .utf8) else { throw GitOutputError.notUTF8 }
-                tracked.append(path)
-            }
+    /// Every path in the index of `worktree` (`git ls-files -z --cached`, no pathspec). The caller compares them
+    /// itself: git's `icase` folds ASCII only. Throws `GitOutputError.notUTF8` for a name that is not UTF-8.
+    public func trackedPaths(in worktree: URL) async throws -> [String] {
+        let result = try await runChecked(
+            .directory(worktree.path(percentEncoded: false)), ["ls-files", "-z", "--cached"])
+        return try result.stdout.split(separator: 0).map {
+            guard let path = String(bytes: $0, encoding: .utf8) else { throw GitOutputError.notUTF8 }
+            return path
         }
-        return tracked
     }
 
     /// One line of git's path output: plain, or C-quoted (`"` ... `"` with `\\`, `\"`, `\n`, `\t`... and octal bytes
