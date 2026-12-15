@@ -1,0 +1,157 @@
+import DustpanCore
+import SwiftUI
+
+/// Shows what would go to the Trash with each worktree that has unsaved work, or a folder git does not know.
+/// "Cancel" removes nothing at all.
+struct ConfirmUnsavedSheet: View {
+    let items: [WorktreeItem]
+    let confirm: () -> Void
+    let cancel: () -> Void
+
+    private static let shownLimit = 20
+
+    private enum Reason { case unsaved, nestedRepos, unknownToGit, keptCommits }
+
+    /// Why an item asks for confirmation; unsaved work outweighs other repositories inside, which outweigh a
+    /// detached commit to keep.
+    private static func reason(_ item: WorktreeItem) -> Reason {
+        guard case .registered(let facts, _, _) = item.kind else { return .unknownToGit }
+        if !facts.dirtyFiles.isEmpty || !facts.unpushedCommits.isEmpty { return .unsaved }
+        return facts.nestedRepos.isEmpty ? .keptCommits : .nestedRepos
+    }
+
+    /// The title follows what the sheet lists; a mix gets a neutral one.
+    private var title: Text {
+        let reasons = Set(items.map(Self.reason))
+        guard reasons.count == 1, let only = reasons.first else {
+            return Text("Check before deleting", bundle: .module)
+        }
+        switch only {
+        case .unsaved: return Text("These worktrees have unsaved work", bundle: .module)
+        case .nestedRepos: return Text("Other repositories are inside these worktrees", bundle: .module)
+        case .unknownToGit: return Text("git does not know these folders", bundle: .module)
+        case .keptCommits: return Text("The commits of these worktrees will be kept", bundle: .module)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+                title
+                    .font(.title3.weight(.semibold))
+            }
+            .padding([.horizontal, .top], 22)
+            .padding(.bottom, 14)
+
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    ForEach(items) { ItemDetails(item: $0, limit: Self.shownLimit) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(22)
+            }
+            .frame(maxHeight: 420)
+            .fixedSize(horizontal: false, vertical: true)
+
+            Divider()
+
+            HStack(spacing: 10) {
+                Spacer()
+                Button(role: .cancel, action: cancel) {
+                    Text("Cancel", bundle: .module).frame(minWidth: 70)
+                }
+                .keyboardShortcut(.cancelAction)
+                Button(role: .destructive, action: confirm) {
+                    Text("Delete to Trash", bundle: .module).frame(minWidth: 110)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+            }
+            .controlSize(.large)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 16)
+        }
+        .frame(width: 500)
+    }
+}
+
+private struct ItemDetails: View {
+    let item: WorktreeItem
+    let limit: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: item.title)
+                .font(.headline)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(Text(verbatim: item.id.path(percentEncoded: false)))
+            switch item.kind {
+            case .unknownToGit:
+                note("questionmark.folder", Text("git does not know this folder; it will be moved to the Trash", bundle: .module))
+            case .registered(let facts, _, _):
+                if !facts.dirtyFiles.isEmpty {
+                    section(Text("Changed files", bundle: .module), lines: facts.dirtyFiles)
+                }
+                if !facts.unpushedCommits.isEmpty {
+                    section(
+                        Text("Commits not on the server", bundle: .module),
+                        lines: facts.unpushedCommits.map { "\($0.sha.prefix(7)) \($0.subject)" })
+                    if facts.entry.branch != nil {
+                        note(
+                            "arrow.triangle.branch",
+                            Text("The branch and these commits stay in the repository", bundle: .module))
+                    }
+                }
+                if !facts.nestedRepos.isEmpty {
+                    section(
+                        Text("Other repositories inside — moved to the Trash with it", bundle: .module),
+                        lines: facts.nestedRepos.map(relativeToItem))
+                }
+                if facts.entry.isDetached && !facts.detachedCommitReachable {
+                    note("bookmark", Text("Its commits will be kept in a git reference", bundle: .module))
+                }
+            }
+        }
+    }
+
+    /// `path` relative to the worktree folder; the full path when it is not inside.
+    private func relativeToItem(_ path: String) -> String {
+        let root = item.id.path(percentEncoded: false)
+        let prefix = root.hasSuffix("/") ? root : root + "/"
+        return path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : path
+    }
+
+    private func section(_ heading: Text, lines: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            heading
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 2)
+            ForEach(Array(lines.prefix(limit).enumerated()), id: \.offset) { _, line in
+                Text(verbatim: line)
+                    .font(.callout.monospaced())
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+            }
+            if lines.count > limit {
+                Text("and \(lines.count - limit) more", bundle: .module)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.leading, 2)
+    }
+
+    private func note(_ symbol: String, _ text: Text) -> some View {
+        Label { text } icon: { Image(systemName: symbol).accessibilityHidden(true) }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+    }
+}
