@@ -83,23 +83,11 @@ struct ConfirmCleanSheet: View {
 
             Divider()
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    ForEach(items) { ItemDetails(item: $0, limit: Self.shownLimit) }
-                    if !databases.isEmpty {
-                        DatabaseDetails(databases: databases)
-                    }
-                    if !simulators.isEmpty {
-                        SimulatorDetails(simulators: simulators)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(22)
+            // A sheet for logs alone has no list: no empty area above the buttons.
+            if !items.isEmpty || !databases.isEmpty || !simulators.isEmpty {
+                details
+                Divider()
             }
-            .frame(maxHeight: 420)
-            .fixedSize(horizontal: false, vertical: true)
-
-            Divider()
 
             HStack(spacing: 10) {
                 Spacer()
@@ -126,6 +114,25 @@ struct ConfirmCleanSheet: View {
             .padding(.vertical, 16)
         }
         .frame(width: 500)
+    }
+
+    /// What exactly goes, scrolling when long.
+    private var details: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                ForEach(items) { ItemDetails(item: $0, limit: Self.shownLimit) }
+                if !databases.isEmpty {
+                    DatabaseDetails(databases: databases)
+                }
+                if !simulators.isEmpty {
+                    SimulatorDetails(simulators: simulators)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(22)
+        }
+        .frame(maxHeight: 420)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func warning(_ text: Text) -> some View {

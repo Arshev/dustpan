@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 
 @testable import Dustpan
@@ -1195,6 +1196,33 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         #expect(model.cleanupSummary == nil)
     }
 
+    /// Found and freeable figures are cached per report: they follow a new report, and views that read them hear of it.
+    @Test func cachedTotalsFollowTheReportsAndNotify() async {
+        let model = makeModel(FakeScanner(Fixture.report([])), files: FakeFileScanner(FileFixture.report()))
+        await model.scan()
+        #expect(model.foundBytes == FileFixture.representative.reduce(0) { $0 + $1.size })
+
+        nonisolated(unsafe) var notified = false
+        withObservationTracking {
+            _ = model.foundBytes
+        } onChange: {
+            notified = true
+        }
+        model.fileReport = FileFixture.report([FileFixture.appCache])
+        #expect(notified, "a view showing the total must redraw")
+        #expect(model.foundBytes == FileFixture.appCache.size)
+        #expect(model.freeableBytes == FileFixture.appCache.size)
+        #expect(model.fileFoundBytes(in: .junk) == FileFixture.appCache.size)
+        #expect(model.fileFoundBytes(in: .developer) == 0)
+        #expect(model.groupSize(.appCaches) == FileFixture.appCache.size && model.groupSize(.simulators) == 0)
+
+        model.report = Fixture.report([Fixture.merged])
+        #expect(model.worktreeFoundBytes == Fixture.merged.size)
+        #expect(model.foundBytes == Fixture.merged.size + FileFixture.appCache.size)
+        model.databaseReport = DatabaseFixture.report([DatabaseFixture.orphan])
+        #expect(model.databaseFoundBytes == DatabaseFixture.orphan.size)
+    }
+
     @Test func summaryMeasuresAcrossThreeSections() {
         let databases = DatabaseCleanupReport(results: [], freeBefore: 100, freeAfter: 300, dumpsTrashedBytes: 20)
         let files = FileCleanupReport(results: [], freeBefore: 300, freeAfter: 500, trashedBytes: 30)
@@ -1243,6 +1271,10 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
             missingTools: ["lsof", "git", "xcrun"])
         #expect(FileCardView.notes(for: everything, section: .junk) == [.probeFailed, .fullDiskAccess, .skipped(2)])
         #expect(FileCardView.notes(for: everything, section: .developer) == [.notFound("git"), .notFound("xcrun")])
+        // The worktree card already says git is missing: Development does not say it again.
+        #expect(
+            FileCardView.notes(for: everything, section: .developer, gitShownElsewhere: true) == [.notFound("xcrun")])
+        #expect(FileCardView.notes(for: everything, section: .junk, gitShownElsewhere: true).count == 3)
         #expect(FileCardView.notes(for: FileFixture.report(), section: .junk) == [])
         #expect(FileCardView.notes(for: FileFixture.report(), section: .developer) == [])
     }

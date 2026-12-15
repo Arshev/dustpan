@@ -108,17 +108,33 @@ public struct FileCleanupExecutor: Sendable {
 /// dropped, and a repeated path is kept once.
 public func withoutNested(_ paths: [URL]) -> [URL] {
     let normalized = paths.map { normalizedPath($0.path(percentEncoded: false)) }
-    let nested = nestedIndices(normalized)
-    return normalized.indices.filter { !nested.contains($0) }.map { normalized[$0] }
+    let kept = outermostIndices(normalized.map(\.pathComponents))
+    return normalized.indices.filter { kept.contains($0) }.map { normalized[$0] }
 }
 
-/// Indices of the normalized `paths` that lie strictly inside another one, or repeat an earlier one.
-private func nestedIndices(_ paths: [URL]) -> Set<Int> {
-    Set(
-        paths.indices.filter { index in
-            paths.indices.contains { other in
-                other != index
-                    && (isStrictlyInside(paths[index], paths[other]) || (other < index && paths[other] == paths[index]))
-            }
-        })
+/// The summed sizes of the outermost paths: a path inside another one counts with it, a repeated path once (its
+/// first size). The same rule as `withoutNested`, in O(n log n).
+public func outermostTotal(_ sized: [(URL, Int64)]) -> Int64 {
+    let components = sized.map { normalizedPath($0.0.path(percentEncoded: false)).pathComponents }
+    return outermostIndices(components).reduce(0) { $0 + sized[$1].1 }
+}
+
+/// Indices of the outermost paths, given as component arrays; of equal paths the first one. Sorted by components,
+/// a path comes right after its ancestors and before anything outside them, so everything inside a kept path follows
+/// it without a gap: one pass against the last kept path decides. O(n log n) comparisons of component arrays.
+private func outermostIndices(_ components: [[String]]) -> Set<Int> {
+    let order = components.indices.sorted { a, b in
+        let (x, y) = (components[a], components[b])
+        for (left, right) in zip(x, y) where left != right { return left < right }
+        return x.count != y.count ? x.count < y.count : a < b
+    }
+    var kept = Set<Int>()
+    var open: [String]?
+    for index in order {
+        let path = components[index]
+        if let open, path.count >= open.count, Array(path.prefix(open.count)) == open { continue }
+        kept.insert(index)
+        open = path
+    }
+    return kept
 }

@@ -13,12 +13,12 @@ enum SettingsKey {
     enum Phase: Equatable { case idle, scanning, results, cleaning }
 
     var phase: Phase = .idle
-    var report: WorktreeScanReport?
+    var report: WorktreeScanReport? { didSet { refreshTotals() } }
     var selection: Set<URL> = []
-    var databaseReport: DatabaseScanReport?
+    var databaseReport: DatabaseScanReport? { didSet { refreshTotals() } }
     var databaseSelection: Set<DatabaseItem.ID> = []
     /// The Junk and Development sections.
-    var fileReport: FileScanReport?
+    var fileReport: FileScanReport? { didSet { refreshTotals() } }
     var fileSelection: Set<URL> = []
     var freeBytes: Int64 = 0
     /// The last cleanup; stays visible through the automatic rescan until the next manual scan.
@@ -98,43 +98,46 @@ enum SettingsKey {
     private var selectedFiles: [FileItem] { files.filter { fileSelection.contains($0.id) && $0.selectable } }
 
     /// Sum of the selected items of all sections. A path inside another selected path (a `node_modules` inside a
-    /// selected worktree, a cache inside a selected cache) is counted once; databases are not paths.
+    /// selected worktree, a cache inside a selected cache) is counted once; databases are not paths. Recomputed on
+    /// every change of the selection, in O(n log n).
     var selectedBytes: Int64 {
         Self.outermostSize(items.filter { selection.contains($0.id) }, selectedFiles)
             + Self.total(selectedDatabases)
     }
 
     /// Everything the rules allow to clean in all sections, whether selected or not.
-    var freeableBytes: Int64 {
-        Self.outermostSize(items.filter { $0.verdict.action != .none }, files.filter(\.selectable))
-            + Self.total(databases.filter(\.verdict.selectable))
-    }
+    var freeableBytes: Int64 { totals.freeable }
 
     /// Everything found in all sections, selectable or not.
-    var foundBytes: Int64 { Self.outermostSize(items, files) + databaseFoundBytes }
-    var worktreeFoundBytes: Int64 { WorktreeSelection.totalSize(Set(items.map(\.id)), items: items) }
-    var databaseFoundBytes: Int64 { Self.total(databases) }
+    var foundBytes: Int64 { totals.found }
+    var worktreeFoundBytes: Int64 { totals.worktreesFound }
+    var databaseFoundBytes: Int64 { totals.databasesFound }
+
+    /// The figures that do not depend on the selection, computed once per report rather than on every click.
+    private struct Totals {
+        var found: Int64 = 0, freeable: Int64 = 0, worktreesFound: Int64 = 0, databasesFound: Int64 = 0
+        var sections: [FileSection: Int64] = [:]
+        var groups: [FileGroup: Int64] = [:]
+    }
+
+    private var totals = Totals()
+
+    private func refreshTotals() {
+        let databasesFound = Self.total(databases)
+        totals = Totals(
+            found: Self.outermostSize(items, files) + databasesFound,
+            freeable: Self.outermostSize(items.filter { $0.verdict.action != .none }, files.filter(\.selectable))
+                + Self.total(databases.filter(\.verdict.selectable)),
+            worktreesFound: Self.outermostSize(items, []), databasesFound: databasesFound,
+            sections: Dictionary(grouping: files, by: \.group.section).mapValues { Self.outermostSize([], $0) },
+            groups: Dictionary(grouping: files, by: \.group).mapValues { Self.outermostSize([], $0) })
+    }
 
     private static func total(_ databases: [DatabaseItem]) -> Int64 { databases.reduce(0) { $0 + $1.size } }
 
     /// Sizes of worktrees and file items together, only the outermost of each set of nested paths counted.
     private static func outermostSize(_ worktrees: [WorktreeItem], _ files: [FileItem]) -> Int64 {
-        var sizes: [String: Int64] = [:]
-        var paths: [URL] = []
-        let all = worktrees.map { ($0.id, $0.size) } + files.map { ($0.id, $0.size) }
-        for (id, size) in all {
-            let key = pathKey(id)
-            if sizes[key] == nil { sizes[key] = size }
-            paths.append(id)
-        }
-        return withoutNested(paths).reduce(0) { $0 + (sizes[pathKey($1)] ?? 0) }
-    }
-
-    /// The path as `withoutNested` spells it: no trailing "/".
-    private static func pathKey(_ url: URL) -> String {
-        var path = url.path(percentEncoded: false)
-        while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
-        return path
+        outermostTotal(worktrees.map { ($0.id, $0.size) } + files.map { ($0.id, $0.size) })
     }
 
     // MARK: Junk and Development, by section and group
@@ -148,11 +151,9 @@ enum SettingsKey {
     func fileItems(in group: FileGroup) -> [FileItem] { files.filter { $0.group == group } }
 
     /// Everything found in the section; nested paths counted once.
-    func fileFoundBytes(in section: FileSection) -> Int64 {
-        Self.outermostSize([], files.filter { $0.group.section == section })
-    }
+    func fileFoundBytes(in section: FileSection) -> Int64 { totals.sections[section] ?? 0 }
 
-    func groupSize(_ group: FileGroup) -> Int64 { Self.outermostSize([], fileItems(in: group)) }
+    func groupSize(_ group: FileGroup) -> Int64 { totals.groups[group] ?? 0 }
 
     func selectedFileCount(in section: FileSection) -> Int {
         selectedFiles.count { $0.group.section == section }

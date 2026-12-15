@@ -127,7 +127,8 @@ struct FileCardView: View {
 
     /// The Junk card speaks for the scan as a whole (in-use check, access, unreadable folders); Development names the
     /// developer tools it could not find.
-    static func notes(for report: FileScanReport, section: FileSection) -> [Note] {
+    /// - Parameter gitShownElsewhere: the worktree card already says git is missing: not said twice.
+    static func notes(for report: FileScanReport, section: FileSection, gitShownElsewhere: Bool = false) -> [Note] {
         switch section {
         case .junk:
             var notes: [Note] = []
@@ -137,14 +138,21 @@ struct FileCardView: View {
             if !report.skipped.isEmpty { notes.append(.skipped(report.skipped.count)) }
             return notes
         case .developer:
-            return report.missingTools.filter { $0 != "lsof" }.map(Note.notFound)
+            return report.missingTools
+                .filter { $0 != "lsof" && !(gitShownElsewhere && $0 == "git") }
+                .map(Note.notFound)
         }
     }
 
     @ViewBuilder private var notes: some View {
-        if let report {
+        // Only when there is something to say: an empty stack would still add the card's spacing.
+        if let report,
+            case let notes = Self.notes(
+                for: report, section: section, gitShownElsewhere: model.report?.missingTool != nil),
+            !notes.isEmpty
+        {
             VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(Self.notes(for: report, section: section).enumerated()), id: \.offset) { _, note in
+                ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
                     self.note(note)
                 }
             }

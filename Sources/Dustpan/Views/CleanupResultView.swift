@@ -252,13 +252,18 @@ struct CleanupResultView: View {
     /// The system's own words (a Trash or simctl message) follow the localized lead.
     private func reason(_ failure: FileFailure) -> Text {
         switch failure {
-        case .inUse: Text("a running program is using it", bundle: .module)
+        // Also when the in-use check itself failed: then nothing can be proved free.
+        case .inUse: Text("it may be in use by a running program", bundle: .module)
         case .gone: Text("it is no longer there", bundle: .module)
         case .changed: Text("it changed since the scan — scan again", bundle: .module)
         case .outsideRoot: Text("it is outside the folder it was found in", bundle: .module)
         case .notAllowed: Text("it may not be removed", bundle: .module)
-        case .trashFailed(let detail): Text("could not move it to the Trash: \(detail)", bundle: .module)
-        case .truncateFailed(let detail): Text("could not empty the log: \(detail)", bundle: .module)
+        case .trashFailed(let detail) where !detail.isEmpty:
+            Text("could not move it to the Trash: \(detail)", bundle: .module)
+        case .trashFailed: Text("could not move it to the Trash", bundle: .module)
+        case .truncateFailed(let detail) where !detail.isEmpty:
+            Text("could not empty the log: \(detail)", bundle: .module)
+        case .truncateFailed: Text("could not empty the log", bundle: .module)
         case .hasOtherLinks:
             Text("the log has another name (a hard link) that would be emptied too", bundle: .module)
         case .simulatorFailed(let detail?) where !detail.isEmpty:

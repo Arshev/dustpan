@@ -156,6 +156,14 @@ import Testing
         }
     }
 
+    /// Only logs to empty (and a cache to the Trash): no list, so no empty area above the buttons.
+    @Test(arguments: Snapshot.Look.allCases)
+    func confirmationSheetWithLogsOnly(_ look: Snapshot.Look) async {
+        await check("confirm-sheet-logs", look: look, size: CGSize(width: 500, height: 142)) {
+            ConfirmCleanSheet(items: [], files: [FileFixture.appCache, FileFixture.bigLog], confirm: {}, cancel: {})
+        }
+    }
+
     /// Items to the Trash, a log emptied, a simulator deleted, two failures with their reasons; the item that went
     /// with a selected folder around it is not mentioned.
     @Test(arguments: Snapshot.Look.allCases)

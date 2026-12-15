@@ -727,16 +727,6 @@
         }
       }
     },
-    "a running program is using it": {
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "им пользуется запущенная программа"
-          }
-        }
-      }
-    },
     "a running program is using the folder": {
       "localizations": {
         "ru": {
@@ -979,12 +969,32 @@
         }
       }
     },
+    "could not empty the log": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "не удалось обнулить лог"
+          }
+        }
+      }
+    },
     "could not empty the log: %@": {
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
             "value": "не удалось обнулить лог: %@"
+          }
+        }
+      }
+    },
+    "could not move it to the Trash": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "не удалось переместить в Корзину"
           }
         }
       }
@@ -1327,6 +1337,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "лежит вне папки, в которой было найдено"
+          }
+        }
+      }
+    },
+    "it may be in use by a running program": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "возможно, им пользуется запущенная программа"
           }
         }
       }

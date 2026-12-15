@@ -172,4 +172,86 @@ struct FileCleanupExecutorTests {
         let paths = ["/a/b", "/a/b/c", "/a/bc", "/a/b", "/x/y/z", "/x/y", "/a/b/"].map { URL(filePath: $0) }
         #expect(withoutNested(paths).map { $0.path(percentEncoded: false) } == ["/a/b", "/a/bc", "/x/y"])
     }
+
+    // MARK: Outermost paths in O(n log n)
+
+    /// The former pairwise rule: a path is dropped when it lies strictly inside another one, or repeats an earlier one.
+    private static func referenceOutermost(_ paths: [URL]) -> [Int] {
+        let normalized = paths.map { normalizedPath($0.path(percentEncoded: false)) }
+        return normalized.indices.filter { index in
+            !normalized.indices.contains { other in
+                other != index
+                    && (isStrictlyInside(normalized[index], normalized[other])
+                        || (other < index && normalized[other] == normalized[index]))
+            }
+        }
+    }
+
+    /// Random trees of short names, so siblings with shared prefixes ("a", "ab"), repeats, trailing slashes and deep
+    /// nesting all occur.
+    private static func randomPaths(count: Int, using rng: inout some RandomNumberGenerator) -> [URL] {
+        let names = ["a", "ab", "b", "a b", "ä", "node_modules", ".cache"]
+        return (0..<count).map { _ in
+            let depth = Int.random(in: 1...5, using: &rng)
+            let path = "/" + (0..<depth).map { _ in names.randomElement(using: &rng)! }.joined(separator: "/")
+            return URL(filePath: Bool.random(using: &rng) ? path + "/" : path)
+        }
+    }
+
+    @Test func outermostMatchesThePairwiseRuleOnRandomPaths() {
+        var rng = SplitMix64(seed: 0xD057_9A11)
+        for round in 0..<200 {
+            let paths = Self.randomPaths(count: Int.random(in: 0...40, using: &rng), using: &rng)
+            let expected = Self.referenceOutermost(paths)
+            let normalized = paths.map { normalizedPath($0.path(percentEncoded: false)) }
+            #expect(withoutNested(paths) == expected.map { normalized[$0] }, "round \(round): \(paths)")
+            let sized = paths.enumerated().map { ($0.element, Int64($0.offset + 1) * 7) }
+            #expect(
+                outermostTotal(sized) == expected.reduce(0) { $0 + sized[$1].1 }, "round \(round): \(paths)")
+        }
+    }
+
+    @Test func outermostTotalCountsNestedAndRepeatedOnce() {
+        let sized: [(URL, Int64)] = [
+            (URL(filePath: "/w/tree"), 100), (URL(filePath: "/w/tree/node_modules"), 40),
+            (URL(filePath: "/w/tree-2/coverage"), 5), (URL(filePath: "/w/tree/"), 999), (URL(filePath: "/x"), 1),
+        ]
+        #expect(outermostTotal(sized) == 106, "the first of a repeated path counts, the folder inside does not")
+        #expect(outermostTotal([]) == 0)
+    }
+
+    /// Totals are recomputed on every click: 2000 nested paths must stay far below a frame budget. The bound is
+    /// generous for debug builds and slow CI; the pairwise rule took seconds here.
+    @Test func outermostOfTwoThousandPathsIsFast() {
+        var rng = SplitMix64(seed: 42)
+        var sized: [(URL, Int64)] = []
+        for repo in 0..<200 {
+            let root = "/Users/someone/dev/repo-\(repo)"
+            sized.append((URL(filePath: root), 10))
+            for inner in 0..<9 {
+                let depth = Int.random(in: 1...4, using: &rng)
+                let tail = (0..<depth).map { "d\($0)-\(inner)" }.joined(separator: "/")
+                sized.append((URL(filePath: "\(root)/\(tail)"), 1))
+            }
+        }
+        #expect(sized.count == 2000)
+        let clock = ContinuousClock()
+        var total: Int64 = 0
+        let elapsed = clock.measure { total = outermostTotal(sized) }
+        #expect(total == 2000, "only the 200 repository roots count")
+        #expect(elapsed < .milliseconds(200), "2000 paths took \(elapsed)")
+    }
+}
+
+/// A small seeded generator: the random cases are the same on every run.
+private struct SplitMix64: RandomNumberGenerator {
+    private var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
 }
