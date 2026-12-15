@@ -29,6 +29,8 @@ public enum FileAction: Equatable, Sendable {
 
 public enum FileBadge: Hashable, Sendable {
     case inUse, recent(days: Int), keepsAppsWorking, system, irreversible, truncates
+    /// An unavailable simulator whose runtime is installed but not mounted: it may come back when it mounts.
+    case runtimeNotMounted
 }
 
 public struct FileItem: Identifiable, Equatable, Sendable {

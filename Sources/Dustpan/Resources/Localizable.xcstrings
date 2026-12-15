@@ -1985,6 +1985,16 @@
         }
       }
     },
+    "runtime not mounted": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "рантайм не подключён"
+          }
+        }
+      }
+    },
     "Scan": {
       "localizations": {
         "ru": {

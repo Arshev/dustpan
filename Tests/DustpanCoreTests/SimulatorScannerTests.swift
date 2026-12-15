@@ -3,26 +3,6 @@ import Testing
 
 @testable import DustpanCore
 
-/// Never runs a real `simctl`: answers `list` with a fixture and records every call.
-private final class FakeSimctl: CommandRunning, @unchecked Sendable {
-    private let lock = NSLock()
-    private var recorded: [[String]] = []
-    let listJSON: Data
-    let exitStatus: Int32
-    init(listJSON: Data = Data(), exitStatus: Int32 = 0) {
-        self.listJSON = listJSON
-        self.exitStatus = exitStatus
-    }
-    var calls: [[String]] { lock.withLock { recorded } }
-    func run(
-        _ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>
-    ) async throws -> ProcessResult {
-        lock.withLock { recorded.append(args) }
-        if args.contains("list") { return ProcessResult(status: exitStatus, stdout: listJSON, stderr: Data()) }
-        return ProcessResult(status: exitStatus, stdout: Data(), stderr: Data("boom: nope\nmore\n".utf8))
-    }
-}
-
 struct SimulatorScannerTests {
     private static let xcrun = URL(filePath: "/usr/bin/xcrun")
     private let udidA = "AAAAAAAA-1111-2222-3333-444444444444"
@@ -83,7 +63,11 @@ struct SimulatorScannerTests {
         #expect(item.title == "Old Phone · iOS 18.2")
         #expect(item.allowedRoot == canonicalURL(root))
         #expect(item.size > 0)
-        #expect(runner.calls == [["simctl", "list", "devices", "-j"]])
+        #expect(
+            runner.calls == [
+                ["simctl", "list", "devices", "-j"], ["simctl", "list", "runtimes", "-j"],
+                ["simctl", "runtime", "list", "-j"],
+            ])
     }
 
     @Test func usedDeviceIsMarkedInUseAndNotPreselected() async throws {
@@ -181,6 +165,110 @@ struct SimulatorScannerTests {
         #expect(garbage.items.isEmpty && garbage.missingTool)
     }
 
+    // MARK: - R7: preselected only when the runtime is installed nowhere
+
+    private let iOS182 = "com.apple.CoreSimulator.SimRuntime.iOS-18-2"
+
+    private func runtimes(_ identifiers: [String]) -> Data {
+        let entries = identifiers.map {
+            #"{ "identifier" : "\#($0)", "isAvailable" : true, "name" : "Sample", "version" : "1.0" }"#
+        }
+        return Data(#"{ "runtimes" : [ \#(entries.joined(separator: ",")) ] }"#.utf8)
+    }
+
+    private func images(_ identifiers: [String], state: String = "Unusable") -> Data {
+        let entries = identifiers.enumerated().map { index, identifier in
+            #"""
+            "0000000\#(index)-0000-0000-0000-000000000000" : { "identifier" : "0000000\#(index)-0000-0000-0000-000000000000",
+              "kind" : "Cryptex Disk Image", "runtimeIdentifier" : "\#(identifier)", "state" : "\#(state)",
+              "sizeBytes" : 100, "version" : "1.0" }
+            """#
+        }
+        return Data("{ \(entries.joined(separator: ",")) }".utf8)
+    }
+
+    private func scanOld(_ runner: FakeSimctl) async throws -> FileItem {
+        let home = try TempHome()
+        let root = try makeRoot(home, udids: [udidA])
+        let scanner = SimulatorScanner(
+            client: SimulatorClient(
+                runner: FakeSimctl(
+                    listJSON: json([device(udidA, "Old Phone", data(root, udidA), available: false)]),
+                    runtimesJSON: runner.runtimesJSON, imagesJSON: runner.imagesJSON,
+                    runtimesStatus: runner.runtimesStatus, imagesStatus: runner.imagesStatus),
+                xcrun: Self.xcrun),
+            devicesRoot: root)
+        let result = await scanner.scan(usage: UsageSnapshot(paths: []))
+        return try #require(result.items.first)
+    }
+
+    @Test func runtimeInstalledNowhereIsPreselected() async throws {
+        let item = try await scanOld(
+            FakeSimctl(runtimesJSON: runtimes(["com.apple.CoreSimulator.SimRuntime.iOS-27-0"]),
+                imagesJSON: images(["com.apple.CoreSimulator.SimRuntime.iOS-18-4"])))
+        #expect(item.preselected && item.selectable && item.badges == [.irreversible])
+    }
+
+    @Test func listedRuntimeIsNotMounted() async throws {
+        let item = try await scanOld(FakeSimctl(runtimesJSON: runtimes([iOS182])))
+        #expect(!item.preselected && item.selectable)
+        #expect(item.badges == [.irreversible, .runtimeNotMounted])
+    }
+
+    @Test func runtimeImageNotMounted() async throws {
+        let item = try await scanOld(FakeSimctl(imagesJSON: images([iOS182])))
+        #expect(!item.preselected && item.selectable)
+        #expect(item.badges == [.irreversible, .runtimeNotMounted])
+    }
+
+    @Test func runtimeListingFailureSelectsNothing() async throws {
+        for runner in [
+            FakeSimctl(runtimesStatus: 1), FakeSimctl(imagesStatus: 72),
+            FakeSimctl(runtimesJSON: Data("not json".utf8)), FakeSimctl(imagesJSON: Data(#"[ ]"#.utf8)),
+            FakeSimctl(runtimesJSON: Data(#"{ "devices" : { } }"#.utf8)),
+        ] {
+            let item = try await scanOld(runner)
+            #expect(!item.preselected && item.selectable && item.badges == [.irreversible])
+        }
+    }
+
+    @Test func noUnavailableDeviceListsNoRuntimes() async throws {
+        let home = try TempHome()
+        let root = try makeRoot(home, udids: [udidB])
+        let runner = FakeSimctl(listJSON: json([device(udidB, "Live", data(root, udidB), available: true)]))
+        let result = await scanner(runner, root: root).scan(usage: UsageSnapshot(paths: []))
+        #expect(result.items.isEmpty && runner.calls == [["simctl", "list", "devices", "-j"]])
+    }
+
+    @Test func scanNeverDeletes() async throws {
+        let home = try TempHome()
+        let root = try makeRoot(home, udids: [udidA])
+        let runner = FakeSimctl(listJSON: json([device(udidA, "Old Phone", data(root, udidA), available: false)]))
+        _ = await scanner(runner, root: root).scan(usage: UsageSnapshot(paths: []))
+        #expect(!runner.calls.contains { $0.contains("delete") })
+    }
+
+    @Test func parseRuntimeShapes() throws {
+        let listed = Data(
+            #"""
+            { "runtimes" : [ { "isAvailable" : true, "version" : "18.2", "identifier" : "com.apple.CoreSimulator.SimRuntime.iOS-18-2",
+              "platform" : "iOS", "supportedDeviceTypes" : [ { "name" : "Sample", "identifier" : "x" } ], "name" : "iOS 18.2" },
+              { "version" : "0" } ] }
+            """#.utf8)
+        let held = Data(
+            #"""
+            { "6DB9BC12-0000-0000-0000-000000000000" : { "build" : "1A1", "deletable" : true, "kind" : "Disk Image",
+                "runtimeIdentifier" : "com.apple.CoreSimulator.SimRuntime.iOS-27-0", "state" : "Ready", "sizeBytes" : 1 },
+              "7DB9BC12-0000-0000-0000-000000000000" : { "state" : "Unusable" } }
+            """#.utf8)
+        #expect(
+            try parseInstalledRuntimes(runtimes: listed, images: held) == [
+                "com.apple.CoreSimulator.SimRuntime.iOS-18-2", "com.apple.CoreSimulator.SimRuntime.iOS-27-0",
+            ])
+        #expect(throws: (any Error).self) { try parseInstalledRuntimes(runtimes: held, images: held) }
+        #expect(throws: (any Error).self) { try parseInstalledRuntimes(runtimes: listed, images: listed) }
+    }
+
     @Test func parseRealShape() throws {
         let raw = """
             {
@@ -220,6 +308,7 @@ struct SimulatorScannerTests {
         #expect(devices.count == 3)
         #expect(devices[0].udid == udidA && devices[0].name == "Sample One" && devices[0].isAvailable)
         #expect(devices[0].runtime == "iOS 27.0")
+        #expect(devices[0].runtimeIdentifier == "com.apple.CoreSimulator.SimRuntime.iOS-27-0")
         #expect(
             devices[0].dataPath.path(percentEncoded: false)
                 == "/Users/someone/Library/Developer/CoreSimulator/Devices/\(udidA)/data")

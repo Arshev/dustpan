@@ -137,6 +137,7 @@ private struct FileBadgeView: View {
         case .system: Text("system", bundle: .module)
         case .irreversible: Text("irreversible", bundle: .module)
         case .truncates: Text("will be emptied", bundle: .module)
+        case .runtimeNotMounted: Text("runtime not mounted", bundle: .module)
         }
     }
 }
@@ -149,8 +150,9 @@ extension FileBadge {
         case .irreversible: 1
         case .truncates: 2
         case .keepsAppsWorking: 3
-        case .system: 4
-        case .recent: 5
+        case .runtimeNotMounted: 4
+        case .system: 5
+        case .recent: 6
         }
     }
 
@@ -162,6 +164,7 @@ extension FileBadge {
         case .system: "gearshape"
         case .irreversible: "exclamationmark.triangle.fill"
         case .truncates: "scissors"
+        case .runtimeNotMounted: "externaldrive.badge.questionmark"
         }
     }
 
@@ -169,7 +172,7 @@ extension FileBadge {
         switch self {
         case .inUse: .busy
         case .irreversible, .keepsAppsWorking: .warning
-        case .recent, .system, .truncates: .neutral
+        case .recent, .system, .truncates, .runtimeNotMounted: .neutral
         }
     }
 }

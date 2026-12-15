@@ -5,13 +5,18 @@ public struct SimulatorDevice: Equatable, Sendable {
     public var name: String
     /// Short runtime name, e.g. "iOS 18.2".
     public var runtime: String
+    /// The runtime key of `simctl list devices`, e.g. `com.apple.CoreSimulator.SimRuntime.iOS-18-2`.
+    public var runtimeIdentifier: String
     public var dataPath: URL
     public var isAvailable: Bool
 
-    public init(udid: String, name: String, runtime: String, dataPath: URL, isAvailable: Bool) {
+    public init(
+        udid: String, name: String, runtime: String, runtimeIdentifier: String = "", dataPath: URL, isAvailable: Bool
+    ) {
         self.udid = udid
         self.name = name
         self.runtime = runtime
+        self.runtimeIdentifier = runtimeIdentifier
         self.dataPath = dataPath
         self.isAvailable = isAvailable
     }
@@ -75,14 +80,33 @@ func parseSimctlDevices(_ data: Data) throws -> [SimulatorDevice] {
             else { continue }
             result.append(
                 SimulatorDevice(
-                    udid: udid, name: name, runtime: runtime, dataPath: normalizedPath(path),
+                    udid: udid, name: name, runtime: runtime, runtimeIdentifier: key, dataPath: normalizedPath(path),
                     isAvailable: entry.isAvailable ?? true))
         }
     }
     return result.sorted { ($0.runtime, $0.name, $0.udid) < ($1.runtime, $1.name, $1.udid) }
 }
 
-/// Runs the two fixed `simctl` commands. No shell; the only variable argument is a validated udid.
+private struct SimctlRuntimes: Decodable {
+    struct Entry: Decodable { var identifier: String? }
+    var runtimes: [Entry]
+}
+
+private struct SimctlRuntimeImage: Decodable {
+    var runtimeIdentifier: String?
+}
+
+/// Runtime identifiers named by `simctl list runtimes -j` (`{"runtimes": [{"identifier": …}]}`) and by
+/// `simctl runtime list -j` (runtime disk images, in any state: `{"<image id>": {"runtimeIdentifier": …}}`).
+/// Throws when either is not of that shape.
+func parseInstalledRuntimes(runtimes: Data, images: Data) throws -> Set<String> {
+    let listed = try JSONDecoder().decode(SimctlRuntimes.self, from: runtimes).runtimes.compactMap(\.identifier)
+    let imaged = try JSONDecoder().decode([String: SimctlRuntimeImage].self, from: images).values
+        .compactMap(\.runtimeIdentifier)
+    return Set(listed).union(imaged)
+}
+
+/// Runs the fixed `simctl` commands. No shell; the only variable argument is a validated udid.
 public struct SimulatorClient: Sendable {
     private let runner: CommandRunning
     private let xcrun: URL?
@@ -97,6 +121,17 @@ public struct SimulatorClient: Sendable {
         let result = try await runner.run(xcrun, ["simctl", "list", "devices", "-j"])
         guard result.status == 0 else { throw SimulatorError.failed(Self.firstLine(result)) }
         return try parseSimctlDevices(result.stdout)
+    }
+
+    /// Every runtime simctl knows of, mounted or not: the runtimes it lists and the runtime disk images it holds.
+    /// Throws when either listing fails.
+    public func installedRuntimes() async throws -> Set<String> {
+        guard let xcrun else { throw SimulatorError.toolMissing }
+        let runtimes = try await runner.run(xcrun, ["simctl", "list", "runtimes", "-j"])
+        guard runtimes.status == 0 else { throw SimulatorError.failed(Self.firstLine(runtimes)) }
+        let images = try await runner.run(xcrun, ["simctl", "runtime", "list", "-j"])
+        guard images.status == 0 else { throw SimulatorError.failed(Self.firstLine(images)) }
+        return try parseInstalledRuntimes(runtimes: runtimes.stdout, images: images.stdout)
     }
 
     /// `xcrun simctl delete <udid>`: one device, irreversible. Throws before running anything when the udid is not
@@ -114,7 +149,10 @@ public struct SimulatorClient: Sendable {
     }
 }
 
-/// Offers unavailable simulator devices (their runtime is gone) for deletion by udid.
+/// Offers unavailable simulator devices for deletion by udid. One is preselected only when its runtime is installed
+/// nowhere (R7): neither listed as a runtime nor held as a runtime disk image. An unavailable device whose runtime
+/// is installed but not mounted may come back, so it is listed unselected with `runtimeNotMounted`; when the
+/// runtimes cannot be listed, nothing is preselected.
 public struct SimulatorScanner: Sendable {
     public static var defaultDevicesRoot: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -139,17 +177,26 @@ public struct SimulatorScanner: Sendable {
         do { devices = try await client.devices() } catch { return ([], true) }
         guard let root = canonicalURL(devicesRoot) else { return ([], false) }
 
+        let unavailable = devices.filter { !$0.isAvailable && isValidSimulatorUdid($0.udid) }
+        guard !unavailable.isEmpty else { return ([], false) }
+        let installed = try? await client.installedRuntimes()
+
         var items: [FileItem] = []
-        for device in devices where !device.isAvailable && isValidSimulatorUdid(device.udid) {
+        for device in unavailable {
             guard let id = Self.offeredPath(of: device.dataPath, inside: root),
                 let size = try? sizer.allocatedSize(of: id)
             else { continue }
             let busy = usage.isInUse(id)
+            var badges: Set<FileBadge> = [.irreversible]
+            if busy { badges.insert(.inUse) }
+            // nil: the runtimes could not be listed, so whether it is gone is unknown.
+            let runtimeGone = installed.map { !$0.contains(device.runtimeIdentifier) }
+            if runtimeGone == false { badges.insert(.runtimeNotMounted) }
             items.append(
                 FileItem(
                     id: id, group: .simulators, title: "\(device.name) · \(device.runtime)", size: size,
-                    action: .simctlDelete(udid: device.udid), allowedRoot: root,
-                    badges: busy ? [.irreversible, .inUse] : [.irreversible], selectable: !busy, preselected: !busy))
+                    action: .simctlDelete(udid: device.udid), allowedRoot: root, badges: badges, selectable: !busy,
+                    preselected: !busy && runtimeGone == true))
         }
         return (items, false)
     }

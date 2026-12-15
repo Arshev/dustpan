@@ -3,16 +3,6 @@ import Testing
 
 @testable import DustpanCore
 
-/// Never runs a real `simctl`: answers `list` with a fixture.
-private struct FakeSimctl: CommandRunning {
-    let listJSON: Data
-    func run(
-        _ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>
-    ) async throws -> ProcessResult {
-        ProcessResult(status: 0, stdout: listJSON, stderr: Data())
-    }
-}
-
 private struct FakeUsage: UsageSnapshotting {
     let value: UsageSnapshot
     func snapshot() async -> UsageSnapshot { value }
