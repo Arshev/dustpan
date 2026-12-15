@@ -61,6 +61,40 @@ struct HomeScannerTests {
         #expect(other.allowedRoot == home.url.appending(path: "Library/Caches"))
     }
 
+    /// Caches macOS itself writes under names without the `com.apple.` prefix are system caches too.
+    @Test func knownAppleCachesWithoutPrefixAreSystem() throws {
+        let home = try TempHome()
+        let apple = ["CloudKit", "GeoServices", "GameKit", "PassKit", "FamilyCircle", "TemporaryItems", "Metadata", "SiriTTS"]
+        for name in apple { try home.make("Library/Caches/\(name)/a") }
+        try home.make("Library/Caches/org.example.app/a")
+        try home.make("Library/Caches/cloudkit-sample-tool/a")
+        let result = scan(home)
+        for name in apple {
+            let cache = try #require(item(result, .appCaches, name))
+            #expect(cache.badges == [.system] && !cache.preselected && cache.selectable, "\(name)")
+        }
+        #expect(try #require(item(result, .appCaches, "org.example.app")).preselected)
+        #expect(try #require(item(result, .appCaches, "cloudkit-sample-tool")).preselected)
+    }
+
+    /// Browsers for test runners are not downloaded again by themselves: tests fail until a manual install.
+    @Test func testRunnerBrowsersAreNotPreselected() throws {
+        let home = try TempHome()
+        try home.make(".cache/ms-playwright/chromium-1/a")
+        try home.make(".cache/puppeteer/chrome/a")
+        try home.make("Library/Caches/ms-playwright/webkit-1/a")
+        try home.make(".cache/pre-commit/a")
+        let result = scan(home)
+        for found in [
+            item(result, .userCaches, "ms-playwright"), item(result, .userCaches, "puppeteer"),
+            item(result, .packageCaches, "ms-playwright"),
+        ] {
+            let browsers = try #require(found)
+            #expect(browsers.badges == [.keepsAppsWorking] && !browsers.preselected && browsers.selectable)
+        }
+        #expect(try #require(item(result, .userCaches, "pre-commit")).preselected)
+    }
+
     @Test func exactRuleClaimsPath() throws {
         let home = try TempHome()
         try home.make("Library/Caches/Homebrew/x")
@@ -132,6 +166,9 @@ struct HomeScannerTests {
         try home.make("Downloads/new.pkg", added: Self.daysAgo(3))
         try home.make("Downloads/dump.sql", added: Self.daysAgo(100))
         try home.make("Downloads/sub/x.dmg", added: Self.daysAgo(100))
+        // Not regular files: a folder named like an installer, and a FIFO.
+        try home.make("Downloads/folder.dmg/inner.bin", added: Self.daysAgo(100))
+        #expect(mkfifo(home.path("Downloads/pipe.pkg").path(percentEncoded: false), 0o600) == 0)
         let result = scan(home)
         #expect(Set(result.items.filter { $0.group == .installers }.map(\.title)) == ["old.dmg", "new.pkg"])
         let old = try #require(item(result, .installers, "old.dmg"))

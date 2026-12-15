@@ -163,6 +163,10 @@ public struct HomeScanner: Sendable {
             let age = ageInDays(of: id, group: rule.group, now: run.now)
             if age >= days { preselect = true } else { badges.insert(.recent(days: age)) }
         }
+        if rule.system.contains(name) {
+            badges.insert(.system)
+            preselect = false
+        }
         if rule.keepsAppsWorking.contains(name) {
             badges.insert(.keepsAppsWorking)
             preselect = false

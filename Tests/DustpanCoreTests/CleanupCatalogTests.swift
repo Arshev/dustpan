@@ -54,24 +54,32 @@ private func exactPaths() -> [String] {
         #expect(rules(.containerCaches).map(\.preselect) == [.always])
         #expect(rules(.appCaches).map(\.kind) == [.children("Library/Caches")])
         #expect(rules(.appCaches).map(\.preselect) == [.exceptPrefix("com.apple.")])
+        #expect(
+            rules(.appCaches).map(\.system) == [
+                ["CloudKit", "GeoServices", "GameKit", "PassKit", "FamilyCircle", "TemporaryItems", "Metadata", "SiriTTS"]
+            ])
 
         let user = rules(.userCaches)
         #expect(user.count == 1)
         #expect(user[0].kind == .children(".cache"))
+        // Browsers of test runners are not recreated by themselves: not preselected, "apps need it".
         #expect(
             user[0].preselect
-                == .allowlist([
-                    "uv", "pip", "pre-commit", "node", "node-gyp", "rubocop_cache", "selenium", "puppeteer",
-                    "ms-playwright", "gh",
-                ]))
+                == .allowlist(["uv", "pip", "pre-commit", "node", "node-gyp", "rubocop_cache", "selenium", "gh"]))
         #expect(user[0].keepsAppsWorking.contains("huggingface"))
         #expect(user[0].keepsAppsWorking.contains("codex-runtimes"))
-        #expect(user[0].keepsAppsWorking == ["huggingface", "codex-runtimes", "torch", "whisper", "lm-studio", "ollama"])
+        #expect(
+            user[0].keepsAppsWorking == [
+                "huggingface", "codex-runtimes", "torch", "whisper", "lm-studio", "ollama", "ms-playwright", "puppeteer",
+            ])
 
         #expect(!exactPaths().contains(".cache/huggingface"))
 
         let packages = rules(.packageCaches)
-        #expect(packages.allSatisfy { $0.preselect == .always })
+        let playwright = packages.filter { $0.kind == .exact("Library/Caches/ms-playwright") }
+        #expect(playwright.map(\.preselect) == [.never])
+        #expect(playwright.map(\.keepsAppsWorking) == [["ms-playwright"]])
+        #expect(packages.allSatisfy { $0.preselect == .always || $0.kind == .exact("Library/Caches/ms-playwright") })
         #expect(packages.contains { $0.kind == .children(".npm/_npx") })
         let expectedExact: Set<String> = [
             ".npm/_cacache", "Library/Caches/Yarn", "Library/pnpm/store", "Library/Caches/Homebrew",
