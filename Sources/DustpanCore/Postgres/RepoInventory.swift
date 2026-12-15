@@ -45,6 +45,24 @@ public struct RepoInventory: Equatable, Sendable {
     }
 }
 
+/// What kept the owners from being read in full. The interface names it (ruling R17): "git not found" tells the user
+/// something else than "can't read ~/dev/infra/data".
+public struct InventoryGaps: Equatable, Sendable {
+    public var gitMissing: Bool
+    /// Canonical common git dirs whose worktrees or branches could not be read.
+    public var failedRepos: [URL]
+    /// Folders the scan could not read that lie outside every known checkout.
+    public var unreadablePaths: [URL]
+
+    public var isEmpty: Bool { !gitMissing && failedRepos.isEmpty && unreadablePaths.isEmpty }
+
+    public init(gitMissing: Bool = false, failedRepos: [URL] = [], unreadablePaths: [URL] = []) {
+        self.gitMissing = gitMissing
+        self.failedRepos = failedRepos
+        self.unreadablePaths = unreadablePaths
+    }
+}
+
 /// Every repository's owners, plus what could not be read. An incomplete result must never be read as "no
 /// owner": a database of live work would look like an orphan.
 public struct RepoInventoryResult: Equatable, Sendable {
@@ -54,7 +72,10 @@ public struct RepoInventoryResult: Equatable, Sendable {
     public var gitMissing: Bool
     /// Folders the scan could not read that lie outside every known checkout: a repository could hide there.
     public var unreadablePaths: [URL]
-    public var isComplete: Bool { !gitMissing && failedRepos.isEmpty && unreadablePaths.isEmpty }
+    public var gaps: InventoryGaps {
+        InventoryGaps(gitMissing: gitMissing, failedRepos: failedRepos, unreadablePaths: unreadablePaths)
+    }
+    public var isComplete: Bool { gaps.isEmpty }
 
     public init(
         inventories: [RepoInventory] = [], failedRepos: [URL] = [], gitMissing: Bool = false,

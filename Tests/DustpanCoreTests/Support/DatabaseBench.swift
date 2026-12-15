@@ -69,7 +69,7 @@ struct DatabaseBench {
     func freshMatcher(_ inventory: RepoInventoryResult) async throws -> DatabaseNameMatcher {
         let names = try await client.databases(server).rows.map(\.name)
         return DatabaseNameMatcher(
-            inventories: inventory.inventories, databaseNames: names, inventoryComplete: inventory.isComplete)
+            inventories: inventory.inventories, databaseNames: names, gaps: inventory.gaps)
     }
 
     /// A client that runs psql against the cluster and remembers every argument list.
@@ -164,7 +164,7 @@ final class AfterDumpRunner: CommandRunning, @unchecked Sendable {
     {
         let result = try await ClusterOnlyRunner().run(tool, args, cwd: cwd, env: env, unsetting: unsetting)
         let target = try #require(args.first { $0.hasPrefix("--dbname=") })
-        let quoted = try #require(target.firstMatch(of: /dbname='((?:[^'\\]|\\.)*)'$/)).1
+        let quoted = try #require(target.firstMatch(of: /dbname='((?:[^'\\]|\\.)*)'(?: requirepeer='[^']*')?$/)).1
         let name = String(quoted).replacing(/\\(.)/) { String($0.1) }
         if let process = try await afterDump(name) { lock.withLock { held.append(process) } }
         return result

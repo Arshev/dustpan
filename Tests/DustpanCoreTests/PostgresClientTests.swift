@@ -48,9 +48,16 @@ private func hex(_ text: String) -> String {
     @Test func conninfoEscapes() {
         let server = PostgresServer(
             socketDirectory: URL(filePath: "/tmp/dp-sock-a b'c", directoryHint: .isDirectory), port: 5544)
+        let user = NSUserName()
         #expect(
             conninfo(server, database: #"a'b\c"#)
-                == #"host='/tmp/dp-sock-a b\'c' port='5544' dbname='a\'b\\c'"#)
+                == #"host='/tmp/dp-sock-a b\'c' port='5544' dbname='a\'b\\c' requirepeer='"# + user + "'")
+    }
+
+    /// libpq checks that the process behind the socket runs as this user (`getpeereid`): a socket put in place by
+    /// someone else between the discovery's `lstat` and the connection is refused.
+    @Test func conninfoRequiresThePeerToBeThisUser() {
+        #expect(conninfo(fakeServer, database: "x").hasSuffix(" requirepeer='\(NSUserName())'"))
     }
 
     @Test func quoteIdentifierDoublesQuotes() {
@@ -326,6 +333,40 @@ struct PostgresClientClusterTests {
 
         #expect(await sqlState { try await client.drop(name, on: server) } == "55006")
         #expect(try await cluster.exists(name))
+    }
+
+    /// A `DROP` that waits for a lock gives up after `lock_timeout` (10 s) with `55P03` instead of hanging the
+    /// cleanup. The lock: another session's open transaction that commented on the database.
+    @Test func dropWaitingForALockTimesOut() async throws {
+        let client = try await clusterClient()
+        let server = try await cluster.server()
+        let name = "t_\(syntheticID())_lock"
+        try await cluster.createDatabase(name)
+        let held = try await cluster.holdDatabaseLock(name)
+        defer { held.terminate() }
+
+        let started = ContinuousClock.now
+        #expect(await sqlState { try await client.drop(name, on: server) } == "55P03")
+        #expect(ContinuousClock.now - started < .seconds(30))
+        #expect(try await cluster.exists(name))
+    }
+
+    /// A server that does not run as the user named in `requirepeer` is refused before anything is sent.
+    @Test func requirepeerRefusesAnotherServerUser() async throws {
+        let server = try await cluster.server()
+        let psql = try #require(await PostgresTools(runner: ProcessRunner()).psql()).url
+        func run(_ peer: String?) async throws -> ProcessResult {
+            try await ClusterOnlyRunner().run(
+                psql,
+                ["-X", "-w", "-At", "--dbname=" + conninfo(server, database: "postgres", requirePeer: peer),
+                 "-c", "SELECT 1"],
+                cwd: nil, env: PostgresClient.hardeningEnv)
+        }
+        let mine = try await run(effectiveUserName())
+        #expect(mine.status == 0 && mine.stdoutString == "1\n")
+        let other = try await run("dp_synthetic_nobody")
+        #expect(other.status == 2)
+        #expect(String(decoding: other.stderr, as: UTF8.self).contains("requirepeer"))
     }
 
     @Test func dropMissingFails() async throws {

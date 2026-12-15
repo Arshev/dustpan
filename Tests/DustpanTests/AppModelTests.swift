@@ -729,7 +729,7 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         let databaseCleaner = FakeDatabaseCleaner()
         let model = makeModel(
             FakeScanner(Fixture.report([Fixture.merged])),
-            databases: FakeDatabaseScanner(DatabaseFixture.report(unverified, inventoryComplete: false)),
+            databases: FakeDatabaseScanner(DatabaseFixture.report(unverified, gaps: InventoryGaps(gitMissing: true))),
             databaseCleaner: databaseCleaner)
         await model.scan()
 
@@ -808,22 +808,39 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
     }
 
     @Test func databaseNotes() {
-        func notes(_ report: DatabaseScanReport) -> [DatabaseCardView.Note] { DatabaseCardView.notes(for: report) }
+        let home = URL(filePath: Fixture.root, directoryHint: .isDirectory)
+        let roots = [Fixture.url("dev"), Fixture.url("Projects")]
+        func notes(_ report: DatabaseScanReport, roots: [URL] = roots) -> [DatabaseCardView.Note] {
+            DatabaseCardView.notes(for: report, roots: roots, home: home)
+        }
         #expect(notes(DatabaseFixture.report([], missingTool: "psql")) == [.psqlMissing])
         #expect(notes(DatabaseFixture.none) == [])
-        #expect(notes(DatabaseFixture.report([DatabaseFixture.orphan])) == [.linksGuessed])
+        // Ruling R17: the note names the folders the owners were read from.
+        #expect(notes(DatabaseFixture.report([DatabaseFixture.orphan])) == [.linksGuessed(roots: "~/dev, ~/Projects")])
+        #expect(notes(DatabaseFixture.report([DatabaseFixture.orphan]), roots: []) == [.linksGuessed(roots: nil)])
         let busy = DatabaseFixture.report(
             [DatabaseFixture.orphan],
             servers: [
                 DatabaseFixture.server: .ok(major: 17), DatabaseFixture.otherServer: .needsPassword,
                 PostgresServer(socketDirectory: Fixture.url("pg-c"), port: 5440): .failed("FATAL: too many clients"),
-            ], inventoryComplete: false, skippedNonUTF8: 2)
+                PostgresServer(socketDirectory: Fixture.url("pg-d"), port: 5441): .failed(""),
+            ],
+            gaps: InventoryGaps(
+                failedRepos: [Fixture.url("dev/shop/.git")], unreadablePaths: [Fixture.url("dev/infra/data")]),
+            skippedNonUTF8: 2)
         #expect(
             notes(busy) == [
                 .needsPassword(server: "Postgres · 5434"),
                 .serverFailed(server: "Postgres · 5440", message: "FATAL: too many clients"),
-                .linksNotChecked, .linksGuessed, .skippedNonUTF8(2),
+                // An empty first line says nothing: the note falls back to a sentence of its own.
+                .serverFailed(server: "Postgres · 5441", message: nil),
+                .linksNotChecked(.repositories("~/dev/shop")), .linksNotChecked(.folders("~/dev/infra/data")),
+                .linksGuessed(roots: "~/dev, ~/Projects"), .skippedNonUTF8(2),
             ])
+        // Without git nothing else was read: only that is said.
+        let noGit = DatabaseFixture.report(
+            [DatabaseFixture.orphan], gaps: InventoryGaps(gitMissing: true, unreadablePaths: [Fixture.url("x")]))
+        #expect(notes(noGit) == [.linksNotChecked(.gitMissing), .linksGuessed(roots: "~/dev, ~/Projects")])
         // Two servers on one port (only with DUSTPAN_PG_SOCKET_DIRS): the folder tells them apart.
         let samePort = PostgresServer(socketDirectory: Fixture.url("pg-c"), port: 5434)
         #expect(
@@ -835,6 +852,30 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         #expect(DatabaseCardView.showsNoServers(DatabaseFixture.none))
         #expect(!DatabaseCardView.showsNoServers(DatabaseFixture.report([], missingTool: "psql")))
         #expect(!DatabaseCardView.showsNoServers(DatabaseFixture.report([])))
+    }
+
+    @Test func pathsAreShownFromHome() {
+        let home = URL(filePath: "/Users/synthetic", directoryHint: .isDirectory)
+        #expect(displayPath(URL(filePath: "/Users/synthetic/dev"), home: home) == "~/dev")
+        #expect(displayPath(URL(filePath: "/Users/synthetic/dev/", directoryHint: .isDirectory), home: home) == "~/dev")
+        #expect(displayPath(URL(filePath: "/Users/synthetic"), home: home) == "~")
+        // A whole component: a neighbour of home whose name starts the same is not inside it.
+        #expect(displayPath(URL(filePath: "/Users/synthetic-2/dev"), home: home) == "/Users/synthetic-2/dev")
+        #expect(displayPath(URL(filePath: "/Volumes/work/src"), home: home) == "/Volumes/work/src")
+        // A repository goes by its folder, not by its `.git`.
+        #expect(
+            LinksGap.all(InventoryGaps(failedRepos: [URL(filePath: "/Users/synthetic/dev/shop/.git")]), home: home)
+                == [.repositories("~/dev/shop")])
+        #expect(pathList(["a", "b", "c"]) == "a, b, c")
+        #expect(pathList(["a", "b", "c", "d"]) == "a, b, c, …")
+    }
+
+    /// The card names the folders this scan read: the roots it was given, not today's.
+    @Test func scannedRootsAreTheScansOwn() async {
+        let model = makeModel(FakeScanner(Fixture.report([])))
+        #expect(model.scannedRoots.isEmpty)
+        await model.scan()
+        #expect(model.scannedRoots == model.roots && !model.scannedRoots.isEmpty)
     }
 
     @Test func linkTextFollowsTheOwners() {

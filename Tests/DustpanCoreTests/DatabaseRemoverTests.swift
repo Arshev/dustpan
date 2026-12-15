@@ -93,7 +93,7 @@ private func scriptedRemover(_ runner: CommandRunning) throws -> DatabaseRemover
         now: { fixedDumpDate })
 }
 
-private let noOwners = DatabaseNameMatcher(inventories: [], databaseNames: [], inventoryComplete: true)
+private let noOwners = DatabaseNameMatcher(inventories: [], databaseNames: [], gaps: InventoryGaps())
 
 @Suite struct DatabaseRemoverUnitTests {
     @Test func dumpFileNameIsSafeAndStamped() {
@@ -154,6 +154,8 @@ private let noOwners = DatabaseNameMatcher(inventories: [], databaseNames: [], i
     @Test func dropErrorsMapToFailures() {
         func sql(_ state: String) -> PostgresError { .sql(state: state, message: "synthetic \(state)") }
         #expect(DatabaseRemover.dropFailure(sql("55006")) == .inUse)
+        // lock_timeout: another session holds a lock on the database, so it is in use.
+        #expect(DatabaseRemover.dropFailure(sql("55P03")) == .inUse)
         #expect(DatabaseRemover.dropFailure(sql("3D000")) == .gone)
         #expect(DatabaseRemover.dropFailure(sql("42501")) == .noPermission)
         #expect(DatabaseRemover.dropFailure(PostgresError.needsPassword) == .needsPassword)
@@ -179,6 +181,20 @@ private let noOwners = DatabaseNameMatcher(inventories: [], databaseNames: [], i
             return
         }
         #expect(garbage.calls.count == 1)
+    }
+
+    /// Without the CONNECT privilege the size is unknown: the space for the dump cannot be checked, so nothing runs.
+    @Test func unknownSizeRefusesTheDump() async throws {
+        let runner = ScriptedRunner([
+            ProcessResult(status: 0, stdout: Data("16384,\(hex("a_dev")),f,t,,0,t\n".utf8), stderr: Data())
+        ])
+        let remover = DatabaseRemover(
+            client: PostgresClient(runner: runner, psql: URL(filePath: "/nonexistent/psql")),
+            tools: PostgresTools(searchDirectories: [], runner: runner), dumper: PostgresDumper(runner: runner),
+            trash: NoTrash(), dumpDirectory: URL(filePath: "/nonexistent/dumps"), freeSpace: { Int64.max },
+            now: { fixedDumpDate })
+        #expect(await removalFailure { _ = try await remover.remove(fakeItem("a_dev"), fresh: noOwners) } == .sizeUnknown)
+        #expect(runner.calls.count == 1)
     }
 
     /// The row is found by its exact bytes: `é` precomposed and decomposed are equal as Swift strings.
@@ -585,7 +601,7 @@ struct DatabaseRemoverTests {
         let fresh = try await bench.freshMatcher(RepoInventoryResult(gitMissing: true))
         let failure = await removalFailure { _ = try await bench.remover(client: client).remove(item, fresh: fresh) }
 
-        #expect(failure == .ownersNotVerified)
+        #expect(failure == .ownersNotVerified(InventoryGaps(gitMissing: true)))
         #expect(recorder.calls.isEmpty)
         #expect(bench.dumpFiles().isEmpty && bench.trash.trashedOriginals.isEmpty)
         #expect(try await cluster.exists(name))

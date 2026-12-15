@@ -46,18 +46,20 @@ public struct DatabaseScanReport: Equatable, Sendable {
     public var servers: [PostgresServer: ServerState]
     /// "psql" when it was not found; then `servers` and `items` are empty.
     public var missingTool: String?
-    /// False: the interface says the link between databases and trees was not checked.
-    public var inventoryComplete: Bool
+    /// What of the worktrees and branches could not be read; the interface names it (ruling R17).
+    public var inventoryGaps: InventoryGaps
+    /// False: the interface says the link between databases and trees was not checked (nothing was, without psql).
+    public var inventoryComplete: Bool { missingTool == nil && inventoryGaps.isEmpty }
     public var skippedNonUTF8: Int
 
     public init(
-        items: [DatabaseItem], servers: [PostgresServer: ServerState], missingTool: String?, inventoryComplete: Bool,
-        skippedNonUTF8: Int
+        items: [DatabaseItem], servers: [PostgresServer: ServerState], missingTool: String?,
+        inventoryGaps: InventoryGaps = InventoryGaps(), skippedNonUTF8: Int
     ) {
         self.items = items
         self.servers = servers
         self.missingTool = missingTool
-        self.inventoryComplete = inventoryComplete
+        self.inventoryGaps = inventoryGaps
         self.skippedNonUTF8 = skippedNonUTF8
     }
 }
@@ -93,7 +95,7 @@ public struct DatabaseScanService: Sendable {
     public func scan() async -> DatabaseScanReport {
         guard let psql = await tools.psql() else {
             return DatabaseScanReport(
-                items: [], servers: [:], missingTool: "psql", inventoryComplete: false, skippedNonUTF8: 0)
+                items: [], servers: [:], missingTool: "psql", skippedNonUTF8: 0)
         }
         let client = PostgresClient(runner: runner, psql: psql.url)
         let servers = discovery.servers()
@@ -105,9 +107,9 @@ public struct DatabaseScanService: Sendable {
 
         let names = scans.flatMap { $0.rows.map(\.name) }
         let matcher = DatabaseNameMatcher(
-            inventories: result.inventories, databaseNames: names, inventoryComplete: result.isComplete)
+            inventories: result.inventories, databaseNames: names, gaps: result.gaps)
         var report = DatabaseScanReport(
-            items: [], servers: [:], missingTool: nil, inventoryComplete: result.isComplete, skippedNonUTF8: 0)
+            items: [], servers: [:], missingTool: nil, inventoryGaps: result.gaps, skippedNonUTF8: 0)
         for scan in scans.sorted(by: { $0.server < $1.server }) {
             report.servers[scan.server] = scan.state
             report.skippedNonUTF8 += scan.skippedNonUTF8

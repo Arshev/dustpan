@@ -147,10 +147,10 @@ enum DatabaseFixture {
 
     static func report(
         _ items: [DatabaseItem], servers: [PostgresServer: ServerState] = [server: .ok(major: 17)],
-        inventoryComplete: Bool = true, skippedNonUTF8: Int = 0, missingTool: String? = nil
+        gaps: InventoryGaps = InventoryGaps(), skippedNonUTF8: Int = 0, missingTool: String? = nil
     ) -> DatabaseScanReport {
         DatabaseScanReport(
-            items: items, servers: servers, missingTool: missingTool, inventoryComplete: inventoryComplete,
+            items: items, servers: servers, missingTool: missingTool, inventoryGaps: gaps,
             skippedNonUTF8: skippedNonUTF8)
     }
 

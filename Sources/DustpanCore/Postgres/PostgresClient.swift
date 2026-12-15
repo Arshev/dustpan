@@ -2,13 +2,30 @@ import Foundation
 
 /// libpq conninfo for `database` on `server`'s socket: every value in single quotes, `\` → `\\`, `'` → `\'`. One
 /// string, so a database name holding `=`, a space or a leading `-` stays one value.
+///
+/// `requirepeer` names this process's effective user: libpq asks the kernel who runs the process behind the socket
+/// (`getpeereid`) and refuses any other, which closes the gap between the discovery's ownership check and the
+/// connection. Left out only when the user name cannot be read (the discovery's check still applies).
 public func conninfo(_ server: PostgresServer, database: String) -> String {
+    conninfo(server, database: database, requirePeer: effectiveUserName())
+}
+
+func conninfo(_ server: PostgresServer, database: String, requirePeer: String?) -> String {
     func quoted(_ value: String) -> String {
         "'" + value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'") + "'"
     }
     var host = server.socketDirectory.path(percentEncoded: false)
     while host.count > 1, host.hasSuffix("/") { host.removeLast() }
-    return "host=\(quoted(host)) port=\(quoted(String(server.port))) dbname=\(quoted(database))"
+    var info = "host=\(quoted(host)) port=\(quoted(String(server.port))) dbname=\(quoted(database))"
+    if let requirePeer { info += " requirepeer=\(quoted(requirePeer))" }
+    return info
+}
+
+/// The name of the effective user (`getpwuid(geteuid())`); nil when it cannot be read or is empty.
+func effectiveUserName() -> String? {
+    guard let entry = getpwuid(geteuid()), let name = entry.pointee.pw_name else { return nil }
+    let text = String(cString: name)
+    return text.isEmpty ? nil : text
 }
 
 public enum PostgresError: Error, Equatable {
@@ -77,6 +94,11 @@ public struct PostgresClient: Sendable {
     /// Added for the scan queries (version, list) only, never for `DROP`.
     static let readOnlyEnv = ["PGOPTIONS": "-c default_transaction_read_only=on -c statement_timeout=15000"]
 
+    /// Added for `DROP` only: a lock someone else holds on the database fails the `DROP` after 10 seconds (`55P03`)
+    /// instead of leaving the cleanup waiting forever. Never read-only, and no statement timeout: removing the files
+    /// of a large database may take long, and cancelling it halfway helps no one.
+    static let dropEnv = ["PGOPTIONS": "-c lock_timeout=10000"]
+
     /// Tests only: the environment `inheritedPostgresVariables()` reads instead of this process's, for the task that
     /// binds it and its child tasks. A task-local, so tests never change the real environment.
     @TaskLocal static var inheritedEnvironmentForTesting: [String: String]?
@@ -106,7 +128,8 @@ public struct PostgresClient: Sendable {
     /// The longest identifier Postgres keeps (NAMEDATALEN - 1 bytes); it cuts a longer one without a word.
     static let maxNameBytes = 63
 
-    /// `DROP DATABASE` without `FORCE`: a database in use stays (`55006`). A name over `maxNameBytes` is refused
+    /// `DROP DATABASE` without `FORCE`: a database in use stays (`55006`), a lock held for over 10 seconds fails it
+    /// (`55P03`, `dropEnv`). A name over `maxNameBytes` is refused
     /// before anything runs: the server would cut it and drop the database the shorter name belongs to.
     public func drop(_ name: String, on server: PostgresServer) async throws {
         guard name.utf8.count <= Self.maxNameBytes else { throw PostgresError.nameTooLong }
@@ -139,7 +162,7 @@ public struct PostgresClient: Sendable {
         func attempt(_ database: String) async throws -> ProcessResult {
             try await Self.runHardened(
                 runner, psql, options: Self.psqlOptions, server: server, database: database, trailing: ["-c", sql],
-                extraEnv: readOnly ? Self.readOnlyEnv : [:])
+                extraEnv: readOnly ? Self.readOnlyEnv : Self.dropEnv)
         }
 
         let first = try await attempt("postgres")

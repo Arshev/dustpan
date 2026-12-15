@@ -56,7 +56,8 @@ public struct DatabaseCleanupExecutor: Sendable {
     /// Drops `items` one by one in the given order; a failing one does not stop the others. The repositories and the
     /// database names of every server are read once, before the first `DROP`, the way the scan reads them; each
     /// database is then checked again by the remover against that fresh view.
-    /// When that inventory is incomplete, every database is refused with `ownersNotVerified` (ruling R12). A server
+    /// When that inventory is incomplete, every database is refused with `ownersNotVerified` and what was not read
+    /// (rulings R12, R17). A server
     /// that does not list its names does not count: one that wants a password would block every cleanup.
     public func clean(_ items: [DatabaseItem]) async -> DatabaseCleanupReport {
         let before = try? FreeSpace.available(at: freeSpaceAt)
@@ -94,6 +95,6 @@ public struct DatabaseCleanupExecutor: Sendable {
         }
         let result = await repos
         return DatabaseNameMatcher(
-            inventories: result.inventories, databaseNames: names, inventoryComplete: result.isComplete)
+            inventories: result.inventories, databaseNames: names, gaps: result.gaps)
     }
 }

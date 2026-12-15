@@ -102,9 +102,12 @@ struct PostgresHardeningTests {
             #expect(call.args.count == prefix.count + 3)
             for (key, value) in PostgresClient.hardeningEnv { #expect(call.env[key] == value) }
             #expect(call.unsetting == ["PGHOST", "PGSSLMODE", "PSQLRC"])
-            // Read-only for the scan queries only: DROP DATABASE is a write.
+            // Read-only for the scan queries only: DROP DATABASE is a write, and waits for a lock 10 s at most.
             let readOnly = index < 2
-            #expect(call.env["PGOPTIONS"] == (readOnly ? PostgresClient.readOnlyEnv["PGOPTIONS"] : nil))
+            #expect(call.env["PGOPTIONS"] == (readOnly ? PostgresClient.readOnlyEnv : PostgresClient.dropEnv)["PGOPTIONS"])
+            if !readOnly {
+                #expect(call.env["PGOPTIONS"]?.contains("default_transaction_read_only") == false)
+            }
         }
         #expect(calls.last?.args.last == "DROP DATABASE " + PostgresClient.quoteIdentifier(name))
         // The values themselves, so that changing one is a deliberate act here too.
@@ -121,6 +124,7 @@ struct PostgresHardeningTests {
             PostgresClient.readOnlyEnv == [
                 "PGOPTIONS": "-c default_transaction_read_only=on -c statement_timeout=15000"
             ])
+        #expect(PostgresClient.dropEnv == ["PGOPTIONS": "-c lock_timeout=10000"])
     }
 
     /// `pg_dump` runs with the same hardening as psql: same environment, same unset names, the connection only

@@ -27,7 +27,9 @@ private func matcher(
     _ owners: [DatabaseOwner] = [shopTree, shopBranch, shopMain], databases: [String] = allDatabases,
     complete: Bool = true
 ) -> DatabaseNameMatcher {
-    DatabaseNameMatcher(inventories: [inventory(owners)], databaseNames: databases, inventoryComplete: complete)
+    DatabaseNameMatcher(
+        inventories: [inventory(owners)], databaseNames: databases,
+        gaps: complete ? InventoryGaps() : InventoryGaps(gitMissing: true))
 }
 
 private func status(_ m: DatabaseNameMatcher, _ name: String) -> DatabaseLinkStatus {
@@ -181,7 +183,7 @@ private func status(_ m: DatabaseNameMatcher, _ name: String) -> DatabaseLinkSta
         let b = RepoInventory(repoName: "blog", commonGitDir: URL(filePath: "/tmp/b/.git"), owners: [blog])
         let m = DatabaseNameMatcher(
             inventories: [a, b], databaseNames: ["shop_test_ft212", "blog_test_ft9", "blog_test_ft101"],
-            inventoryComplete: true)
+            gaps: InventoryGaps())
         #expect(m.knownPrefixes == [["blog", "test"], ["shop", "test"]])
         #expect(status(m, "blog_test_ft9") == .linked([blog]))
         #expect(status(m, "shop_test_ft9") == .linked([blog]))

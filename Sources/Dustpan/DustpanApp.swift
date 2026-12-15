@@ -26,7 +26,7 @@ struct ContentView: View {
             VStack(spacing: 32) {
                 HeaderView(model: model)
                 if let summary = model.cleanupSummary {
-                    CleanupResultView(summary: summary, items: model.cleanedItems)
+                    CleanupResultView(summary: summary, items: model.cleanedItems, home: model.home)
                         .transition(.opacity)
                 }
                 WorktreeCardView(model: model)

@@ -78,6 +78,38 @@ actor PostgresCluster {
         throw ClusterError.commandFailed("held connection did not appear")
     }
 
+    /// A `psql` session on `postgres` holding a lock on database `name` for 60 seconds: an open transaction that
+    /// commented on it (`COMMENT ON DATABASE` locks the database until the transaction ends). The test ends it itself.
+    func holdDatabaseLock(_ name: String) async throws -> Process {
+        let instance = try await mainInstance()
+        let bin = try await resolveBinaryDirectory()
+        let process = Process()
+        process.executableURL = bin.appending(path: "psql", directoryHint: .notDirectory)
+        process.arguments =
+            Self.connectionArguments(instance.server, database: "postgres") + [
+                "-c", "BEGIN; COMMENT ON DATABASE \(Self.quoteIdentifier(name)) IS 'held'; SELECT pg_sleep(60)",
+            ]
+        process.environment = PostgresTestEnvironment.processEnvironment()
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        for _ in 0..<100 {
+            let n = try await psql(
+                instance.server,
+                """
+                SELECT count(*) FROM pg_locks l JOIN pg_database d ON l.objid = d.oid \
+                WHERE l.locktype = 'object' AND l.classid = 'pg_database'::regclass AND l.granted \
+                AND d.datname = \(Self.quoteLiteral(name)) AND l.pid <> pg_backend_pid()
+                """,
+                database: "postgres")
+            if Int(n.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0 > 0 { return process }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        process.terminate()
+        throw ClusterError.commandFailed("held lock did not appear")
+    }
+
     /// A second cluster that wants a password (`scram-sha-256`). The password is synthetic and handed to the test.
     func withPasswordServer<T>(_ body: (PostgresServer, _ password: String) async throws -> T) async throws -> T {
         let password = "dp-synthetic-\(UUID().uuidString.prefix(8).lowercased())"

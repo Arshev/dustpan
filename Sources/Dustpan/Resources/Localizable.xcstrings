@@ -21,6 +21,16 @@
         }
       }
     },
+    "%@: the server did not answer": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: сервер не ответил"
+          }
+        }
+      }
+    },
     "%lld databases will be deleted permanently": {
       "localizations": {
         "en": {
@@ -59,7 +69,7 @@
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld баз будут удалены безвозвратно"
+                  "value": "%lld баз будет удалено безвозвратно"
                 }
               },
               "other": {
@@ -455,12 +465,12 @@
         }
       }
     },
-    "Changed since you confirmed — scan again": {
+    "changed since you confirmed — scan again": {
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Изменилось после подтверждения — просканируйте заново"
+            "value": "изменилось после подтверждения — просканируйте заново"
           }
         }
       }
@@ -807,6 +817,16 @@
         }
       }
     },
+    "its size is unknown (no access to it), so the space for the dump cannot be checked": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "размер неизвестен (нет доступа к базе), поэтому место под дамп не проверить"
+          }
+        }
+      }
+    },
     "Last activity in this worktree": {
       "localizations": {
         "ru": {
@@ -817,32 +837,92 @@
         }
       }
     },
-    "Links are guessed from database names": {
+    "links could not be checked": {
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Связь угадана по имени базы"
+            "value": "связи не проверены"
           }
         }
       }
     },
-    "links could not be checked: git not found or a repository could not be read": {
+    "Links guessed from database names, checked against %@": {
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "связь не проверена: git не найден или репозиторий не прочитан"
+            "value": "Связи угаданы по именам баз и сверены с репозиториями в %@"
           }
         }
       }
     },
-    "Links not checked: git not found or a repository could not be read": {
+    "Links guessed from database names; no project folders found": {
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Связь не проверена: git не найден или репозиторий не прочитан"
+            "value": "Связи угаданы по именам баз; папки проектов не найдены"
+          }
+        }
+      }
+    },
+    "Links not checked: can't read %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Связи не проверены: нет доступа к %@"
+          }
+        }
+      }
+    },
+    "links not checked: can't read %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "связи не проверены: нет доступа к %@"
+          }
+        }
+      }
+    },
+    "Links not checked: git could not read %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Связи не проверены: git не смог прочитать %@"
+          }
+        }
+      }
+    },
+    "links not checked: git could not read %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "связи не проверены: git не смог прочитать %@"
+          }
+        }
+      }
+    },
+    "Links not checked: git not found": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Связи не проверены: git не найден"
+          }
+        }
+      }
+    },
+    "links not checked: git not found": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "связи не проверены: git не найден"
           }
         }
       }

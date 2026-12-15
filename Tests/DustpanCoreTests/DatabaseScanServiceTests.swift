@@ -78,6 +78,7 @@ private func service(
         let report = await scan.scan()
 
         #expect(report.missingTool == "psql")
+        #expect(!report.inventoryComplete)
         #expect(report.items.isEmpty)
         #expect(report.servers.isEmpty)
     }
@@ -107,7 +108,7 @@ struct DatabaseScanServiceTests {
         let report = await service(discovery: [server.socketDirectory], inventory: { inventory }).scan()
 
         #expect(report.missingTool == nil)
-        #expect(report.inventoryComplete)
+        #expect(report.inventoryComplete && report.inventoryGaps == InventoryGaps())
         guard case .ok(let major) = report.servers[server] else {
             Issue.record("server state \(String(describing: report.servers[server]))")
             return
@@ -146,6 +147,7 @@ struct DatabaseScanServiceTests {
         let report = await service(discovery: [server.socketDirectory], inventory: { incomplete }).scan()
 
         #expect(!report.inventoryComplete)
+        #expect(report.inventoryGaps == InventoryGaps(failedRepos: [fixture.commonGitDir]))
         let mine = report.items.filter { $0.name.hasPrefix(id) }
         #expect(mine.count == 3)
         #expect(mine.allSatisfy { !$0.verdict.preselected })
@@ -168,6 +170,7 @@ struct DatabaseScanServiceTests {
         let report = await service(discovery: [server.socketDirectory], inventory: { incomplete }).scan()
 
         #expect(!report.inventoryComplete)
+        #expect(report.inventoryGaps == InventoryGaps(unreadablePaths: incomplete.unreadablePaths))
         let mine = report.items.filter { $0.name.hasPrefix(id) }
         #expect(mine.count == 3)
         #expect(mine.allSatisfy { !$0.verdict.selectable && !$0.verdict.preselected })

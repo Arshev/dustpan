@@ -3,11 +3,14 @@ import Foundation
 /// Why one database was not dropped. Stable and small: the app turns it into a short localized message.
 public enum DatabaseFailure: Equatable, Sendable {
     case inUse, gone, changedSinceConfirmation, notAllowed, noPermission, needsPassword
-    /// The fresh list of worktrees and branches is incomplete, so a new owner could not be ruled out (ruling R12).
-    case ownersNotVerified
+    /// The fresh list of worktrees and branches is incomplete, so a new owner could not be ruled out (ruling R12);
+    /// what could not be read, from the executor's own fresh inventory (ruling R17).
+    case ownersNotVerified(InventoryGaps)
     /// No `psql` to talk to the server with when the cleanup started (the app's cleaner says so; nothing ran).
     case psqlMissing
     case dumpToolMissing(serverMajor: Int), notEnoughSpaceForDump
+    /// The size of a database that needs a dump is unknown (no CONNECT privilege): the space cannot be checked.
+    case sizeUnknown
     case dumpFailed(String?), dumpNotTrashed(path: String), failed(String?)
 }
 
@@ -80,7 +83,7 @@ public struct DatabaseRemover: Sendable {
     /// `55006`, so only a database dropped and created again under the same name within that moment could be hit.
     /// While `pg_dump` runs, its own session keeps anyone else from dropping the database.
     public func remove(_ item: DatabaseItem, fresh: DatabaseNameMatcher) async throws -> DatabaseRemovalOutcome {
-        guard fresh.inventoryComplete else { throw DatabaseRemovalError(.ownersNotVerified) }
+        guard fresh.inventoryComplete else { throw DatabaseRemovalError(.ownersNotVerified(fresh.gaps)) }
         let server = item.id.server
 
         let row = try await currentRow(of: item)
@@ -138,17 +141,17 @@ public struct DatabaseRemover: Sendable {
         guard Set(owners).isSubset(of: shownOwners) else { throw DatabaseRemovalError(.changedSinceConfirmation) }
     }
 
-    /// Step 3: the tool, the space, the dump, the Trash. A dump that failed is deleted; one the Trash refused stays
+    /// Step 3: the size, the tool, the space, the dump, the Trash. A dump that failed is deleted; one the Trash refused stays
     /// where it is, and the error says where.
     private func dumpToTrash(
         _ row: DatabaseRow, serverMajor: Int, on server: PostgresServer
     ) async throws -> DatabaseRemovalOutcome {
+        // No CONNECT privilege: the size is unknown, so the space for the dump cannot be checked.
+        guard let size = row.size else { throw DatabaseRemovalError(.sizeUnknown) }
         guard let pgDump = await tools.pgDump(forServerMajor: serverMajor) else {
             throw DatabaseRemovalError(.dumpToolMissing(serverMajor: serverMajor))
         }
-        guard let size = row.size, let free = freeSpace(), free >= size else {
-            throw DatabaseRemovalError(.notEnoughSpaceForDump)
-        }
+        guard let free = freeSpace(), free >= size else { throw DatabaseRemovalError(.notEnoughSpaceForDump) }
 
         let file: URL
         do {
@@ -227,7 +230,8 @@ public struct DatabaseRemover: Sendable {
     /// Step 4: what the `DROP` failing means.
     static func dropFailure(_ error: Error) -> DatabaseFailure {
         switch error {
-        case PostgresError.sql(state: "55006", _): .inUse
+        // 55P03: lock_timeout ran out, another session holds a lock on the database: in use as well.
+        case PostgresError.sql(state: "55006", _), PostgresError.sql(state: "55P03", _): .inUse
         case PostgresError.sql(state: "3D000", _): .gone
         case PostgresError.sql(state: "42501", _): .noPermission
         case PostgresError.needsPassword: .needsPassword

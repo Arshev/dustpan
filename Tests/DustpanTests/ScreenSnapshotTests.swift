@@ -104,6 +104,21 @@ import Testing
         }
     }
 
+    /// The owners could not all be read (ruling R17): the card names the repository and the folder, nothing is
+    /// selectable, and the last note names the project folders that were read.
+    @Test(arguments: Snapshot.Look.allCases)
+    func resultsWithUnverifiedDatabases(_ look: Snapshot.Look) async {
+        let databases = DatabaseFixture.report(
+            DatabaseFixture.unverified([DatabaseFixture.orphanDump, DatabaseFixture.linked, DatabaseFixture.orphan]),
+            gaps: InventoryGaps(
+                failedRepos: [URL(filePath: "\(Fixture.root)/dev/blog/.git", directoryHint: .isDirectory)],
+                unreadablePaths: [URL(filePath: "\(Fixture.root)/dev/infra/data", directoryHint: .isDirectory)]))
+        let model = await Self.scanned(Fixture.report([Fixture.merged]), databases: databases)
+        await check("results-databases-unverified", look: look, size: CGSize(width: 640, height: 1000)) {
+            ContentView(model: model)
+        }
+    }
+
     @Test(arguments: Snapshot.Look.allCases)
     func cleanupAllRemoved(_ look: Snapshot.Look) async {
         var vendor = RemovalOutcome(trashedTo: Fixture.url(".Trash/vendor-sync"), pruned: true, branchKept: "vendor-sync")
@@ -162,6 +177,27 @@ import Testing
             "result-databases", CleanupSummary(databases: databases, worktrees: worktrees), look: look, height: 320)
     }
 
+    /// Databases the cleanup refused before anything ran: what its own fresh read could not reach (ruling R17), an
+    /// unknown size, a change since the confirmation, and an error without a message.
+    @Test(arguments: Snapshot.Look.allCases)
+    func cleanupWithRefusedDatabases(_ look: Snapshot.Look) async {
+        let gaps = InventoryGaps(
+            unreadablePaths: [URL(filePath: "\(Fixture.root)/dev/infra/data", directoryHint: .isDirectory)])
+        let databases = DatabaseCleanupReport(
+            results: [
+                DatabaseCleanupResult(
+                    id: DatabaseFixture.orphanDump.id, name: DatabaseFixture.orphanDump.name,
+                    error: .ownersNotVerified(gaps)),
+                DatabaseCleanupResult(id: DatabaseFixture.linked.id, name: "shop_dev_ft212", error: .sizeUnknown),
+                DatabaseCleanupResult(
+                    id: DatabaseFixture.ambiguous.id, name: DatabaseFixture.ambiguous.name,
+                    error: .changedSinceConfirmation),
+                DatabaseCleanupResult(id: DatabaseFixture.orphan.id, name: DatabaseFixture.orphan.name, error: .failed("")),
+            ], freeBefore: 50_000_000_000, freeAfter: 50_000_000_000, dumpsTrashedBytes: 0)
+        await checkResult(
+            "result-databases-refused", CleanupSummary(databases: databases, worktrees: nil), look: look, height: 260)
+    }
+
     @Test(arguments: Snapshot.Look.allCases)
     func cleanupNothingRemoved(_ look: Snapshot.Look) async {
         let report = CleanupReport(
@@ -177,7 +213,8 @@ import Testing
     ) async -> AppModel {
         let model = AppModel(
             scanner: FakeScanner(report), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(databases),
-            databaseCleaner: FakeDatabaseCleaner(), freeSpace: { 50_000_000_000 }, environment: [:],
+            databaseCleaner: FakeDatabaseCleaner(), freeSpace: { 50_000_000_000 },
+            environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev:\(Fixture.root)/Projects"],
             home: URL(filePath: Fixture.root))
         await model.scan()
         return model
@@ -195,7 +232,7 @@ import Testing
         let items = Dictionary(uniqueKeysWithValues: Fixture.representative.map { ($0.id, $0) })
         // The freed amount counts up (14 steps of 55 ms, then a 0.2 s animation): wait for the final figure.
         await check("\(name)", look: look, size: CGSize(width: 640, height: height), settle: .milliseconds(1_000)) {
-            CleanupResultView(summary: summary, items: items).padding(32)
+            CleanupResultView(summary: summary, items: items, home: URL(filePath: Fixture.root)).padding(32)
         }
     }
 

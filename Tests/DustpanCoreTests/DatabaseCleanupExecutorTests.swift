@@ -110,7 +110,13 @@ struct DatabaseCleanupExecutorTests {
 
         let report = await executor(bench, inventory: { incomplete }).clean(items)
 
-        #expect(report.results.map(\.error) == [.ownersNotVerified, .ownersNotVerified])
+        // Ruling R17: the refusal names the cause the executor found in its own fresh inventory.
+        #expect(report.results.map(\.error) == [.ownersNotVerified(fresh.gaps), .ownersNotVerified(fresh.gaps)])
+        #expect(
+            fresh.gaps
+                == (cause == "gitMissing"
+                    ? InventoryGaps(gitMissing: true)
+                    : InventoryGaps(failedRepos: [canonicalURL(bench.fixture.commonGitDir) ?? bench.fixture.commonGitDir])))
         #expect(report.results.allSatisfy { $0.outcome == nil })
         #expect(report.dumpsTrashedBytes == 0)
         #expect(bench.dumpFiles().isEmpty && bench.trash.trashedOriginals.isEmpty)

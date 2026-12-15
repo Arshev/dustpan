@@ -7,6 +7,8 @@ struct CleanupResultView: View {
     let summary: CleanupSummary
     /// Items as they were when cleaned, to name them after the rescan dropped them.
     let items: [URL: WorktreeItem]
+    /// Paths inside it are shown as `~/…`.
+    var home: URL = .homeDirectory
     @State private var shownFreed: Int64 = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -147,7 +149,7 @@ struct CleanupResultView: View {
         case .notConfirmed: String(localized: "unsaved work was not confirmed", bundle: .module)
         case .refused: String(localized: "refused: not the selected worktree's own files", bundle: .module)
         case .notDeletable: String(localized: "it can no longer be removed", bundle: .module)
-        case .changedSinceConfirmation: String(localized: "Changed since you confirmed — scan again", bundle: .module)
+        case .changedSinceConfirmation: String(localized: "changed since you confirmed — scan again", bundle: .module)
         case .unreadable: String(localized: "a folder inside could not be read", bundle: .module)
         case .gitNotFound: String(localized: "git not found", bundle: .module)
         case .gitFailed(let detail?): detail
@@ -161,21 +163,38 @@ struct CleanupResultView: View {
         switch failure {
         case .inUse: Text("someone is connected to it", bundle: .module)
         case .gone: Text("it no longer exists", bundle: .module)
-        case .changedSinceConfirmation: Text("Changed since you confirmed — scan again", bundle: .module)
+        case .changedSinceConfirmation: Text("changed since you confirmed — scan again", bundle: .module)
         case .notAllowed: Text("it is a project or system database", bundle: .module)
         case .noPermission: Text("no permission to delete it", bundle: .module)
         case .needsPassword: Text("the server requires a password", bundle: .module)
-        case .ownersNotVerified:
-            Text("links could not be checked: git not found or a repository could not be read", bundle: .module)
+        case .ownersNotVerified(let gaps):
+            // Ruling R17: what the cleanup's own fresh read could not reach.
+            joined(LinksGap.all(gaps, home: home).map(reason))
         case .psqlMissing: Text("psql not found", bundle: .module)
         case .dumpToolMissing(let major): Text("pg_dump \(major) or newer not found", bundle: .module)
         case .notEnoughSpaceForDump: Text("not enough free space for the dump", bundle: .module)
-        case .dumpFailed(let detail?): Text("the dump failed: \(detail)", bundle: .module)
-        case .dumpFailed(nil): Text("the dump failed", bundle: .module)
+        case .sizeUnknown:
+            Text("its size is unknown (no access to it), so the space for the dump cannot be checked", bundle: .module)
+        case .dumpFailed(let detail?) where !detail.isEmpty: Text("the dump failed: \(detail)", bundle: .module)
+        case .dumpFailed: Text("the dump failed", bundle: .module)
         case .dumpNotTrashed(let path):
             Text("the dump could not be moved to the Trash; it is at \(path)", bundle: .module)
-        case .failed(let detail?): Text(verbatim: detail)
-        case .failed(nil): Text("Postgres reported an error", bundle: .module)
+        case .failed(let detail?) where !detail.isEmpty: Text(verbatim: detail)
+        case .failed: Text("Postgres reported an error", bundle: .module)
+        }
+    }
+
+    /// "a; b". An empty list (the executor never refuses without a cause) still says what happened.
+    private func joined(_ reasons: [Text]) -> Text {
+        guard let first = reasons.first else { return Text("links could not be checked", bundle: .module) }
+        return reasons.dropFirst().reduce(first) { $0 + Text(verbatim: "; ") + $1 }
+    }
+
+    private func reason(_ gap: LinksGap) -> Text {
+        switch gap {
+        case .gitMissing: Text("links not checked: git not found", bundle: .module)
+        case .repositories(let paths): Text("links not checked: git could not read \(paths)", bundle: .module)
+        case .folders(let paths): Text("links not checked: can't read \(paths)", bundle: .module)
         }
     }
 

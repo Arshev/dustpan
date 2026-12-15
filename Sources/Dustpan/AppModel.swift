@@ -28,7 +28,10 @@ enum SettingsKey {
     /// Items as they were when cleaned: the rescan drops the removed ones, the result still names them.
     private(set) var cleanedItems: [URL: WorktreeItem] = [:]
 
-    private let home: URL
+    /// Paths inside it are shown as `~/…`.
+    let home: URL
+    /// The project folders the last scan read the worktrees and branches from: the database card names them.
+    private(set) var scannedRoots: [URL] = []
     private let environment: [String: String]
     private let scanner: any WorktreeScanning
     private let cleaner: any WorktreeCleaning
@@ -108,6 +111,7 @@ enum SettingsKey {
     private func runScan(keepSelection: Bool) async {
         phase = .scanning
         let roots = roots
+        scannedRoots = roots
         let scanner = scanner
         let databaseScanner = databaseScanner
         async let worktrees = scanner.scan(roots: roots)

@@ -29,14 +29,15 @@ public enum NameTokens {
 /// of that remainder (rulings R8, R16).
 public struct DatabaseNameMatcher: Sendable {
     private let owners: [(owner: DatabaseOwner, keys: Set<String>)]
-    /// False when the worktrees and branches could not all be read: no orphans, and no drop (ruling R12).
-    public let inventoryComplete: Bool
+    /// What of the worktrees and branches could not be read. Not empty: no orphans, and no drop (ruling R12).
+    public let gaps: InventoryGaps
+    public var inventoryComplete: Bool { gaps.isEmpty }
     public let knownPrefixes: [[String]]
 
-    public init(inventories: [RepoInventory], databaseNames: [String], inventoryComplete: Bool) {
+    public init(inventories: [RepoInventory], databaseNames: [String], gaps: InventoryGaps) {
         let owners = Set(inventories.flatMap(\.owners)).sorted().map { (owner: $0, keys: Self.keys(of: $0)) }
         self.owners = owners
-        self.inventoryComplete = inventoryComplete
+        self.gaps = gaps
         var prefixes = Set<[String]>()
         for name in databaseNames {
             for base in Self.bases(NameTokens.tokens(name)) where base.count >= 2 {

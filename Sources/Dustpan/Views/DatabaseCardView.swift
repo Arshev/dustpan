@@ -106,12 +106,18 @@ struct DatabaseCardView: View {
     enum Note: Equatable {
         case psqlMissing
         case needsPassword(server: String)
-        case serverFailed(server: String, message: String)
-        case linksNotChecked, linksGuessed
+        /// nil: the server said nothing that could be shown.
+        case serverFailed(server: String, message: String?)
+        case linksNotChecked(LinksGap)
+        /// The project folders the owners were read from (ruling R17); nil when there were none.
+        case linksGuessed(roots: String?)
         case skippedNonUTF8(Int)
     }
 
-    static func notes(for report: DatabaseScanReport) -> [Note] {
+    /// - Parameters:
+    ///   - roots: the project folders the scan read the worktrees and branches from.
+    ///   - home: paths inside it are shown as `~/…`.
+    static func notes(for report: DatabaseScanReport, roots: [URL], home: URL) -> [Note] {
         if report.missingTool != nil { return [.psqlMissing] }
         var notes: [Note] = []
         let servers = report.servers.keys.sorted()
@@ -119,12 +125,16 @@ struct DatabaseCardView: View {
             let name = label(of: server, among: servers)
             switch report.servers[server] {
             case .needsPassword: notes.append(.needsPassword(server: name))
-            case .failed(let message): notes.append(.serverFailed(server: name, message: message))
+            case .failed(let message):
+                let shown = message.trimmingCharacters(in: .whitespaces).isEmpty ? nil : message
+                notes.append(.serverFailed(server: name, message: shown))
             case .ok, nil: break
             }
         }
-        if !report.inventoryComplete && !report.items.isEmpty { notes.append(.linksNotChecked) }
-        if !report.items.isEmpty { notes.append(.linksGuessed) }
+        if !report.items.isEmpty {
+            notes += LinksGap.all(report.inventoryGaps, home: home).map(Note.linksNotChecked)
+            notes.append(.linksGuessed(roots: roots.isEmpty ? nil : pathList(roots.map { displayPath($0, home: home) })))
+        }
         if report.skippedNonUTF8 > 0 { notes.append(.skippedNonUTF8(report.skippedNonUTF8)) }
         return notes
     }
@@ -140,7 +150,10 @@ struct DatabaseCardView: View {
     @ViewBuilder private var notes: some View {
         if let report {
             VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(Self.notes(for: report).enumerated()), id: \.offset) { _, note in
+                ForEach(
+                    Array(Self.notes(for: report, roots: model.scannedRoots, home: model.home).enumerated()),
+                    id: \.offset
+                ) { _, note in
                     self.note(note)
                 }
             }
@@ -159,14 +172,21 @@ struct DatabaseCardView: View {
         case .needsPassword(let server):
             self.note(
                 "lock", Text("\(server): password required — dustpan does not guess passwords", bundle: .module))
-        case .serverFailed(let server, let message):
+        case .serverFailed(let server, let message?):
             self.note("exclamationmark.triangle", Text(verbatim: "\(server): \(message)"))
-        case .linksNotChecked:
+        case .serverFailed(let server, nil):
+            self.note("exclamationmark.triangle", Text("\(server): the server did not answer", bundle: .module))
+        case .linksNotChecked(.gitMissing):
+            self.note("exclamationmark.triangle", Text("Links not checked: git not found", bundle: .module))
+        case .linksNotChecked(.repositories(let paths)):
+            self.note("exclamationmark.triangle", Text("Links not checked: git could not read \(paths)", bundle: .module))
+        case .linksNotChecked(.folders(let paths)):
+            self.note("exclamationmark.triangle", Text("Links not checked: can't read \(paths)", bundle: .module))
+        case .linksGuessed(let roots?):
+            self.note("info.circle", Text("Links guessed from database names, checked against \(roots)", bundle: .module))
+        case .linksGuessed(nil):
             self.note(
-                "exclamationmark.triangle",
-                Text("Links not checked: git not found or a repository could not be read", bundle: .module))
-        case .linksGuessed:
-            self.note("info.circle", Text("Links are guessed from database names", bundle: .module))
+                "info.circle", Text("Links guessed from database names; no project folders found", bundle: .module))
         case .skippedNonUTF8(let count):
             self.note(
                 "exclamationmark.triangle",
