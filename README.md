@@ -9,6 +9,21 @@ Scans the usual places where junk piles up — caches, logs, old installers in
 Downloads, build artifacts left by developer tools — shows you exactly what it
 found, and removes only what you select. Nothing is uploaded anywhere.
 
+What it covers:
+
+- **Junk:** app caches in `~/Library/Caches`, container caches, known recoverable caches in `~/.cache`, logs older than
+  14 days, and `.dmg`/`.pkg` installers older than 14 days in Downloads (other files there are never shown).
+- **Development:** Xcode DerivedData, package manager caches, unavailable simulators, and `node_modules`, `target`,
+  coverage and big logs in idle git checkouts. Xcode Archives and DeviceSupport are shown but never preselected;
+  `Docker.raw` is only shown, with a hint to run `docker system prune`.
+- **Worktrees** and **Postgres databases**, described below.
+
+Files go to the Trash; only what programs recreate on their own is preselected. Big project logs are emptied in place
+and simulators are deleted with `xcrun simctl`; both ask first. Anything a running program uses is left alone.
+
+**Full Disk Access.** dustpan asks for it (a note with a button that opens the setting) when it cannot read a folder under `~/Library`:
+macOS hides the caches inside app containers from programs that lack it. Without it, dustpan still works with what it can see and says which folders it skipped.
+
 It also lists the databases of your local Postgres servers (found by their unix sockets in `/tmp`, nothing over the
 network), guesses which worktree or branch each one belongs to from its name, and drops the ones whose work is gone.
 A database whose name has no `test` part (`test`, `tests`, `testing` or `test2`, split at anything but ASCII letters and
