@@ -14,7 +14,7 @@ public struct RepoScanResult: Equatable, Sendable {
 }
 
 /// Pure filesystem search for repositories under project folders. Runs no processes; never follows
-/// symlinks; silently skips unreadable directories.
+/// symlinks; a directory it cannot read is recorded in `unreadable` (ruling R10) and the walk goes on.
 public struct RepoScanner: Sendable {
     public static let defaultRootNames = ["dev", "Developer", "Projects", "code", "src"]
 

@@ -166,6 +166,22 @@ private struct FixedRunner: CommandRunning {
         #expect(result.unreadablePaths.isEmpty)
     }
 
+    /// "Inside a checkout" compares whole path components: `repo-2` next to the checkout `repo` is not inside it.
+    @Test func unreadableSiblingWithACheckoutNamePrefixIsAGap() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let sibling = fixture.root.appending(path: fixture.repo.lastPathComponent + "-2", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: sibling, withIntermediateDirectories: true)
+        try lock(sibling)
+        defer { unlock(sibling) }
+
+        let result = await reader().read(roots: [fixture.root])
+        let checkout = result.inventories.flatMap(\.owners).compactMap(\.worktreePath)
+        try #require(checkout.map(\.lastPathComponent) == ["repo"], "\(checkout)")
+        #expect(!result.isComplete)
+        #expect(result.unreadablePaths == [canonicalURL(sibling)])
+    }
+
     @Test func missingRootIsNotAGap() async throws {
         let fixture = try GitFixture()
         defer { fixture.cleanup() }
