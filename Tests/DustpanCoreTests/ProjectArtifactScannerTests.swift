@@ -85,6 +85,21 @@ struct ProjectArtifactScannerTests {
         #expect(item(result.items, "repo / coverage") == nil)
     }
 
+    /// Only what git ignores is offered: an untracked folder or big log that no ignore rule covers stays.
+    @Test func untrackedButNotIgnoredIsNotOffered() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let repo = fixture.repo
+        try commitIgnore(fixture, in: repo, ["node_modules/"])
+        try write(repo, "package.json")
+        try write(repo, "node_modules/pkg/index.js")
+        try write(repo, "coverage/lcov.info")
+        try write(repo, "log/x.log", bytes: 2 * 1_048_576)
+
+        let titles = await scan(fixture).items.map(\.title)
+        #expect(titles == ["repo / node_modules"])
+    }
+
     @Test func targetNeedsManifest() async throws {
         let fixture = try GitFixture()
         defer { fixture.cleanup() }
@@ -257,13 +272,62 @@ struct ProjectArtifactScannerTests {
         #expect(await scan(fixture).items.map(\.title) == ["repo / Keep/coverage"])
     }
 
+    /// The index holds the decomposed spelling (`core.precomposeunicode=false`), the folder on disk the composed
+    /// one: git cannot match them, the Unicode fold must.
     @Test func decomposedAndComposedNamesAreTheSameFolder() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let repo = fixture.repo
+        guard caseInsensitiveVolume(repo) else { return }
+        try commitIgnore(fixture, in: repo, ["coverage/"])
+        let decomposed = "cafe\u{301}/coverage/keep"
+        try write(repo, decomposed)
+        try fixture.git(["-c", "core.precomposeunicode=false", "add", "-f", "--", decomposed], in: repo)
+        try fixture.commit(in: repo, file: "other.txt", message: "decomposed name", date: old)
+        let index = try fixture.git(["-c", "core.quotepath=false", "ls-files", "-z", "--", ":(top)"], in: repo)
+        #expect(index.unicodeScalars.contains("\u{301}"), "the index must hold the decomposed spelling")
+        // The folder is recreated under the composed spelling.
+        try FileManager.default.removeItem(at: repo.appending(path: "cafe\u{301}"))
+        try write(repo, "caf\u{E9}/coverage/a")
+        try write(repo, "Keep/coverage/ok.txt")
+        try age(fixture, repo)
+        #expect(await scan(fixture).items.map(\.title) == ["repo / Keep/coverage"])
+    }
+
+    /// APFS treats U+1C80 (Cyrillic small rounded ve) and U+0412 (В) as one name; plain case folding does not.
+    @Test func caseVariantThatOnlyUppercasingJoinsIsTracked() async throws {
         let fixture = try GitFixture()
         defer { fixture.cleanup() }
         guard caseInsensitiveVolume(fixture.repo) else { return }
         try write(fixture.repo, "Keep/coverage/ok.txt")
         try trackUnderOtherSpelling(
-            fixture, ignore: ["coverage/"], onDisk: "caf\u{E9}/coverage/a", tracked: "cafe\u{301}/coverage/keep")
+            fixture, ignore: ["coverage/"], onDisk: "\u{1C80}/coverage/a", tracked: "\u{412}/coverage/keep")
+        #expect(await scan(fixture).items.map(\.title) == ["repo / Keep/coverage"])
+    }
+
+    @Test func foldJoinsWhatApfsJoins() {
+        let fold = ProjectArtifactScanner.folded
+        #expect(fold("caf\u{E9}") == fold("CAFE\u{301}"))
+        #expect(fold("\u{1C80}") == fold("\u{412}"))
+        #expect(fold("\u{1C84}") == fold("\u{422}"))
+        #expect(fold("\u{DC}ber") == fold("\u{FC}BER"))
+        #expect(fold("a") != fold("b"))
+    }
+
+    /// A tracked path equal to the folder itself (a file once tracked under another spelling) drops the folder.
+    @Test func trackedPathEqualToTheFolderDropsIt() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let repo = fixture.repo
+        guard caseInsensitiveVolume(repo) else { return }
+        try commitIgnore(fixture, in: repo, ["coverage/"])
+        try write(repo, "\u{FC}ber/coverage")  // a file, tracked
+        try fixture.git(["add", "-f", "--", "\u{FC}ber/coverage"], in: repo)
+        try fixture.commit(in: repo, file: "other.txt", message: "tracked file", date: old)
+        try FileManager.default.removeItem(at: repo.appending(path: "\u{FC}ber"))
+        try write(repo, "\u{DC}ber/coverage/a")  // now a folder, under another spelling
+        try write(repo, "Keep/coverage/ok.txt")
+        try age(fixture, repo)
         #expect(await scan(fixture).items.map(\.title) == ["repo / Keep/coverage"])
     }
 
@@ -289,5 +353,67 @@ struct ProjectArtifactScannerTests {
         // node_modules has no package.json (not offered itself); its cache holds a repository.
         try write(repo, "node_modules/.cache/inner/.git/HEAD")
         #expect(await scan(fixture).items.map(\.title) == ["repo / tmp/cache"])
+    }
+
+    /// A linked worktree in a folder of another name shows that folder: rows of two checkouts never read the same.
+    @Test func linkedWorktreeTitleNamesItsFolder() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let repo = fixture.repo
+        try commitIgnore(fixture, in: repo, ["node_modules/"])
+        let linked = try fixture.addWorktree(branch: "feature-x")
+        try age(fixture, linked)
+        for dir in [repo, linked] {
+            try write(dir, "package.json")
+            try write(dir, "node_modules/pkg/index.js")
+        }
+        let titles = Set(await scan(fixture).items.map(\.title))
+        #expect(titles == ["repo / node_modules", "repo \u{B7} feature-x / node_modules"])
+    }
+
+    /// Checkouts are scanned several at a time; the result keeps the order of `git worktree list`, whichever
+    /// finishes first. The main checkout is made the slowest to size.
+    @Test func checkoutOrderIsStable() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let repo = fixture.repo
+        try commitIgnore(fixture, in: repo, ["node_modules/"])
+        var dirs = [repo]
+        for name in ["wt-a", "wt-b", "wt-c", "wt-d", "wt-e", "wt-f"] {
+            let linked = try fixture.addWorktree(branch: name)
+            try age(fixture, linked)
+            dirs.append(linked)
+        }
+        for dir in dirs {
+            try write(dir, "package.json")
+            try write(dir, "node_modules/pkg/index.js")
+        }
+        for index in 0..<3000 { try write(repo, "node_modules/many/\(index).js", bytes: 16) }
+
+        let porcelain = try fixture.git(["worktree", "list", "--porcelain"], in: repo)
+        let listed = porcelain.split(separator: "\n").filter { $0.hasPrefix("worktree ") }
+            .map { URL(filePath: String($0.dropFirst("worktree ".count))).lastPathComponent }
+        let expected = listed.map { $0 == "repo" ? "repo / node_modules" : "repo \u{B7} \($0) / node_modules" }
+        #expect(expected.count == 7 && expected.first == "repo / node_modules")
+        for _ in 0..<3 {
+            #expect(await scan(fixture).items.map(\.title) == expected)
+        }
+    }
+
+    /// The `.git` search inside a candidate never follows a symlink, and an unreadable folder counts as a hit.
+    @Test func gitSearchSkipsLinksAndStopsAtUnreadable() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let repo = fixture.repo
+        try commitIgnore(fixture, in: repo, ["coverage/", "test-results/"])
+        try write(repo, "coverage/lcov.info")
+        try FileManager.default.createSymbolicLink(
+            at: repo.appending(path: "coverage/linked"), withDestinationURL: fixture.repo)  // a checkout, .git inside
+        try write(repo, "test-results/r.xml")
+        try write(repo, "test-results/locked/r.xml")
+        let locked = repo.appending(path: "test-results/locked").path(percentEncoded: false)
+        chmod(locked, 0o000)
+        defer { chmod(locked, 0o755) }
+        #expect(await scan(fixture).items.map(\.title) == ["repo / coverage"])
     }
 }

@@ -29,31 +29,73 @@ public struct ProjectArtifactScanner: Sendable {
         self.now = now
     }
 
+    /// Checkouts scanned at the same time.
+    static let parallelCheckouts = 4
+
     public func scan(roots: [URL], usage: UsageSnapshot) async -> (items: [FileItem], skipped: [URL], gitMissing: Bool) {
         guard let gitTool = tools.find("git") else { return ([], [], true) }
         let git = GitClient(runner: runner, git: gitTool)
-        var items: [FileItem] = []
-        var skipped: [URL] = []
+        var jobs: [Job] = []
         var seen = Set<URL>()
         let current = now()
         for commonDir in scanner.scan(roots: roots).commonGitDirs {
             let entries: [GitWorktreeEntry]
             do { entries = try await git.worktrees(commonGitDir: commonDir) } catch {
-                skipped.append(commonDir)
+                jobs.append(.failed(commonDir))
                 continue
             }
             let main = entries.first(where: \.isMain) ?? entries.first
             let repo = main.map { repositoryName(mainWorktree: $0) } ?? commonDir.deletingLastPathComponent().lastPathComponent
             for entry in entries where !entry.isBare && !entry.isPrunable {
                 guard let root = canonicalURL(entry.path), seen.insert(root).inserted else { continue }
-                do {
-                    items += try await scanCheckout(root, repo: repo, git: git, usage: usage, now: current)
-                } catch {
-                    skipped.append(root)
+                // A linked worktree in a folder of another name: "repo · folder", so two checkouts never share
+                // a row title.
+                let folder = root.lastPathComponent
+                jobs.append(.checkout(root, label: folder == repo ? repo : "\(repo) \u{B7} \(folder)"))
+            }
+        }
+
+        // A few checkouts at a time; results are put back in the order above, whichever finishes first.
+        var results = [[FileItem]?](repeating: nil, count: jobs.count)
+        await withTaskGroup(of: (Int, [FileItem]?).self) { group in
+            var next = 0
+            func start() {
+                guard next < jobs.count else { return }
+                let index = next
+                next += 1
+                guard case .checkout(let root, let label) = jobs[index] else {
+                    group.addTask { (index, nil) }
+                    return
+                }
+                group.addTask {
+                    (index, try? await scanCheckout(root, repo: label, git: git, usage: usage, now: current))
+                }
+            }
+            for _ in 0..<Self.parallelCheckouts { start() }
+            for await (index, found) in group {
+                results[index] = found
+                start()
+            }
+        }
+
+        var items: [FileItem] = []
+        var skipped: [URL] = []
+        for (job, found) in zip(jobs, results) {
+            if let found {
+                items += found
+            } else {
+                switch job {
+                case .failed(let url), .checkout(let url, _): skipped.append(url)
                 }
             }
         }
         return (items, skipped, false)
+    }
+
+    private enum Job: Sendable {
+        /// `git worktree list` failed for this common git dir.
+        case failed(URL)
+        case checkout(URL, label: String)
     }
 
     // MARK: - One checkout
@@ -88,8 +130,9 @@ public struct ProjectArtifactScanner: Sendable {
             offered.removeAll { candidate in
                 let name = Self.folded(candidate.relative)
                 if candidate.kind == .log { return trackedSet.contains(name) }
+                // The folder itself tracked (a file under another spelling), or anything inside it.
                 let prefix = name + "/"
-                return tracked.contains { $0.hasPrefix(prefix) }
+                return trackedSet.contains(name) || tracked.contains { $0.hasPrefix(prefix) }
                     || containsGit(root.appending(path: candidate.relative).path(percentEncoded: false))
             }
         }
@@ -122,22 +165,37 @@ public struct ProjectArtifactScanner: Sendable {
         return items
     }
 
-    /// NFC, then Unicode case folding.
+    /// The key under which a case-insensitive APFS volume sees one name: NFD, case folding, NFD again, then
+    /// upper- and lower-casing (folding alone leaves apart a few letters APFS joins, e.g. U+1C80 and "В").
+    /// It may join more than APFS does (dotless "ı" and "I"): that only drops a candidate, the safe direction.
     static func folded(_ path: String) -> String {
-        path.precomposedStringWithCanonicalMapping.folding(options: .caseInsensitive, locale: nil)
-            .precomposedStringWithCanonicalMapping
+        path.decomposedStringWithCanonicalMapping.folding(options: .caseInsensitive, locale: nil)
+            .decomposedStringWithCanonicalMapping.uppercased().lowercased()
     }
 
-    /// True when a `.git` (file or folder) lies anywhere inside `folder`. lstat only, symlinks are not followed,
-    /// the first hit ends the walk; an unreadable folder counts as a hit (not provably free of repositories).
+    /// True when a `.git` (file or folder) lies anywhere inside `folder`. The entry type comes from `readdir`
+    /// (`d_type`), lstat only when the volume does not report it; symlinks are never entered; the first hit ends
+    /// the walk; an unreadable folder counts as a hit (not provably free of repositories).
     private func containsGit(_ folder: String) -> Bool {
-        guard let names = listNames(folder) else { return true }
-        for name in names {
-            if name == ".git" { return true }
+        guard let dir = opendir(folder) else { return true }
+        var subfolders: [String] = []
+        while let entry = readdir(dir) {
+            let name = Self.name(of: entry)
+            if name == "." || name == ".." { continue }
+            if name == ".git" {
+                closedir(dir)
+                return true
+            }
             let child = folder + "/" + name
-            if lmode(child) == S_IFDIR, containsGit(child) { return true }
+            switch Int32(entry.pointee.d_type) {
+            case DT_DIR: subfolders.append(child)
+            case DT_UNKNOWN: if lmode(child) == S_IFDIR { subfolders.append(child) }
+            default: break  // DT_LNK and files: not entered
+            }
         }
-        return false
+        // Closed before descending, so a deep tree never holds one descriptor per level.
+        closedir(dir)
+        return subfolders.contains { containsGit($0) }
     }
 
     // MARK: - Walk
@@ -218,11 +276,15 @@ public struct ProjectArtifactScanner: Sendable {
         defer { closedir(dir) }
         var names: [String] = []
         while let entry = readdir(dir) {
-            let name = withUnsafePointer(to: &entry.pointee.d_name) {
-                $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) }
-            }
+            let name = Self.name(of: entry)
             if name != "." && name != ".." { names.append(name) }
         }
         return names
+    }
+
+    private static func name(of entry: UnsafeMutablePointer<dirent>) -> String {
+        withUnsafePointer(to: &entry.pointee.d_name) {
+            $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) }
+        }
     }
 }
