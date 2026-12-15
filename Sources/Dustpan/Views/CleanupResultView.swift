@@ -1,10 +1,10 @@
 import DustpanCore
 import SwiftUI
 
-/// What the last cleanup really did: space freed on the disk, what waits in the Trash, branches and commits
-/// kept, and every failure by item.
+/// What the last cleanup really did, across both sections: space freed on the disk, what waits in the Trash
+/// (worktrees and dumps), branches and commits kept, and every failure by item.
 struct CleanupResultView: View {
-    let report: CleanupReport
+    let summary: CleanupSummary
     /// Items as they were when cleaned, to name them after the rescan dropped them.
     let items: [URL: WorktreeItem]
     @State private var shownFreed: Int64 = 0
@@ -14,23 +14,32 @@ struct CleanupResultView: View {
 
     enum Headline { case allRemoved, someFailed, nothingRemoved }
 
-    /// Partly removed items (problems after the move) count as failures for the headline, not as success.
-    static func headline(of report: CleanupReport) -> Headline {
-        let removed = report.results.filter { $0.outcome != nil }
-        if removed.isEmpty && !report.results.isEmpty { return .nothingRemoved }
-        let clean = removed.filter { $0.outcome?.problems.isEmpty == true }
-        return clean.count == report.results.count ? .allRemoved : .someFailed
+    /// Both sections together. Partly removed worktrees (problems after the move) count as failures, not as success;
+    /// a database counts as removed only without an error (its dump may be in the Trash while the `DROP` failed).
+    static func headline(of summary: CleanupSummary) -> Headline {
+        let worktrees = summary.worktrees?.results ?? []
+        let databases = summary.databases?.results ?? []
+        let dropped = databases.filter { $0.error == nil }.count
+        let removed = worktrees.filter { $0.outcome != nil }.count + dropped
+        let total = worktrees.count + databases.count
+        if removed == 0 && total > 0 { return .nothingRemoved }
+        let clean = worktrees.filter { $0.outcome?.problems.isEmpty == true }.count + dropped
+        return clean == total ? .allRemoved : .someFailed
     }
 
-    private var headline: Headline { Self.headline(of: report) }
+    private var headline: Headline { Self.headline(of: summary) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
-            if report.trashedBytes > 0 {
-                line("trash", Text("\(formattedBytes(report.trashedBytes)) in Trash — space returns after you empty it", bundle: .module))
+            if summary.trashedBytes > 0 {
+                line("trash", Text("\(formattedBytes(summary.trashedBytes)) in Trash — space returns after you empty it", bundle: .module))
             }
-            ForEach(report.results, id: \.id) { result in
+            // In the order they were cleaned: databases first.
+            ForEach(summary.databases?.results ?? [], id: \.id) { result in
+                details(result)
+            }
+            ForEach(summary.worktrees?.results ?? [], id: \.id) { result in
                 details(result)
             }
         }
@@ -41,7 +50,7 @@ struct CleanupResultView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
-        .task(id: report) { await countUp() }
+        .task(id: summary) { await countUp() }
     }
 
     @ViewBuilder private var header: some View {
@@ -104,6 +113,24 @@ struct CleanupResultView: View {
         }
     }
 
+    /// A dump in the Trash (also when the `DROP` then failed: both are said), and why a database was not dropped.
+    @ViewBuilder private func details(_ result: DatabaseCleanupResult) -> some View {
+        if let outcome = result.outcome, outcome.wasDumped {
+            // The Trash may not say where it put the dump: the line stays, without a place.
+            let dumped = line("arrow.down.doc", Text("Dump of \(result.name) is in the Trash", bundle: .module))
+            if let place = outcome.dumpTrashedTo {
+                dumped.help(Text(verbatim: place.path(percentEncoded: false)))
+            } else {
+                dumped
+            }
+        }
+        if let error = result.error {
+            line(
+                "exclamationmark.triangle",
+                Text("Could not delete database \(result.name): \(reason(error))", bundle: .module), tint: .orange)
+        }
+    }
+
     private func line(_ symbol: String, _ text: Text, tint: Color? = nil) -> some View {
         Label {
             text.foregroundStyle(.secondary).textSelection(.enabled)
@@ -129,9 +156,32 @@ struct CleanupResultView: View {
         }
     }
 
+    /// A `Text`, not a `String`: it follows the window's language like the line around it.
+    private func reason(_ failure: DatabaseFailure) -> Text {
+        switch failure {
+        case .inUse: Text("someone is connected to it", bundle: .module)
+        case .gone: Text("it no longer exists", bundle: .module)
+        case .changedSinceConfirmation: Text("Changed since you confirmed — scan again", bundle: .module)
+        case .notAllowed: Text("it is a project or system database", bundle: .module)
+        case .noPermission: Text("no permission to delete it", bundle: .module)
+        case .needsPassword: Text("the server requires a password", bundle: .module)
+        case .ownersNotVerified:
+            Text("links could not be checked: git not found or a repository could not be read", bundle: .module)
+        case .psqlMissing: Text("psql not found", bundle: .module)
+        case .dumpToolMissing(let major): Text("pg_dump \(major) or newer not found", bundle: .module)
+        case .notEnoughSpaceForDump: Text("not enough free space for the dump", bundle: .module)
+        case .dumpFailed(let detail?): Text("the dump failed: \(detail)", bundle: .module)
+        case .dumpFailed(nil): Text("the dump failed", bundle: .module)
+        case .dumpNotTrashed(let path):
+            Text("the dump could not be moved to the Trash; it is at \(path)", bundle: .module)
+        case .failed(let detail?): Text(verbatim: detail)
+        case .failed(nil): Text("Postgres reported an error", bundle: .module)
+        }
+    }
+
     /// Counts up to the freed amount; with Reduce Motion the final figure appears at once.
     private func countUp() async {
-        let target = report.freedBytes
+        let target = summary.freedBytes
         guard !reduceMotion, target > 0 else {
             shownFreed = target
             return

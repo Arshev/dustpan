@@ -37,9 +37,13 @@ actor FakeCleaner: WorktreeCleaning {
 
     private(set) var calls: [Call] = []
     private let answer: (@Sendable ([WorktreeItem]) -> CleanupReport)?
+    private let journal: CallJournal?
     private let hold = Hold()
 
-    init(answer: (@Sendable ([WorktreeItem]) -> CleanupReport)? = nil) { self.answer = answer }
+    init(answer: (@Sendable ([WorktreeItem]) -> CleanupReport)? = nil, journal: CallJournal? = nil) {
+        self.answer = answer
+        self.journal = journal
+    }
 
     func holdNextClean() async { await hold.arm() }
     /// Returns once a cleanup is waiting in the held state.
@@ -48,9 +52,62 @@ actor FakeCleaner: WorktreeCleaning {
 
     func clean(_ items: [WorktreeItem], confirmed: Set<URL>, freeBytes: Int64) async -> CleanupReport {
         calls.append(Call(items: items, confirmed: confirmed, freeBytes: freeBytes))
+        await journal?.record("worktrees")
         await hold.passOrWait()
         return answer?(items) ?? Fixture.removedAll(items)
     }
+}
+
+/// Answers each database scan with the next queued report (the last one repeats).
+actor FakeDatabaseScanner: DatabaseScanning {
+    private var reports: [DatabaseScanReport]
+    private(set) var calls: [[URL]] = []
+
+    init(_ reports: DatabaseScanReport...) { self.reports = reports.isEmpty ? [DatabaseFixture.none] : reports }
+
+    var callCount: Int { calls.count }
+
+    func enqueue(_ report: DatabaseScanReport) { reports.append(report) }
+
+    func scan(roots: [URL]) async -> DatabaseScanReport {
+        calls.append(roots)
+        return reports.count > 1 ? reports.removeFirst() : reports[0]
+    }
+}
+
+/// Records what the model asked to drop and answers with `answer` (every database dropped by default).
+actor FakeDatabaseCleaner: DatabaseCleaning {
+    struct Call: Equatable {
+        var items: [DatabaseItem]
+        var roots: [URL]
+    }
+
+    private(set) var calls: [Call] = []
+    private let answer: (@Sendable ([DatabaseItem]) -> DatabaseCleanupReport)?
+    private let journal: CallJournal?
+    private let hold = Hold()
+
+    init(answer: (@Sendable ([DatabaseItem]) -> DatabaseCleanupReport)? = nil, journal: CallJournal? = nil) {
+        self.answer = answer
+        self.journal = journal
+    }
+
+    func holdNextClean() async { await hold.arm() }
+    func waitUntilHeld() async { await hold.waitUntilHeld() }
+    func release() async { await hold.release() }
+
+    func clean(_ items: [DatabaseItem], roots: [URL]) async -> DatabaseCleanupReport {
+        calls.append(Call(items: items, roots: roots))
+        await journal?.record("databases")
+        await hold.passOrWait()
+        return answer?(items) ?? DatabaseFixture.droppedAll(items)
+    }
+}
+
+/// The order in which fakes were called, across fakes.
+actor CallJournal {
+    private(set) var entries: [String] = []
+    func record(_ entry: String) { entries.append(entry) }
 }
 
 /// Holds the next call until released, and tells a waiting test when that call has arrived. Event-driven: no

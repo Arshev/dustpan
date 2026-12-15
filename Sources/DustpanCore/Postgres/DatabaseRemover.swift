@@ -5,6 +5,8 @@ public enum DatabaseFailure: Equatable, Sendable {
     case inUse, gone, changedSinceConfirmation, notAllowed, noPermission, needsPassword
     /// The fresh list of worktrees and branches is incomplete, so a new owner could not be ruled out (ruling R12).
     case ownersNotVerified
+    /// No `psql` to talk to the server with when the cleanup started (the app's cleaner says so; nothing ran).
+    case psqlMissing
     case dumpToolMissing(serverMajor: Int), notEnoughSpaceForDump
     case dumpFailed(String?), dumpNotTrashed(path: String), failed(String?)
 }

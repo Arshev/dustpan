@@ -7,10 +7,12 @@ import Testing
 private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/b"]
 
 @MainActor private func makeModel(
-    _ scanner: FakeScanner, cleaner: FakeCleaner = FakeCleaner(), free: FakeFreeSpace = FakeFreeSpace(50_000_000_000)
+    _ scanner: FakeScanner, cleaner: FakeCleaner = FakeCleaner(), free: FakeFreeSpace = FakeFreeSpace(50_000_000_000),
+    databases: FakeDatabaseScanner = FakeDatabaseScanner(), databaseCleaner: FakeDatabaseCleaner = FakeDatabaseCleaner()
 ) -> AppModel {
     AppModel(
-        scanner: scanner, cleaner: cleaner, freeSpace: { free.read() }, environment: fixtureRoots,
+        scanner: scanner, cleaner: cleaner, databaseScanner: databases, databaseCleaner: databaseCleaner,
+        freeSpace: { free.read() }, environment: fixtureRoots,
         home: URL(filePath: "\(Fixture.root)/home", directoryHint: .isDirectory))
 }
 
@@ -36,9 +38,10 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         #expect(model.phase == .idle)
         #expect(model.report == nil)
         #expect(model.selection.isEmpty)
-        #expect(model.cleanupReport == nil)
-        #expect(model.pendingConfirmation.isEmpty)
+        #expect(model.cleanupSummary == nil)
+        #expect(model.pendingConfirmation.isEmpty && model.pendingDatabases.isEmpty)
         #expect(model.cleanedItems.isEmpty)
+        #expect(model.databaseReport == nil && model.databaseSelection.isEmpty)
         #expect(model.selectedBytes == 0 && model.freeableBytes == 0 && model.foundBytes == 0)
         #expect(model.freeBytes == 123_000_000)
         #expect(free.reads == 1)
@@ -66,8 +69,8 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         try FileManager.default.createDirectory(at: home.appending(path: "dev"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
         let byDefault = AppModel(
-            scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), freeSpace: { nil },
-            environment: ["DUSTPAN_ROOTS": ""], home: home)
+            scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(),
+            databaseCleaner: FakeDatabaseCleaner(), freeSpace: { nil }, environment: ["DUSTPAN_ROOTS": ""], home: home)
         #expect(byDefault.roots == RepoScanner.defaultRoots(home: home))
         #expect(byDefault.roots.count == 1)
     }
@@ -189,7 +192,7 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         await model.clean()
         #expect(await cleaner.calls.isEmpty)
         #expect(await scanner.callCount == 1)
-        #expect(model.cleanupReport == nil)
+        #expect(model.cleanupSummary == nil)
     }
 
     @Test func cleanBeforeAnyScanDoesNothing() async {
@@ -404,7 +407,7 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
 
         #expect(await scanner.callCount == 2)
         #expect(model.phase == .results)
-        #expect(model.cleanupReport == failed)
+        #expect(model.cleanupSummary == CleanupSummary(databases: nil, worktrees: failed))
         // Removed items are gone, the no longer selectable one is dropped, the user's own pick is kept
         // (a fresh preselection would select nothing here).
         #expect(model.selection == [Fixture.fresh.id])
@@ -413,32 +416,391 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
                 Fixture.merged.id: Fixture.merged, Fixture.stale.id: Fixture.stale,
                 Fixture.fresh.id: Fixture.fresh, Fixture.unsaved.id: Fixture.unsaved,
             ])
-        #expect(CleanupResultView.headline(of: failed) == .someFailed)
+        #expect(CleanupResultView.headline(of: CleanupSummary(databases: nil, worktrees: failed)) == .someFailed)
 
         // The next manual scan clears the result and preselects anew.
         await model.scan()
-        #expect(model.cleanupReport == nil)
+        #expect(model.cleanupSummary == nil)
         #expect(model.selection.isEmpty)
     }
 
     // MARK: Headline of the result
 
     @Test func headlineSaysAllRemovedOnlyWhenEveryItemWentCleanly() {
+        func headline(_ report: CleanupReport) -> CleanupResultView.Headline {
+            CleanupResultView.headline(of: CleanupSummary(databases: nil, worktrees: report))
+        }
         let items = [Fixture.merged, Fixture.stale]
-        #expect(CleanupResultView.headline(of: Fixture.removedAll(items)) == .allRemoved)
+        #expect(headline(Fixture.removedAll(items)) == .allRemoved)
 
         var partly = Fixture.removedAll(items)
         partly.results[1].outcome?.problems = ["could not delete the branch"]
-        #expect(CleanupResultView.headline(of: partly) == .someFailed, "a problem after the move is not a success")
+        #expect(headline(partly) == .someFailed, "a problem after the move is not a success")
 
         var oneFailed = Fixture.removedAll(items)
         oneFailed.results[0] = CleanupResult(id: Fixture.merged.id, error: .notConfirmed)
-        #expect(CleanupResultView.headline(of: oneFailed) == .someFailed)
+        #expect(headline(oneFailed) == .someFailed)
 
         let none = CleanupReport(
             results: items.map { CleanupResult(id: $0.id, error: .refused) }, freeBefore: 0, freeAfter: 0,
             trashedBytes: 0)
-        #expect(CleanupResultView.headline(of: none) == .nothingRemoved)
+        #expect(headline(none) == .nothingRemoved)
+    }
+
+    @Test func headlineJudgesBothSectionsTogether() {
+        let dbs = [DatabaseFixture.orphan, DatabaseFixture.orphanDump]
+        let worktrees = Fixture.removedAll([Fixture.merged])
+        func headline(_ databases: DatabaseCleanupReport?, _ worktrees: CleanupReport?) -> CleanupResultView.Headline {
+            CleanupResultView.headline(of: CleanupSummary(databases: databases, worktrees: worktrees))
+        }
+        #expect(headline(DatabaseFixture.droppedAll(dbs), worktrees) == .allRemoved)
+        #expect(headline(DatabaseFixture.droppedAll(dbs), nil) == .allRemoved)
+
+        // The dump went to the Trash, the DROP failed: not a success.
+        var dumpedNotDropped = DatabaseFixture.droppedAll(dbs)
+        dumpedNotDropped.results[1].outcome = DatabaseRemovalOutcome(dumpTrashedTo: nil, dumpBytes: 4_000)
+        dumpedNotDropped.results[1].error = .inUse
+        #expect(headline(dumpedNotDropped, worktrees) == .someFailed)
+        #expect(headline(dumpedNotDropped, nil) == .someFailed)
+
+        let noDatabase = DatabaseCleanupReport(
+            results: dbs.map { DatabaseCleanupResult(id: $0.id, name: $0.name, error: .gone) }, freeBefore: 0,
+            freeAfter: 0, dumpsTrashedBytes: 0)
+        #expect(headline(noDatabase, worktrees) == .someFailed, "the worktree went: something was removed")
+        #expect(headline(noDatabase, nil) == .nothingRemoved)
+        let noWorktree = CleanupReport(
+            results: [CleanupResult(id: Fixture.merged.id, error: .inUse)], freeBefore: 0, freeAfter: 0,
+            trashedBytes: 0)
+        #expect(headline(noDatabase, noWorktree) == .nothingRemoved)
+        #expect(headline(DatabaseFixture.droppedAll(dbs), noWorktree) == .someFailed)
+    }
+
+    // MARK: Databases
+
+    @Test func scanRunsBothSectionsAndPreselectsOrphans() async {
+        let scanner = FakeScanner(Fixture.report(Fixture.representative))
+        let databases = FakeDatabaseScanner(DatabaseFixture.report(DatabaseFixture.representative))
+        let model = makeModel(scanner, databases: databases)
+        await model.scan()
+
+        #expect(model.phase == .results)
+        #expect(await scanner.calls == [model.roots])
+        #expect(await databases.calls == [model.roots])
+        #expect(model.databaseReport == DatabaseFixture.report(DatabaseFixture.representative))
+        #expect(model.databaseSelection == [DatabaseFixture.orphanDump.id, DatabaseFixture.orphan.id])
+        #expect(model.selection == [Fixture.merged.id, Fixture.stale.id], "the worktrees are preselected as before")
+    }
+
+    @Test func bothScansRunAtTheSameTime() async {
+        let scanner = FakeScanner(Fixture.report(Fixture.representative))
+        await scanner.holdNextScan()
+        let databases = FakeDatabaseScanner(DatabaseFixture.report(DatabaseFixture.representative))
+        let model = makeModel(scanner, databases: databases)
+        let scan = Task { await model.scan() }
+        await scanner.waitUntilHeld()
+        // The worktree scan is held: the database scan must not wait for it.
+        while await databases.callCount == 0 { await Task.yield() }
+        #expect(model.phase == .scanning)
+        await scanner.release()
+        await scan.value
+        #expect(model.phase == .results)
+    }
+
+    @Test func databaseSelectionAddsToTotals() async {
+        let model = makeModel(
+            FakeScanner(Fixture.report(Fixture.representative)),
+            databases: FakeDatabaseScanner(DatabaseFixture.report(DatabaseFixture.representative)))
+        await model.scan()
+
+        let worktreeSelected = Fixture.merged.size + Fixture.stale.size
+        let databasesSelected = DatabaseFixture.orphanDump.size + DatabaseFixture.orphan.size
+        #expect(model.selectedBytes == worktreeSelected + databasesSelected)
+
+        let worktreeFreeable = Fixture.representative.filter { $0.verdict.action != .none }.reduce(0) { $0 + $1.size }
+        let selectable = [
+            DatabaseFixture.orphanDump, DatabaseFixture.linked, DatabaseFixture.ambiguous, DatabaseFixture.orphan,
+        ]
+        #expect(DatabaseFixture.representative.filter(\.verdict.selectable) == selectable)
+        #expect(model.freeableBytes == worktreeFreeable + selectable.reduce(0) { $0 + $1.size })
+
+        let worktreeFound = Fixture.representative.reduce(0) { $0 + $1.size }
+        let databasesFound = DatabaseFixture.representative.reduce(0) { $0 + $1.size }
+        #expect(model.worktreeFoundBytes == worktreeFound)
+        #expect(model.databaseFoundBytes == databasesFound)
+        #expect(model.foundBytes == worktreeFound + databasesFound)
+
+        model.toggleDatabase(DatabaseFixture.linked.id)
+        #expect(model.selectedBytes == worktreeSelected + databasesSelected + DatabaseFixture.linked.size)
+        model.toggleDatabase(DatabaseFixture.orphan.id)
+        #expect(model.selectedBytes == worktreeSelected + DatabaseFixture.orphanDump.size + DatabaseFixture.linked.size)
+    }
+
+    @Test func cannotToggleUnselectable() async {
+        let model = makeModel(
+            FakeScanner(Fixture.report([])),
+            databases: FakeDatabaseScanner(DatabaseFixture.report(DatabaseFixture.representative)))
+        await model.scan()
+        let before = model.databaseSelection
+        model.toggleDatabase(DatabaseFixture.projectBase.id)
+        model.toggleDatabase(DatabaseFixture.inUse.id)
+        model.toggleDatabase(DatabaseItem.ID(server: DatabaseFixture.otherServer, oid: 1))
+        #expect(model.databaseSelection == before)
+
+        // Even forced into the selection, an unselectable database is neither counted nor cleaned.
+        let databaseCleaner = FakeDatabaseCleaner()
+        let forced = makeModel(
+            FakeScanner(Fixture.report([])),
+            databases: FakeDatabaseScanner(DatabaseFixture.report([DatabaseFixture.projectBase, DatabaseFixture.inUse])),
+            databaseCleaner: databaseCleaner)
+        await forced.scan()
+        forced.databaseSelection = [DatabaseFixture.projectBase.id, DatabaseFixture.inUse.id]
+        #expect(forced.selectedBytes == 0)
+        await forced.clean()
+        #expect(forced.pendingDatabases.isEmpty)
+        #expect(await databaseCleaner.calls.isEmpty)
+    }
+
+    @Test func toggleDatabaseIsRefusedWhileScanningOrCleaning() async {
+        let scanner = FakeScanner(Fixture.report([]))
+        let databaseCleaner = FakeDatabaseCleaner()
+        let model = makeModel(
+            scanner, databases: FakeDatabaseScanner(DatabaseFixture.report(DatabaseFixture.representative)),
+            databaseCleaner: databaseCleaner)
+        await model.scan()
+        let before = model.databaseSelection
+
+        await scanner.holdNextScan()
+        let rescan = Task { await model.scan() }
+        await scanner.waitUntilHeld()
+        model.toggleDatabase(DatabaseFixture.linked.id)
+        model.toggleDatabase(DatabaseFixture.orphan.id)
+        #expect(model.databaseSelection == before)
+        await scanner.release()
+        await rescan.value
+
+        await model.clean()
+        await databaseCleaner.holdNextClean()
+        let clean = Task { await model.confirmClean() }
+        await databaseCleaner.waitUntilHeld()
+        #expect(model.phase == .cleaning)
+        model.toggleDatabase(DatabaseFixture.linked.id)
+        #expect(model.databaseSelection == before)
+        await databaseCleaner.release()
+        await clean.value
+    }
+
+    @Test func selectingDatabaseAlwaysAsksToConfirm() async {
+        let cleaner = FakeCleaner()
+        let databaseCleaner = FakeDatabaseCleaner()
+        let model = makeModel(
+            FakeScanner(Fixture.report(Fixture.representative)), cleaner: cleaner,
+            databases: FakeDatabaseScanner(DatabaseFixture.report(DatabaseFixture.representative)),
+            databaseCleaner: databaseCleaner)
+        await model.scan()
+        // Only safe worktrees besides: they alone would clean at once.
+        model.toggleDatabase(DatabaseFixture.orphanDump.id)
+        #expect(model.databaseSelection == [DatabaseFixture.orphan.id])
+        await model.clean()
+
+        #expect(model.pendingDatabases == [DatabaseFixture.orphan])
+        #expect(model.pendingConfirmation.isEmpty, "no worktree needs confirming")
+        #expect(model.isConfirming)
+        #expect(await databaseCleaner.calls.isEmpty)
+        #expect(await cleaner.calls.isEmpty)
+        #expect(model.phase == .results)
+    }
+
+    @Test func onlyDatabasesSelectedStillAsksAndCleansOnConfirm() async {
+        let cleaner = FakeCleaner()
+        let databaseCleaner = FakeDatabaseCleaner()
+        let model = makeModel(
+            FakeScanner(Fixture.report(Fixture.representative)), cleaner: cleaner,
+            databases: FakeDatabaseScanner(DatabaseFixture.report(DatabaseFixture.representative)),
+            databaseCleaner: databaseCleaner)
+        await model.scan()
+        model.toggle(Fixture.merged.id)
+        model.toggle(Fixture.stale.id)
+        #expect(model.selection.isEmpty)
+        await model.clean()
+        #expect(model.pendingDatabases == [DatabaseFixture.orphanDump, DatabaseFixture.orphan])
+
+        await model.confirmClean()
+        #expect(await databaseCleaner.calls.map(\.items) == [[DatabaseFixture.orphanDump, DatabaseFixture.orphan]])
+        #expect(await cleaner.calls.isEmpty, "no worktree was selected")
+        let summary = DatabaseFixture.droppedAll([DatabaseFixture.orphanDump, DatabaseFixture.orphan])
+        #expect(model.cleanupSummary == CleanupSummary(databases: summary, worktrees: nil))
+        #expect(!model.isConfirming)
+    }
+
+    @Test func cancelRemovesNothing() async {
+        let cleaner = FakeCleaner()
+        let databaseCleaner = FakeDatabaseCleaner()
+        let model = makeModel(
+            FakeScanner(Fixture.report(Fixture.representative)), cleaner: cleaner,
+            databases: FakeDatabaseScanner(DatabaseFixture.report(DatabaseFixture.representative)),
+            databaseCleaner: databaseCleaner)
+        await model.scan()
+        model.toggle(Fixture.unsaved.id)
+        let selection = model.selection
+        let databaseSelection = model.databaseSelection
+        await model.clean()
+        #expect(!model.pendingDatabases.isEmpty && !model.pendingConfirmation.isEmpty)
+        model.cancelClean()
+
+        #expect(model.pendingDatabases.isEmpty && model.pendingConfirmation.isEmpty)
+        #expect(!model.isConfirming)
+        #expect(model.selection == selection && model.databaseSelection == databaseSelection)
+        await model.confirmClean()
+        #expect(await databaseCleaner.calls.isEmpty)
+        #expect(await cleaner.calls.isEmpty)
+        #expect(model.cleanupSummary == nil)
+    }
+
+    @Test func confirmCleansDatabasesThenWorktrees() async throws {
+        let journal = CallJournal()
+        let cleaner = FakeCleaner(journal: journal)
+        let databaseCleaner = FakeDatabaseCleaner(journal: journal)
+        let model = makeModel(
+            FakeScanner(Fixture.report(Fixture.representative)), cleaner: cleaner,
+            databases: FakeDatabaseScanner(DatabaseFixture.report(DatabaseFixture.representative)),
+            databaseCleaner: databaseCleaner)
+        await model.scan()
+        model.toggle(Fixture.unsaved.id)
+        model.toggleDatabase(DatabaseFixture.linked.id)
+        await model.clean()
+        let shown = model.pendingDatabases
+        #expect(shown == [DatabaseFixture.orphanDump, DatabaseFixture.linked, DatabaseFixture.orphan])
+
+        // While the sheet is open the selection changes: the sheet's list is what gets cleaned.
+        model.toggleDatabase(DatabaseFixture.ambiguous.id)
+        model.toggleDatabase(DatabaseFixture.orphan.id)
+        await model.confirmClean()
+
+        #expect(await journal.entries == ["databases", "worktrees"])
+        let call = try #require(await databaseCleaner.calls.first)
+        #expect(call.items == shown)
+        #expect(call.roots == model.roots)
+        #expect(await cleaner.calls.first?.items == [Fixture.merged, Fixture.stale, Fixture.unsaved])
+        #expect(await cleaner.calls.first?.confirmed == [Fixture.unsaved.id])
+        // The worktree cleaner's fallback free space is the one measured after the databases went.
+        let dropped = DatabaseFixture.droppedAll(shown)
+        #expect(await cleaner.calls.first?.freeBytes == dropped.freeAfter)
+        #expect(model.phase == .results)
+    }
+
+    @Test func summaryMeasuresAcrossBoth() async {
+        let databaseReport = DatabaseCleanupReport(
+            results: [
+                DatabaseCleanupResult(
+                    id: DatabaseFixture.orphanDump.id, name: DatabaseFixture.orphanDump.name,
+                    outcome: DatabaseRemovalOutcome(dumpTrashedTo: Fixture.url(".Trash/d.dump"), dumpBytes: 20))
+            ], freeBefore: 100, freeAfter: 300, dumpsTrashedBytes: 20)
+        let worktreeReport = CleanupReport(
+            results: [CleanupResult(id: Fixture.merged.id, outcome: RemovalOutcome(pruned: true))], freeBefore: 300,
+            freeAfter: 700, trashedBytes: 50)
+        let model = makeModel(
+            FakeScanner(Fixture.report([Fixture.merged])), cleaner: FakeCleaner(answer: { _ in worktreeReport }),
+            databases: FakeDatabaseScanner(DatabaseFixture.report([DatabaseFixture.orphanDump])),
+            databaseCleaner: FakeDatabaseCleaner(answer: { _ in databaseReport }))
+        await model.scan()
+        await model.clean()
+        await model.confirmClean()
+
+        let summary = model.cleanupSummary
+        #expect(summary?.databases == databaseReport)
+        #expect(summary?.worktrees == worktreeReport)
+        #expect(summary?.freeBefore == 100, "measured before the first section")
+        #expect(summary?.freeAfter == 700, "measured after the last section")
+        #expect(summary?.freedBytes == 600)
+        #expect(summary?.trashedBytes == 70, "worktrees and dumps")
+
+        // One section alone: its own figures.
+        let alone = CleanupSummary(databases: databaseReport, worktrees: nil)
+        #expect(alone.freeBefore == 100 && alone.freeAfter == 300 && alone.trashedBytes == 20)
+        let lessAfter = CleanupSummary(
+            databases: nil,
+            worktrees: CleanupReport(results: [], freeBefore: 900, freeAfter: 800, trashedBytes: 0))
+        #expect(lessAfter.freedBytes == 0, "never a negative amount")
+    }
+
+    @Test func rescanKeepsDatabaseSelection() async {
+        // The linked one fails and stays; the orphans go; on the rescan the other orphan has become in use.
+        let failed: @Sendable ([DatabaseItem]) -> DatabaseCleanupReport = { items in
+            DatabaseCleanupReport(
+                results: items.map {
+                    $0.id == DatabaseFixture.linked.id
+                        ? DatabaseCleanupResult(id: $0.id, name: $0.name, error: .changedSinceConfirmation)
+                        : DatabaseCleanupResult(id: $0.id, name: $0.name, outcome: DatabaseRemovalOutcome())
+                }, freeBefore: 100, freeAfter: 200, dumpsTrashedBytes: 0)
+        }
+        let ambiguousBusy = DatabaseFixture.database(
+            DatabaseFixture.ambiguous.name, oid: DatabaseFixture.ambiguous.id.oid, size: 52_000_000,
+            status: DatabaseFixture.ambiguous.status, connections: 1)
+        let databases = FakeDatabaseScanner(
+            DatabaseFixture.report(DatabaseFixture.representative),
+            DatabaseFixture.report([DatabaseFixture.projectBase, DatabaseFixture.linked, ambiguousBusy]))
+        let model = makeModel(
+            FakeScanner(Fixture.report([])), databases: databases,
+            databaseCleaner: FakeDatabaseCleaner(answer: failed))
+        await model.scan()
+        model.toggleDatabase(DatabaseFixture.linked.id)
+        model.toggleDatabase(DatabaseFixture.ambiguous.id)
+        await model.clean()
+        await model.confirmClean()
+
+        #expect(await databases.callCount == 2, "the cleanup rescans both sections")
+        // Dropped ones are gone, the no longer selectable one is dropped, the user's own pick is kept.
+        #expect(model.databaseSelection == [DatabaseFixture.linked.id])
+        #expect(model.cleanupSummary?.databases?.results.count == 4)
+
+        // The next manual scan preselects anew (no orphan left: nothing).
+        await model.scan()
+        #expect(model.databaseSelection.isEmpty)
+        #expect(model.cleanupSummary == nil)
+    }
+
+    @Test func databaseNotes() {
+        func notes(_ report: DatabaseScanReport) -> [DatabaseCardView.Note] { DatabaseCardView.notes(for: report) }
+        #expect(notes(DatabaseFixture.report([], missingTool: "psql")) == [.psqlMissing])
+        #expect(notes(DatabaseFixture.none) == [])
+        #expect(notes(DatabaseFixture.report([DatabaseFixture.orphan])) == [.linksGuessed])
+        let busy = DatabaseFixture.report(
+            [DatabaseFixture.orphan],
+            servers: [
+                DatabaseFixture.server: .ok(major: 17), DatabaseFixture.otherServer: .needsPassword,
+                PostgresServer(socketDirectory: Fixture.url("pg-c"), port: 5440): .failed("FATAL: too many clients"),
+            ], inventoryComplete: false, skippedNonUTF8: 2)
+        #expect(
+            notes(busy) == [
+                .needsPassword(server: "Postgres · 5434"),
+                .serverFailed(server: "Postgres · 5440", message: "FATAL: too many clients"),
+                .linksNotChecked, .linksGuessed, .skippedNonUTF8(2),
+            ])
+        // Two servers on one port (only with DUSTPAN_PG_SOCKET_DIRS): the folder tells them apart.
+        let samePort = PostgresServer(socketDirectory: Fixture.url("pg-c"), port: 5434)
+        #expect(
+            notes(DatabaseFixture.report([], servers: [DatabaseFixture.otherServer: .needsPassword, samePort: .needsPassword]))
+                == [
+                    .needsPassword(server: "Postgres · 5434 (\(DatabaseFixture.otherServer.socketDirectory.path(percentEncoded: false)))"),
+                    .needsPassword(server: "Postgres · 5434 (\(samePort.socketDirectory.path(percentEncoded: false)))"),
+                ])
+        #expect(DatabaseCardView.showsNoServers(DatabaseFixture.none))
+        #expect(!DatabaseCardView.showsNoServers(DatabaseFixture.report([], missingTool: "psql")))
+        #expect(!DatabaseCardView.showsNoServers(DatabaseFixture.report([])))
+    }
+
+    @Test func linkTextFollowsTheOwners() {
+        #expect(DatabaseRowView.link(of: DatabaseFixture.linked.status) == .worktree(repo: "shop", folder: "ft-212"))
+        #expect(DatabaseRowView.link(of: DatabaseFixture.inUse.status) == .branch("fix/ft-300"))
+        #expect(DatabaseRowView.link(of: DatabaseFixture.ambiguous.status) == .several("ft-267, ft-2678"))
+        #expect(DatabaseRowView.link(of: .orphan) == nil)
+        #expect(DatabaseRowView.link(of: .projectBase) == nil)
+        #expect(DatabaseRowView.link(of: .unlinked) == nil)
+        // A detached worktree: the folder name; an owner with neither: the repository.
+        let detached = DatabaseOwner(repoName: "shop", branch: nil, worktreePath: Fixture.url("ft-99x"))
+        #expect(DatabaseRowView.link(of: .linked([detached])) == .worktree(repo: "shop", folder: "ft-99x"))
+        let bare = DatabaseOwner(repoName: "shop", branch: nil, worktreePath: nil)
+        #expect(DatabaseRowView.link(of: .linked([bare, detached])) == .several("shop, ft-99x"))
     }
 
     // MARK: What the scan could not do

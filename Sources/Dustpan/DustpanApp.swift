@@ -25,11 +25,12 @@ struct ContentView: View {
         ScrollView {
             VStack(spacing: 32) {
                 HeaderView(model: model)
-                if let report = model.cleanupReport {
-                    CleanupResultView(report: report, items: model.cleanedItems)
+                if let summary = model.cleanupSummary {
+                    CleanupResultView(summary: summary, items: model.cleanedItems)
                         .transition(.opacity)
                 }
                 WorktreeCardView(model: model)
+                DatabaseCardView(model: model)
             }
             .padding(.horizontal, 32)
             .padding(.top, 20)
@@ -43,16 +44,16 @@ struct ContentView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             CleanBarView(
                 bytes: model.selectedBytes, isCleaning: model.phase == .cleaning,
-                action: model.phase == .results && !model.selection.isEmpty
+                action: model.phase == .results && model.hasSelection
                     ? { Task { await model.clean() } } : nil)
         }
         .sheet(
             isPresented: Binding(
-                get: { !model.pendingConfirmation.isEmpty },
+                get: { model.isConfirming },
                 set: { if !$0 { model.cancelClean() } })
         ) {
-            ConfirmUnsavedSheet(
-                items: model.pendingConfirmation,
+            ConfirmCleanSheet(
+                items: model.pendingConfirmation, databases: model.pendingDatabases,
                 confirm: { Task { await model.confirmClean() } },
                 cancel: { model.cancelClean() })
         }

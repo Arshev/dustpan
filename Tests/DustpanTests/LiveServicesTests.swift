@@ -4,7 +4,8 @@ import Testing
 @testable import Dustpan
 @testable import DustpanCore
 
-/// The production wiring, on an empty temp folder only: no project is scanned and nothing is removed.
+/// The production wiring, on an empty temp folder only: no project is scanned and nothing is removed. The database
+/// services always get `DUSTPAN_PG_SOCKET_DIRS` set to an empty temp folder: they never see a server of this Mac.
 @Suite struct LiveServicesTests {
     private static func tempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appending(
@@ -59,5 +60,99 @@ import Testing
         let report = await LiveWorktreeCleaner(home: dir).clean([], confirmed: [], freeBytes: 0)
         #expect(report.results.isEmpty)
         #expect(report.trashedBytes == 0)
+    }
+
+    // MARK: Databases
+
+    /// An empty socket folder of its own, as the database services' whole environment.
+    private static func noServers() throws -> (environment: [String: String], dir: URL) {
+        let dir = try tempDir()
+        return (["DUSTPAN_PG_SOCKET_DIRS": dir.path(percentEncoded: false)], dir)
+    }
+
+    private static let noPostgres = [URL(filePath: "/nonexistent/dustpan-no-postgres", directoryHint: .isDirectory)]
+
+    @Test func socketDirectoriesComeFromTheEnvironmentOrTmp() {
+        #expect(
+            postgresSocketDirectories(environment: ["DUSTPAN_PG_SOCKET_DIRS": "/a/sockets:/b"]) == [
+                URL(filePath: "/a/sockets", directoryHint: .isDirectory), URL(filePath: "/b", directoryHint: .isDirectory),
+            ])
+        // Only the value: no test looks into /tmp, where this Mac's own servers live.
+        let tmp = [URL(filePath: "/tmp", directoryHint: .isDirectory)]
+        #expect(postgresSocketDirectories(environment: [:]) == tmp)
+        #expect(postgresSocketDirectories(environment: ["DUSTPAN_PG_SOCKET_DIRS": ""]) == tmp)
+        #expect(LiveDatabaseScanner(environment: ["DUSTPAN_PG_SOCKET_DIRS": "/a"]).socketDirectories == [URL(filePath: "/a", directoryHint: .isDirectory)])
+        let cleaner = LiveDatabaseCleaner(home: URL(filePath: "/Users/someone"), environment: ["DUSTPAN_PG_SOCKET_DIRS": "/b"])
+        #expect(cleaner.socketDirectories == [URL(filePath: "/b", directoryHint: .isDirectory)])
+        #expect(
+            cleaner.dumpDirectory.path(percentEncoded: false)
+                == "/Users/someone/Library/Caches/io.github.arshev.dustpan/dumps/")
+    }
+
+    @Test func databaseScannerWithoutPsqlReportsTheMissingTool() async throws {
+        let (environment, sockets) = try Self.noServers()
+        defer { try? FileManager.default.removeItem(at: sockets) }
+        var scanner = LiveDatabaseScanner(environment: environment, tools: Self.noTools)
+        scanner.postgresSearchDirectories = Self.noPostgres
+        let report = await scanner.scan(roots: [URL(filePath: "/nonexistent")])
+        #expect(report.missingTool == "psql")
+        #expect(report.items.isEmpty && report.servers.isEmpty)
+    }
+
+    /// With the psql builds this Mac has (if any): the empty socket folder holds no server.
+    @Test func databaseScannerFindsNoServerInAnEmptySocketFolder() async throws {
+        let (environment, sockets) = try Self.noServers()
+        let root = try Self.tempDir()
+        defer {
+            try? FileManager.default.removeItem(at: sockets)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let report = await LiveDatabaseScanner(environment: environment).scan(roots: [root])
+        #expect(report.servers.isEmpty)
+        #expect(report.items.isEmpty)
+        #expect(report.missingTool == nil || report.missingTool == "psql")
+    }
+
+    @Test func databaseCleanerWithNothingChosenRemovesNothing() async throws {
+        let (environment, sockets) = try Self.noServers()
+        defer { try? FileManager.default.removeItem(at: sockets) }
+        let report = await LiveDatabaseCleaner(home: sockets, environment: environment).clean([], roots: [sockets])
+        #expect(report.results.isEmpty)
+        #expect(report.dumpsTrashedBytes == 0 && report.freedBytes == 0)
+    }
+
+    @Test func databaseCleanerWithoutPsqlFailsEveryDatabase() async throws {
+        let (environment, sockets) = try Self.noServers()
+        defer { try? FileManager.default.removeItem(at: sockets) }
+        var cleaner = LiveDatabaseCleaner(home: sockets, environment: environment, tools: Self.noTools)
+        cleaner.postgresSearchDirectories = Self.noPostgres
+        let items = [DatabaseFixture.orphan, DatabaseFixture.orphanDump]
+        let report = await cleaner.clean(items, roots: [sockets])
+        #expect(report.results == items.map { DatabaseCleanupResult(id: $0.id, name: $0.name, error: .psqlMissing) })
+        #expect(report.freeBefore == report.freeAfter && report.dumpsTrashedBytes == 0)
+    }
+
+    /// A database on a server whose socket folder is empty: the fresh check cannot read it, so nothing is dumped or
+    /// dropped, whatever this Mac has installed (no psql, no git, or a connection that finds no socket).
+    @Test func databaseCleanerDropsNothingOnAServerThatIsNotThere() async throws {
+        let (environment, sockets) = try Self.noServers()
+        let root = try Self.tempDir()
+        defer {
+            try? FileManager.default.removeItem(at: sockets)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let absent = PostgresServer(socketDirectory: sockets, port: 5999)
+        let items = [
+            DatabaseFixture.database("shop_dev_ft404", oid: 16_401, size: 1_000, status: .orphan, on: absent),
+            DatabaseFixture.database("shop_test_ft404", oid: 16_402, size: 1_000, status: .orphan, on: absent),
+        ]
+        let cleaner = LiveDatabaseCleaner(home: root, environment: environment)
+        let report = await cleaner.clean(items, roots: [root])
+        #expect(report.results.map(\.name) == items.map(\.name))
+        for result in report.results {
+            #expect(result.error != nil, "\(result.name) must not be dropped")
+            #expect(result.outcome == nil, "\(result.name) must not be dumped")
+        }
+        #expect(!FileManager.default.fileExists(atPath: cleaner.dumpDirectory.path(percentEncoded: false)))
     }
 }

@@ -93,3 +93,74 @@ enum Fixture {
             trashedBytes: items.reduce(0) { $0 + $1.size })
     }
 }
+
+/// Synthetic Postgres databases with verdicts from the real rules. The servers are never contacted: the app tests
+/// use fake scanners and cleaners.
+enum DatabaseFixture {
+    /// Socket directories that hold no socket: even a stray connection attempt would find no server there.
+    static let server = PostgresServer(
+        socketDirectory: URL(filePath: "\(Fixture.root)/pg-a", directoryHint: .isDirectory), port: 5432)
+    static let otherServer = PostgresServer(
+        socketDirectory: URL(filePath: "\(Fixture.root)/pg-b", directoryHint: .isDirectory), port: 5434)
+
+    static func worktreeOwner(_ folder: String, repo: String = "shop") -> DatabaseOwner {
+        DatabaseOwner(repoName: repo, branch: folder, worktreePath: Fixture.url(folder))
+    }
+
+    static func branchOwner(_ branch: String, repo: String = "shop") -> DatabaseOwner {
+        DatabaseOwner(repoName: repo, branch: branch, worktreePath: nil)
+    }
+
+    static func database(
+        _ name: String, oid: UInt32, size: Int64?, status: DatabaseLinkStatus, connections: Int = 0,
+        canDrop: Bool = true, on server: PostgresServer = server, major: Int = 17
+    ) -> DatabaseItem {
+        let row = DatabaseRow(
+            oid: oid, name: name, isTemplate: false, allowsConnections: true, size: size, connections: connections,
+            canDrop: canDrop)
+        return DatabaseItem(
+            id: DatabaseItem.ID(server: server, oid: oid), name: name, serverMajor: major, size: size ?? 0, row: row,
+            status: status, verdict: evaluateDatabase(row, status: status))
+    }
+
+    // MARK: The representative set (by name, as the scan sorts them)
+
+    /// No "test" in the name: preselected, dumped to the Trash before the DROP.
+    static let orphanDump = database("shop_dev_ft404", oid: 16_401, size: 420_000_000, status: .orphan)
+    /// The project's own database: shown, never selectable.
+    static let projectBase = database("shop_test", oid: 16_402, size: 18_000_000, status: .projectBase)
+    /// A live worktree's database: selectable, not preselected.
+    static let linked = database(
+        "shop_test_ft212", oid: 16_403, size: 64_000_000, status: .linked([worktreeOwner("ft-212")]))
+    /// Two readings match two owners: shown, selectable, not preselected.
+    static let ambiguous = database(
+        "shop_test_ft2678", oid: 16_404, size: 52_000_000,
+        status: .linked([worktreeOwner("ft-267"), branchOwner("ft-2678")]))
+    /// A branch without a worktree, and someone is connected: never selectable.
+    static let inUse = database(
+        "shop_test_ft300", oid: 16_405, size: 31_000_000, status: .linked([branchOwner("fix/ft-300")]),
+        connections: 2)
+    /// No live owner: preselected, no dump.
+    static let orphan = database("shop_test_ft404", oid: 16_406, size: 96_000_000, status: .orphan)
+
+    static let representative: [DatabaseItem] = [orphanDump, projectBase, linked, ambiguous, inUse, orphan]
+
+    static func report(
+        _ items: [DatabaseItem], servers: [PostgresServer: ServerState] = [server: .ok(major: 17)],
+        inventoryComplete: Bool = true, skippedNonUTF8: Int = 0, missingTool: String? = nil
+    ) -> DatabaseScanReport {
+        DatabaseScanReport(
+            items: items, servers: servers, missingTool: missingTool, inventoryComplete: inventoryComplete,
+            skippedNonUTF8: skippedNonUTF8)
+    }
+
+    /// No server found: what the app tests see unless they ask for databases.
+    static let none = report([], servers: [:])
+
+    /// Every database dropped, without dumps.
+    static func droppedAll(_ items: [DatabaseItem], freeBefore: Int64 = 10_000_000_000) -> DatabaseCleanupReport {
+        DatabaseCleanupReport(
+            results: items.map { DatabaseCleanupResult(id: $0.id, name: $0.name, outcome: DatabaseRemovalOutcome()) },
+            freeBefore: freeBefore, freeAfter: freeBefore + items.reduce(0) { $0 + $1.size }, dumpsTrashedBytes: 0)
+    }
+}

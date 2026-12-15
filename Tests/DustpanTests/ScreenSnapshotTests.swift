@@ -12,8 +12,9 @@ import Testing
     @Test(arguments: Snapshot.Look.allCases)
     func emptyStart(_ look: Snapshot.Look) async {
         let model = AppModel(
-            scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), freeSpace: { 50_000_000_000 },
-            environment: [:], home: URL(filePath: Fixture.root))
+            scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(),
+            databaseCleaner: FakeDatabaseCleaner(), freeSpace: { 50_000_000_000 }, environment: [:],
+            home: URL(filePath: Fixture.root))
         await check("empty-start", look: look, size: Self.window) { ContentView(model: model) }
     }
 
@@ -56,7 +57,29 @@ import Testing
     @Test(arguments: Snapshot.Look.allCases)
     func confirmationSheet(_ look: Snapshot.Look) async {
         await check("confirm-sheet", look: look, size: CGSize(width: 500, height: 400)) {
-            ConfirmUnsavedSheet(items: [Fixture.unsaved, Fixture.containsRepos], confirm: {}, cancel: {})
+            ConfirmCleanSheet(items: [Fixture.unsaved, Fixture.containsRepos], confirm: {}, cancel: {})
+        }
+    }
+
+    /// Both sections: a worktree with unsaved work, then the databases, which are deleted for good.
+    @Test(arguments: Snapshot.Look.allCases)
+    func confirmationSheetWithDatabases(_ look: Snapshot.Look) async {
+        await check("confirm-sheet-databases", look: look, size: CGSize(width: 500, height: 480)) {
+            ConfirmCleanSheet(
+                items: [Fixture.unsaved], databases: [DatabaseFixture.orphanDump, DatabaseFixture.orphan],
+                confirm: {}, cancel: {})
+        }
+    }
+
+    /// Every kind of row, and a second server that wants a password.
+    @Test(arguments: Snapshot.Look.allCases)
+    func resultsWithDatabases(_ look: Snapshot.Look) async {
+        let databases = DatabaseFixture.report(
+            DatabaseFixture.representative,
+            servers: [DatabaseFixture.server: .ok(major: 17), DatabaseFixture.otherServer: .needsPassword])
+        let model = await Self.scanned(Fixture.report([Fixture.merged, Fixture.fresh]), databases: databases)
+        await check("results-databases", look: look, size: CGSize(width: 640, height: 1060)) {
+            ContentView(model: model)
         }
     }
 
@@ -93,6 +116,31 @@ import Testing
         await checkResult("result-some-failed", report, look: look)
     }
 
+    /// A dump in the Trash with its database dropped, one dumped but not dropped (both are said), two refused.
+    @Test(arguments: Snapshot.Look.allCases)
+    func cleanupWithDatabaseFailure(_ look: Snapshot.Look) async {
+        let databases = DatabaseCleanupReport(
+            results: [
+                DatabaseCleanupResult(
+                    id: DatabaseFixture.orphanDump.id, name: DatabaseFixture.orphanDump.name,
+                    outcome: DatabaseRemovalOutcome(dumpTrashedTo: Fixture.url(".Trash/shop_dev_ft404.dump"), dumpBytes: 61_000_000)),
+                DatabaseCleanupResult(
+                    id: DatabaseFixture.linked.id, name: "shop_dev_ft212",
+                    outcome: DatabaseRemovalOutcome(dumpTrashedTo: nil, dumpBytes: 9_000_000), error: .inUse),
+                DatabaseCleanupResult(
+                    id: DatabaseFixture.ambiguous.id, name: "shop_dev_ft500", error: .dumpToolMissing(serverMajor: 17)),
+                DatabaseCleanupResult(id: DatabaseFixture.orphan.id, name: DatabaseFixture.orphan.name, error: .gone),
+            ], freeBefore: 50_000_000_000, freeAfter: 50_400_000_000, dumpsTrashedBytes: 70_000_000)
+        let worktrees = CleanupReport(
+            results: [
+                CleanupResult(
+                    id: Fixture.merged.id,
+                    outcome: RemovalOutcome(trashedTo: Fixture.url(".Trash/checkout-redesign"), pruned: true))
+            ], freeBefore: 50_400_000_000, freeAfter: 50_420_000_000, trashedBytes: 312_000_000)
+        await checkResult(
+            "result-databases", CleanupSummary(databases: databases, worktrees: worktrees), look: look, height: 320)
+    }
+
     @Test(arguments: Snapshot.Look.allCases)
     func cleanupNothingRemoved(_ look: Snapshot.Look) async {
         let report = CleanupReport(
@@ -103,9 +151,12 @@ import Testing
         await checkResult("result-nothing-removed", report, look: look)
     }
 
-    private static func scanned(_ report: WorktreeScanReport) async -> AppModel {
+    private static func scanned(
+        _ report: WorktreeScanReport, databases: DatabaseScanReport = DatabaseFixture.none
+    ) async -> AppModel {
         let model = AppModel(
-            scanner: FakeScanner(report), cleaner: FakeCleaner(), freeSpace: { 50_000_000_000 }, environment: [:],
+            scanner: FakeScanner(report), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(databases),
+            databaseCleaner: FakeDatabaseCleaner(), freeSpace: { 50_000_000_000 }, environment: [:],
             home: URL(filePath: Fixture.root))
         await model.scan()
         return model
@@ -114,10 +165,16 @@ import Testing
     /// The failure reasons above are verbatim on purpose: `String(localized:)` follows the process language, which
     /// is always English under `swift test`, while `Text` follows the locale set here.
     private func checkResult(_ name: String, _ report: CleanupReport, look: Snapshot.Look) async {
+        await checkResult(name, CleanupSummary(databases: nil, worktrees: report), look: look)
+    }
+
+    private func checkResult(
+        _ name: String, _ summary: CleanupSummary, look: Snapshot.Look, height: CGFloat = 230
+    ) async {
         let items = Dictionary(uniqueKeysWithValues: Fixture.representative.map { ($0.id, $0) })
         // The freed amount counts up (14 steps of 55 ms, then a 0.2 s animation): wait for the final figure.
-        await check("\(name)", look: look, size: CGSize(width: 640, height: 230), settle: .milliseconds(1_000)) {
-            CleanupResultView(report: report, items: items).padding(32)
+        await check("\(name)", look: look, size: CGSize(width: 640, height: height), settle: .milliseconds(1_000)) {
+            CleanupResultView(summary: summary, items: items).padding(32)
         }
     }
 

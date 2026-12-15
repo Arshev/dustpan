@@ -57,7 +57,7 @@ struct WorktreeCardView: View {
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                         .contentTransition(reduceMotion ? .opacity : .numericText())
-                    Text(verbatim: formattedBytes(model.foundBytes))
+                    Text(verbatim: formattedBytes(model.worktreeFoundBytes))
                         .font(.body.weight(.medium))
                         .monospacedDigit()
                         .contentTransition(reduceMotion ? .opacity : .numericText())
