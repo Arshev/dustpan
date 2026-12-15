@@ -113,4 +113,66 @@ private struct FixedRunner: CommandRunning {
             .localBranches(commonGitDir: fixture.commonGitDir)
         #expect(names == ["feat/a", "main"])
     }
+
+    @Test func detachedWorktreeIsAnOwnerWithoutBranch() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let tree = try fixture.addWorktree(branch: "ft-det")
+        try fixture.git(["checkout", "--detach"], in: tree)
+        try fixture.git(["branch", "-D", "ft-det"], in: fixture.repo)
+
+        let result = await reader().read(roots: [fixture.root])
+        let owners = result.inventories.flatMap(\.owners)
+        #expect(owners.contains(DatabaseOwner(repoName: "repo", branch: nil, worktreePath: tree)))
+        #expect(!owners.contains { $0.branch == "ft-det" })
+    }
+
+    private func lock(_ url: URL) throws {
+        try #require(getuid() != 0, "chmod 000 does not block reads for root")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: url.path(percentEncoded: false))
+    }
+
+    private func unlock(_ url: URL) {
+        try? FileManager.default.setAttributes(
+            [.posixPermissions: 0o755], ofItemAtPath: url.path(percentEncoded: false))
+    }
+
+    @Test func unreadableFolderWithARepositoryMakesTheListIncomplete() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let locked = fixture.root.appending(path: "locked", directoryHint: .isDirectory)
+        let hidden = locked.appending(path: "hidden", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: hidden, withIntermediateDirectories: true)
+        try fixture.git(["init", "--initial-branch=main"], in: hidden)
+        try lock(locked)
+        defer { unlock(locked) }
+
+        let result = await reader().read(roots: [fixture.root])
+        #expect(!result.isComplete)
+        #expect(result.unreadablePaths == [canonicalURL(locked)])
+        #expect(result.failedRepos.isEmpty)
+    }
+
+    @Test func unreadableFolderInsideACheckoutIsNotAGap() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let data = fixture.repo.appending(path: "docker-data", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        try lock(data)
+        defer { unlock(data) }
+
+        let result = await reader().read(roots: [fixture.root])
+        #expect(result.isComplete)
+        #expect(result.unreadablePaths.isEmpty)
+    }
+
+    @Test func missingRootIsNotAGap() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let missing = fixture.root.appending(path: "no-such-root", directoryHint: .isDirectory)
+
+        let result = await reader().read(roots: [missing, fixture.root])
+        #expect(result.isComplete)
+        #expect(result.inventories.map(\.repoName).sorted() == ["remote", "repo"])
+    }
 }

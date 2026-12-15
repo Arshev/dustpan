@@ -192,6 +192,8 @@ private func p(_ url: URL) -> String { url.path(percentEncoded: false) }
         let result = RepoScanner().scan(roots: [missing, box.root])
         #expect(result.commonGitDirs == [git])
         #expect(result.unknownToGitDirs.isEmpty)
+        // The missing root is no gap; the folder that exists but cannot be listed is.
+        #expect(result.unreadable == [locked])
     }
 
     @Test func defaultRootsAreOnlyExistingFoldersInHome() throws {

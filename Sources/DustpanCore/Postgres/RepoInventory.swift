@@ -52,12 +52,18 @@ public struct RepoInventoryResult: Equatable, Sendable {
     /// Canonical common git dirs whose worktrees or branches could not be read; their inventory is omitted.
     public var failedRepos: [URL]
     public var gitMissing: Bool
-    public var isComplete: Bool { !gitMissing && failedRepos.isEmpty }
+    /// Folders the scan could not read that lie outside every known checkout: a repository could hide there.
+    public var unreadablePaths: [URL]
+    public var isComplete: Bool { !gitMissing && failedRepos.isEmpty && unreadablePaths.isEmpty }
 
-    public init(inventories: [RepoInventory] = [], failedRepos: [URL] = [], gitMissing: Bool = false) {
+    public init(
+        inventories: [RepoInventory] = [], failedRepos: [URL] = [], gitMissing: Bool = false,
+        unreadablePaths: [URL] = []
+    ) {
         self.inventories = inventories
         self.failedRepos = failedRepos
         self.gitMissing = gitMissing
+        self.unreadablePaths = unreadablePaths
     }
 }
 
@@ -78,7 +84,8 @@ public struct RepoInventoryReader: Sendable {
     public func read(roots: [URL]) async -> RepoInventoryResult {
         guard let gitURL = tools.find("git") else { return RepoInventoryResult(gitMissing: true) }
         let scanner = scanner
-        let commonDirs = await Task.detached { scanner.scan(roots: roots).commonGitDirs }.value
+        let found = await Task.detached { scanner.scan(roots: roots) }.value
+        let commonDirs = found.commonGitDirs
         let git = GitClient(runner: runner, git: gitURL)
 
         var outcomes = [Int: RepoInventory]()
@@ -104,6 +111,13 @@ public struct RepoInventoryReader: Sendable {
             } else {
                 result.failedRepos.append(commonDirs[index])
             }
+        }
+        // A folder inside a known checkout cannot hide another repository's branches from git.
+        let treeRoots = result.inventories.flatMap(\.owners).compactMap { $0.worktreePath }
+            .map { (canonicalURL($0) ?? $0).standardizedFileURL.pathComponents }
+        result.unreadablePaths = found.unreadable.filter { path in
+            let parts = path.standardizedFileURL.pathComponents
+            return !treeRoots.contains { parts.starts(with: $0) }
         }
         return result
     }
