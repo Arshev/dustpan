@@ -99,15 +99,100 @@ private func status(_ m: DatabaseNameMatcher, _ name: String) -> DatabaseLinkSta
     }
 
     @Test func workerStripRules() {
-        // "ft07": trailing "07" has a leading zero, "7" is a worker 7 giving "ft0", which has a digit.
         let a = DatabaseOwner(repoName: "shop", branch: "ft-0", worktreePath: nil)
         let live = DatabaseOwner(repoName: "shop", branch: "ft-5", worktreePath: nil)
         let m = matcher([a, live], databases: ["shop_test_ft5", "shop_test_ft07", "shop_test_ft51", "shop_test_ft1"])
+        // "07" has a leading zero; the trailing "7" is worker 7 and leaves "ft0".
         #expect(status(m, "shop_test_ft07") == .linked([a]))
-        // worker 1 is not a worker number: "ft51" does not read as "ft5".
-        #expect(status(m, "shop_test_ft51") == .orphan)
-        // remainder "ft" has no digit: no reading.
+        // "51" is worker 51 and leaves "ft", which has no digit: the name is not proven to be an orphan.
+        #expect(status(m, "shop_test_ft51") == .unlinked)
+        // "1" is not a glued worker number (2...99): the suffix stays "ft1".
         #expect(status(m, "shop_test_ft1") == .orphan)
+    }
+
+    @Test func leadingZeroIsNotAWorker() {
+        let live = DatabaseOwner(repoName: "shop", branch: "ft-4", worktreePath: nil)
+        let m = matcher([live], databases: ["shop_test", "shop_test_ft4", "shop_test_ft404", "shop_test02"])
+        #expect(status(m, "shop_test_ft404") == .orphan)
+        #expect(status(m, "shop_test02") != .projectBase)
+    }
+
+    private let live212 = DatabaseOwner(repoName: "shop", branch: "ft-212", worktreePath: nil)
+
+    @Test func digitlessBranchWithGluedWorkerIsNotOrphan() {
+        let cart = DatabaseOwner(repoName: "shop", branch: "cart-redesign", worktreePath: nil)
+        let m = matcher(
+            [live212, cart],
+            databases: [
+                "shop_test", "shop_test_ft212", "shop_test_cart_redesign2", "shop_test_cart-redesign3",
+                "shop_test_staging2",
+            ])
+        for name in ["shop_test_cart_redesign2", "shop_test_cart-redesign3", "shop_test_staging2"] {
+            #expect(status(m, name) == .unlinked)
+        }
+    }
+
+    @Test func keyInTheMiddleOfTheName() {
+        let names = ["shop_ft212", "shop_ft212_test", "shop_ft212_test2", "shop_ft212_development"]
+        let m = matcher([live212], databases: names)
+        #expect(m.knownPrefixes == [["shop"]])
+        for name in names { #expect(status(m, name) == .linked([live212])) }
+    }
+
+    @Test func railsParallelizeWorkersStayLinked() {
+        let names = ["shop_test", "shop_test_ft212"]
+        let m = matcher([live212], databases: names)
+        for suffix in ["-0", "-1", "-2", "-10", "_3"] {
+            #expect(status(m, "shop_test_ft212" + suffix) == .linked([live212]))
+        }
+    }
+
+    @Test func projectBaseUnderAShorterKnownPrefixIsNotOrphan() {
+        let m = matcher([live212], databases: ["shop_ft212", "shop_test", "shop_test2"])
+        #expect(m.knownPrefixes == [["shop"]])
+        for name in ["shop_test2", "shop_test3", "shop_development2"] { #expect(status(m, name) == .unlinked) }
+    }
+
+    @Test func separatedWorkerOfProjectBase() {
+        let m = matcher([live212], databases: ["shop_test", "shop_test_ft212"])
+        for name in ["shop_test_2", "shop_test-0", "shop_test-1", "shop_test2"] {
+            #expect(status(m, name) == .projectBase)
+        }
+    }
+
+    @Test func projectBaseWinsOverLinked() {
+        let two = DatabaseOwner(repoName: "shop", branch: "test-2", worktreePath: nil)
+        let m = matcher([live212, two], databases: ["shop_test_ft212", "shop_test2"])
+        #expect(status(m, "shop_test2") == .projectBase)
+    }
+
+    @Test func longestKnownPrefixDecidesOrphan() {
+        // Known: [shop] (from shop_ft212) and [shop, t1] (from shop_t1_ft212).
+        let m = matcher([live212], databases: ["shop_ft212", "shop_t1_ft212"])
+        #expect(m.knownPrefixes == [["shop"], ["shop", "t1"]])
+        // Under [shop, t1] the remainder "staging" has no digit; under [shop] it would look like an orphan.
+        #expect(status(m, "shop_t1_staging") == .unlinked)
+        #expect(status(m, "shop_t2_staging") == .orphan)
+    }
+
+    @Test func worksAcrossInventories() {
+        let blog = DatabaseOwner(repoName: "blog", branch: "ft-9", worktreePath: nil)
+        let a = RepoInventory(repoName: "shop", commonGitDir: URL(filePath: "/tmp/a/.git"), owners: [live212, blog])
+        let b = RepoInventory(repoName: "blog", commonGitDir: URL(filePath: "/tmp/b/.git"), owners: [blog])
+        let m = DatabaseNameMatcher(
+            inventories: [a, b], databaseNames: ["shop_test_ft212", "blog_test_ft9", "blog_test_ft1"],
+            inventoryComplete: true)
+        #expect(m.knownPrefixes == [["blog", "test"], ["shop", "test"]])
+        #expect(status(m, "blog_test_ft9") == .linked([blog]))
+        #expect(status(m, "shop_test_ft9") == .linked([blog]))
+        #expect(status(m, "blog_test_ft1") == .orphan)
+    }
+
+    @Test func nothingLiveReadings() {
+        let m = matcher()
+        #expect(status(m, "shop_test_ft404_2") == .orphan)
+        let none = matcher([shopMain])
+        #expect(status(none, "shop_test_ft2") == .unlinked)
     }
 
     @Test func ownerOrdering() {

@@ -2,7 +2,7 @@ import Foundation
 
 /// What a database can belong to: a live worktree (on a branch or detached) or a local branch with no worktree.
 ///
-/// Ordering is total and deterministic: by `repoName`, then `branch` (none first), then the worktree path string
+/// Ordering is total and deterministic: by `repoName`, then `branch` (none first), then the worktree URL string
 /// (none first).
 public struct DatabaseOwner: Hashable, Sendable, Comparable {
     public var repoName: String
@@ -18,7 +18,7 @@ public struct DatabaseOwner: Hashable, Sendable, Comparable {
     public static func < (lhs: DatabaseOwner, rhs: DatabaseOwner) -> Bool {
         if lhs.repoName != rhs.repoName { return lhs.repoName < rhs.repoName }
         if lhs.branch != rhs.branch { return lessOptional(lhs.branch, rhs.branch) }
-        return lessOptional(lhs.worktreePath?.path, rhs.worktreePath?.path)
+        return lessOptional(lhs.worktreePath?.absoluteString, rhs.worktreePath?.absoluteString)
     }
 
     /// `nil` sorts before any value.

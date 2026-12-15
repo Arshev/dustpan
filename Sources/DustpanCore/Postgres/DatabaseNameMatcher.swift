@@ -19,12 +19,13 @@ public enum NameTokens {
     }
 }
 
-/// Decides, from a database name alone, which worktree or branch it belongs to. Pure.
+/// Decides, from a database name alone, which worktree or branch it belongs to (ruling R7). Pure.
 ///
-/// A database `D` (tokens) is split at every point `i`: prefix `D[0..<i]`, suffix `S = D[i...]` joined without
-/// separators. The suffix is compared with the keys of every owner (see `keys`) under its readings (see
-/// `readings`). Any match links the database. The rule errs toward `linked`/`unlinked`, never toward `orphan`:
-/// an orphan needs a known prefix, a suffix with a digit, a complete inventory and no match for any reading.
+/// A name D (tokens) has `bases(D)`: D itself, D with a glued `parallel_tests` worker cut from its last token
+/// (`test2` -> `test`), and D without a separated Rails `parallelize` worker token (`-0`, `_12`). A database is
+/// linked to an owner when any contiguous window of any base joins to one of the owner's keys. The rule errs toward
+/// `linked`/`unlinked`, never toward `orphan`: an orphan needs a complete inventory, a known prefix, no link, and a
+/// digit in every base of the remainder after the longest known prefix.
 public struct DatabaseNameMatcher: Sendable {
     private let owners: [(owner: DatabaseOwner, keys: Set<String>)]
     private let inventoryComplete: Bool
@@ -36,12 +37,9 @@ public struct DatabaseNameMatcher: Sendable {
         self.inventoryComplete = inventoryComplete
         var prefixes = Set<[String]>()
         for name in databaseNames {
-            let tokens = NameTokens.tokens(name)
-            guard tokens.count >= 2 else { continue }
-            for i in 1..<tokens.count {
-                let readings = Self.readings(of: tokens[i...].joined())
-                if owners.contains(where: { !$0.keys.isDisjoint(with: readings) }) {
-                    prefixes.insert(Array(tokens[0..<i]))
+            for base in Self.bases(NameTokens.tokens(name)) where base.count >= 2 {
+                for i in 1..<base.count where owners.contains(where: { $0.keys.contains(base[i...].joined()) }) {
+                    prefixes.insert(Array(base[0..<i]))
                 }
             }
         }
@@ -53,32 +51,47 @@ public struct DatabaseNameMatcher: Sendable {
             return .system
         }
         let tokens = NameTokens.tokens(name)
-        if knownPrefixes.contains(where: { isProjectBase(tokens, prefix: $0) }) { return .projectBase }
-        guard tokens.count >= 2 else { return .unlinked }
+        let bases = Self.bases(tokens)
+        if bases.contains(where: { base in knownPrefixes.contains(base) }) { return .projectBase }
         var linked = Set<DatabaseOwner>()
-        for i in 1..<tokens.count {
-            let readings = Self.readings(of: tokens[i...].joined())
-            for entry in owners where !entry.keys.isDisjoint(with: readings) { linked.insert(entry.owner) }
+        for base in bases {
+            for a in base.indices {
+                var joined = ""
+                for e in a..<base.count {
+                    joined += base[e]
+                    for entry in owners where entry.keys.contains(joined) { linked.insert(entry.owner) }
+                }
+            }
         }
         if !linked.isEmpty { return .linked(linked.sorted()) }
-        if inventoryComplete,
-            knownPrefixes.contains(where: { prefix in
-                prefix.count < tokens.count && Array(tokens[0..<prefix.count]) == prefix
-                    && tokens[prefix.count...].joined().contains(where: \.isASCIIDigit)
-            })
-        {
-            return .orphan
-        }
-        return .unlinked
+        guard inventoryComplete,
+            let prefix = knownPrefixes.filter({ $0.count < tokens.count && Array(tokens[0..<$0.count]) == $0 })
+                .max(by: { $0.count < $1.count })
+        else { return .unlinked }
+        let remainder = Array(tokens[prefix.count...])
+        let allWithDigit = Self.bases(remainder).allSatisfy { $0.joined().contains(where: \.isASCIIDigit) }
+        return allWithDigit ? .orphan : .unlinked
     }
 
-    /// `D == P`, or the same pieces with a worker number (2...99) appended to the last one.
-    private func isProjectBase(_ tokens: [String], prefix: [String]) -> Bool {
-        if tokens == prefix { return true }
-        guard tokens.count == prefix.count, let last = prefix.last, tokens.dropLast() == prefix.dropLast(),
-            let tail = tokens.last, tail.hasPrefix(last)
+    /// The token list itself, with a glued worker cut from the last token, and without a separated worker token.
+    private static func bases(_ tokens: [String]) -> [[String]] {
+        guard let last = tokens.last else { return [tokens] }
+        var bases = [tokens]
+        for k in 1...2 where last.count > k {
+            if isWorker(String(last.suffix(k)), allowing: 2...99) {
+                bases.append(Array(tokens.dropLast()) + [String(last.dropLast(k))])
+            }
+        }
+        if tokens.count > 1, isWorker(last, allowing: 0...99) { bases.append(Array(tokens.dropLast())) }
+        return bases
+    }
+
+    /// 1-2 ASCII digits, no leading zero (except "0" itself), value within `range`.
+    private static func isWorker(_ s: String, allowing range: ClosedRange<Int>) -> Bool {
+        guard (1...2).contains(s.count), s.allSatisfy(\.isASCIIDigit), s == "0" || s.first != "0",
+            let value = Int(s)
         else { return false }
-        return Self.workerNumber(String(tail.dropFirst(last.count))) != nil
+        return range.contains(value)
     }
 
     /// Joins of consecutive pieces of the branch name and of the worktree directory name that contain a digit.
@@ -98,26 +111,6 @@ public struct DatabaseNameMatcher: Sendable {
             }
         }
         return keys
-    }
-
-    /// The suffix itself, and the suffix without a `parallel_tests` worker number (1-2 trailing digits, 2...99, no
-    /// leading zero) when what remains is not empty and still has a digit.
-    private static func readings(of suffix: String) -> Set<String> {
-        var readings: Set<String> = [suffix]
-        for k in 1...2 where suffix.count > k {
-            let number = String(suffix.suffix(k))
-            let rest = String(suffix.dropLast(k))
-            if workerNumber(number) != nil, rest.contains(where: \.isASCIIDigit) { readings.insert(rest) }
-        }
-        return readings
-    }
-
-    /// 2...99 written without a leading zero.
-    private static func workerNumber(_ s: String) -> Int? {
-        guard (1...2).contains(s.count), s.allSatisfy(\.isASCIIDigit), s.first != "0",
-            let value = Int(s), (2...99).contains(value)
-        else { return nil }
-        return value
     }
 }
 
