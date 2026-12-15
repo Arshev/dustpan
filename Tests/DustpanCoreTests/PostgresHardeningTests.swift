@@ -147,7 +147,7 @@ struct PostgresHardeningTests {
         try #require(calls.count == 1)
         #expect(
             calls[0].args == [
-                "-Fc", "-w", "--no-password", "-f", file.path(percentEncoded: false),
+                "-Fc", "-w", "--no-password", "--lock-wait-timeout=10000", "-f", file.path(percentEncoded: false),
                 "--dbname=" + conninfo(server, database: name),
             ])
         #expect(calls[0].env == PostgresClient.hardeningEnv)

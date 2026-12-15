@@ -54,6 +54,17 @@ private struct FailingDumpRunner: CommandRunning {
     }
 }
 
+/// Plays a `pg_dump` that succeeded: writes a few bytes to the `-f` file.
+private struct WritingDumpRunner: CommandRunning {
+    func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>)
+        async throws -> ProcessResult
+    {
+        let index = try #require(args.firstIndex(of: "-f"))
+        try Data("PGDMP synthetic".utf8).write(to: URL(filePath: args[index + 1]))
+        return ProcessResult(status: 0, stdout: Data(), stderr: Data())
+    }
+}
+
 private func hex(_ text: String) -> String {
     Data(text.utf8).map { String(format: "%02x", $0) }.joined()
 }
@@ -182,6 +193,46 @@ private let noOwners = DatabaseNameMatcher(inventories: [], databaseNames: [], i
             await removalFailure { _ = try await scriptedRemover(runner).remove(fakeItem(shown), fresh: noOwners) }
                 == .gone)
         #expect(runner.calls.count == 1)
+    }
+
+    /// The `DROP` itself fails after the dump went to the Trash: the error carries the dump.
+    @Test func dropFailureAfterDumpCarriesTheDump() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appending(path: "dp-dropfail-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let bin = dir.appending(path: "bin", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let trash = try TestTrash()
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            trash.cleanup()
+        }
+        let fake = bin.appending(path: "pg_dump", directoryHint: .notDirectory)
+        try Data("#!/bin/sh\nexit 1\n".utf8).write(to: fake)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755], ofItemAtPath: fake.path(percentEncoded: false))
+        let row = ProcessResult(status: 0, stdout: Data("16384,\(hex("a_dev")),f,t,100,0,t\n".utf8), stderr: Data())
+        let client = ScriptedRunner([
+            row, row,
+            ProcessResult(
+                status: 1, stdout: Data(),
+                stderr: Data("ERROR:  55006: database \"a_dev\" is being accessed by other users\n".utf8)),
+        ])
+        let remover = DatabaseRemover(
+            client: PostgresClient(runner: client, psql: URL(filePath: "/nonexistent/psql")),
+            tools: PostgresTools(searchDirectories: [bin], runner: VersionRunner(major: 17)),
+            dumper: PostgresDumper(runner: WritingDumpRunner()), trash: trash,
+            dumpDirectory: dir.appending(path: "dumps", directoryHint: .isDirectory), freeSpace: { Int64.max },
+            now: { fixedDumpDate })
+
+        do {
+            _ = try await remover.remove(fakeItem("a_dev"), fresh: noOwners)
+            Issue.record("no error")
+        } catch let error as DatabaseRemovalError {
+            #expect(error.failure == .inUse)
+            #expect(error.dumped?.wasDumped == true && error.dumped?.dumpTrashedTo != nil)
+        }
+        #expect(client.calls.count == 3)
+        #expect(client.calls.last?.last == "DROP DATABASE \"a_dev\"")
     }
 
     @Test func lostPrivilegeIsRefused() async throws {
@@ -487,27 +538,98 @@ struct DatabaseRemoverTests {
         #expect(try await cluster.exists(name))
     }
 
-    @Test func dropFailureAfterDumpReportsTheDump() async throws {
+    /// The dump took time: the database is read once more before the `DROP`. A session that appeared during the
+    /// dump stops it there, and the error still says where the dump is.
+    @Test func connectionAfterDumpIsRefusedBeforeDrop() async throws {
+        try await refusedAfterDump(AfterDumpRunner.holdingConnection(), expect: .inUse)
+    }
+
+    /// A database dropped and created again during the dump is another database: refused, the new one stays.
+    @Test func recreatedDuringDumpIsRefusedBeforeDrop() async throws {
+        try await refusedAfterDump(AfterDumpRunner.recreating(), expect: .changedSinceConfirmation)
+    }
+
+    private func refusedAfterDump(_ runner: AfterDumpRunner, expect expected: DatabaseFailure) async throws {
         let bench = try await DatabaseBench()
         defer { bench.cleanup() }
         let name = bench.id + "_dev_ft999"
         try await cluster.createDatabase(name)
         let inventory = try await bench.inventory()
         let item = try await bench.scanItem(name, inventory: inventory)
-        let runner = HoldAfterDumpRunner()
         defer { runner.release() }
+        let (client, recorder) = try await bench.recordingClient()
 
         do {
-            _ = try await bench.remover(dumper: PostgresDumper(runner: runner))
+            _ = try await bench.remover(client: client, dumper: PostgresDumper(runner: runner))
                 .remove(item, fresh: try await bench.freshMatcher(inventory))
-            Issue.record("dropped a database in use")
+            Issue.record("dropped a database that changed during the dump")
         } catch let error as DatabaseRemovalError {
-            #expect(error.failure == .inUse)
+            #expect(error.failure == expected)
             let dumped = try #require(error.dumped)
-            #expect(dumped.dumpTrashedTo != nil && dumped.dumpBytes > 0)
+            #expect(dumped.wasDumped && dumped.dumpTrashedTo != nil)
             #expect(bench.trash.trashedOriginals.count == 1)
         }
+        #expect(!recorder.dropped)
         #expect(try await cluster.exists(name))
+    }
+
+    /// Ruling R12: a fresh inventory that could not be read whole refuses the drop, before any dump.
+    @Test func incompleteFreshInventoryRefuses() async throws {
+        let bench = try await DatabaseBench()
+        defer { bench.cleanup() }
+        let name = bench.id + "_dev_ft999"
+        try await cluster.createDatabase(name)
+        let item = try await bench.scanItem(name, inventory: try await bench.inventory())
+        let (client, recorder) = try await bench.recordingClient()
+
+        let fresh = try await bench.freshMatcher(RepoInventoryResult(gitMissing: true))
+        let failure = await removalFailure { _ = try await bench.remover(client: client).remove(item, fresh: fresh) }
+
+        #expect(failure == .ownersNotVerified)
+        #expect(recorder.calls.isEmpty)
+        #expect(bench.dumpFiles().isEmpty && bench.trash.trashedOriginals.isEmpty)
+        #expect(try await cluster.exists(name))
+    }
+
+    /// The Trash took the dump without saying where: no made-up path, the bytes still count.
+    @Test func trashThatDoesNotSayWhereStillCounts() async throws {
+        let bench = try await DatabaseBench()
+        defer { bench.cleanup() }
+        let name = bench.id + "_dev_ft999"
+        try await cluster.createDatabase(name)
+        let inventory = try await bench.inventory()
+        let item = try await bench.scanItem(name, inventory: inventory)
+
+        let outcome = try await bench.remover(trash: SilentTrash(inner: bench.trash))
+            .remove(item, fresh: try await bench.freshMatcher(inventory))
+
+        #expect(outcome.dumpTrashedTo == nil)
+        #expect(outcome.wasDumped && outcome.dumpBytes > 0)
+        #expect(bench.trash.trashedOriginals.count == 1)
+        #expect(bench.dumpFiles().isEmpty)
+        #expect(try await !cluster.exists(name))
+    }
+
+    /// A name that needs quoting in the conninfo: `pg_dump` dumps exactly that database, the `DROP` drops only it.
+    @Test func strangeNonTestNameDumpsExactlyThat() async throws {
+        let bench = try await DatabaseBench()
+        defer { bench.cleanup() }
+        let plain = bench.id + "_dev_ft999"
+        let strange = bench.id + "_dev_ft999 'a=b\\"
+        for (name, table) in [(plain, "plain_rows"), (strange, "strange_rows")] {
+            try await cluster.createDatabase(name)
+            try await cluster.execute("CREATE TABLE \(table) (id int); INSERT INTO \(table) VALUES (1)", database: name)
+        }
+        let inventory = try await bench.inventory()
+        let item = try await bench.scanItem(strange, inventory: inventory)
+
+        let outcome = try await bench.remover().remove(item, fresh: try await bench.freshMatcher(inventory))
+
+        let list = try await bench.restoreList(try #require(outcome.dumpTrashedTo))
+        #expect(list.contains("TABLE public strange_rows"))
+        #expect(!list.contains("plain_rows"))
+        #expect(try await !cluster.exists(strange))
+        #expect(try await cluster.exists(plain))
     }
 
     @Test func strangeNameDropsExactlyThat() async throws {

@@ -28,7 +28,8 @@ public enum NameTokens {
 /// digit in every base of the remainder after the longest known prefix.
 public struct DatabaseNameMatcher: Sendable {
     private let owners: [(owner: DatabaseOwner, keys: Set<String>)]
-    private let inventoryComplete: Bool
+    /// False when the worktrees and branches could not all be read: no orphans, and no drop (ruling R12).
+    public let inventoryComplete: Bool
     public let knownPrefixes: [[String]]
 
     public init(inventories: [RepoInventory], databaseNames: [String], inventoryComplete: Bool) {

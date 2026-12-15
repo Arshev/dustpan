@@ -18,22 +18,28 @@ struct DatabaseBench {
     let server: PostgresServer
     let client: PostgresClient
 
+    /// - Parameter trash: owned by the bench from here on: `cleanup()` (or a failing init) removes it.
     init(trash: TestTrash? = nil) async throws {
         id = "t" + syntheticID()
-        fixture = try GitFixture()
+        dumps = FileManager.default.temporaryDirectory
+            .appending(path: "dp-dumps-\(UUID().uuidString)", directoryHint: .isDirectory)
+            .appending(path: "nested", directoryHint: .isDirectory)
+        var fixture: GitFixture?
+        var made: TestTrash? = trash
         do {
-            _ = try fixture.addWorktree(branch: "ft-111")
-            self.trash = try trash ?? TestTrash()
-            dumps = FileManager.default.temporaryDirectory
-                .appending(path: "dp-dumps-\(UUID().uuidString)", directoryHint: .isDirectory)
-                .appending(path: "nested", directoryHint: .isDirectory)
+            fixture = try GitFixture()
+            _ = try fixture!.addWorktree(branch: "ft-111")
+            if made == nil { made = try TestTrash() }
             server = try await cluster.server()
             client = try await clusterClient()
             try await cluster.createDatabase(id + "_test_ft111")
         } catch {
-            fixture.cleanup()
+            fixture?.cleanup()
+            made?.cleanup()
             throw error
         }
+        self.fixture = fixture!
+        self.trash = made!
     }
 
     func cleanup() {
@@ -64,6 +70,12 @@ struct DatabaseBench {
         let names = try await client.databases(server).rows.map(\.name)
         return DatabaseNameMatcher(
             inventories: inventory.inventories, databaseNames: names, inventoryComplete: inventory.isComplete)
+    }
+
+    /// A client that runs psql against the cluster and remembers every argument list.
+    func recordingClient() async throws -> (PostgresClient, RecordingClusterRunner) {
+        let runner = RecordingClusterRunner()
+        return (try await clusterClient(runner: runner), runner)
     }
 
     func remover(
@@ -109,24 +121,66 @@ func removalFailure(_ body: () async throws -> Void) async -> DatabaseFailure? {
 
 struct SyntheticTrashError: Error {}
 
-/// Runs the real `pg_dump`, then opens a session on the dumped database: the `DROP` that follows finds it in use.
-final class HoldAfterDumpRunner: CommandRunning, @unchecked Sendable {
+/// `ClusterOnlyRunner` that remembers the arguments of every run.
+final class RecordingClusterRunner: CommandRunning, @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [[String]] = []
+    var calls: [[String]] { lock.withLock { recorded } }
+    /// A `DROP DATABASE` was sent.
+    var dropped: Bool { calls.contains { $0.last?.hasPrefix("DROP DATABASE") == true } }
+
+    func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>)
+        async throws -> ProcessResult
+    {
+        lock.withLock { recorded.append(args) }
+        return try await ClusterOnlyRunner().run(tool, args, cwd: cwd, env: env, unsetting: unsetting)
+    }
+}
+
+/// Runs the real `pg_dump` (test cluster only), then `afterDump` with the dumped database's name.
+final class AfterDumpRunner: CommandRunning, @unchecked Sendable {
+    private let afterDump: @Sendable (String) async throws -> Process?
     private let lock = NSLock()
     private var held: [Process] = []
+
+    init(_ afterDump: @escaping @Sendable (String) async throws -> Process?) { self.afterDump = afterDump }
+
+    /// Opens a session on the database after the dump.
+    static func holdingConnection() -> AfterDumpRunner {
+        AfterDumpRunner { try await PostgresCluster.shared.holdConnection(to: $0) }
+    }
+
+    /// Drops the database and creates it again under the same name after the dump.
+    static func recreating() -> AfterDumpRunner {
+        AfterDumpRunner { name in
+            try await PostgresCluster.shared.execute("DROP DATABASE " + PostgresClient.quoteIdentifier(name))
+            try await PostgresCluster.shared.createDatabase(name)
+            return nil
+        }
+    }
 
     func run(_ tool: URL, _ args: [String], cwd: URL?, env: [String: String], unsetting: Set<String>)
         async throws -> ProcessResult
     {
         let result = try await ClusterOnlyRunner().run(tool, args, cwd: cwd, env: env, unsetting: unsetting)
         let target = try #require(args.first { $0.hasPrefix("--dbname=") })
-        let name = try #require(target.firstMatch(of: /dbname='([^']*)'$/)).1
-        let process = try await PostgresCluster.shared.holdConnection(to: String(name))
-        lock.withLock { held.append(process) }
+        let quoted = try #require(target.firstMatch(of: /dbname='((?:[^'\\]|\\.)*)'$/)).1
+        let name = String(quoted).replacing(/\\(.)/) { String($0.1) }
+        if let process = try await afterDump(name) { lock.withLock { held.append(process) } }
         return result
     }
 
     /// Ends the sessions (`waitUntilExit` can hang on a cooperative thread, so it is not waited for).
     func release() {
         for process in lock.withLock({ held }) { process.terminate() }
+    }
+}
+
+/// Moves the item like `TestTrash`, but does not say where it went.
+struct SilentTrash: Trashing {
+    let inner: TestTrash
+    func trash(_ url: URL) throws -> URL? {
+        _ = try inner.trash(url)
+        return nil
     }
 }

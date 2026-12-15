@@ -127,8 +127,8 @@ actor PostgresCluster {
 
     private static func connectionArguments(_ server: PostgresServer, database: String) -> [String] {
         [
-            "-h", server.socketDirectory.path(percentEncoded: false), "-p", String(server.port),
-            "-U", NSUserName(), "-d", database, "-X", "-w",
+            // One conninfo string, so a database name holding `=` or a quote stays one value.
+            "--dbname=" + conninfo(server, database: database), "-U", NSUserName(), "-X", "-w",
         ]
     }
 

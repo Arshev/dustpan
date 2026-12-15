@@ -81,26 +81,44 @@ struct DatabaseCleanupExecutorTests {
         #expect(try await cluster.exists(name))
     }
 
-    /// An incomplete fresh inventory makes no orphans, but a database the user confirmed is still dropped: only a
-    /// new owner or a project base stops it.
-    @Test func incompleteFreshInventoryStillDropsConfirmed() async throws {
+    /// Ruling R12: when the trees and branches cannot all be read again, no database is dropped or dumped.
+    @Test(arguments: ["gitMissing", "failedRepository"])
+    func incompleteFreshInventoryRefusesEverything(_ cause: String) async throws {
         let bench = try await DatabaseBench()
         defer { bench.cleanup() }
-        let name = bench.id + "_test_ft999"
-        try await cluster.createDatabase(name)
-        var inventory = try await bench.inventory()
-        let item = try await bench.scanItem(name, inventory: inventory)
-        try #require(item.status == .orphan)
-        inventory.gitMissing = true
-        let incomplete = inventory
+        let names = [bench.id + "_test_ft999", bench.id + "_dev_ft998"]
+        for name in names { try await cluster.createDatabase(name) }
+        let inventory = try await bench.inventory()
+        var items: [DatabaseItem] = []
+        for name in names { items.append(try await bench.scanItem(name, inventory: inventory)) }
+        try #require(items[0].status == .orphan)
 
-        let report = await executor(bench, inventory: { incomplete }).clean([item])
+        let fresh: RepoInventoryResult
+        if cause == "gitMissing" {
+            // What `RepoInventoryReader` returns without git: no repositories at all.
+            fresh = RepoInventoryResult(gitMissing: true)
+        } else {
+            // A repository git cannot read: its trees and branches are left out.
+            try Data("garbage\n".utf8).write(
+                to: bench.fixture.commonGitDir.appending(path: "HEAD", directoryHint: .notDirectory))
+            fresh = await RepoInventoryReader(tools: ToolLocator(), runner: ProcessRunner())
+                .read(roots: [bench.fixture.root])
+            // The bare `remote.git` next to it still reads; the clone with the trees does not.
+            try #require(fresh.failedRepos.map(\.lastPathComponent) == [".git"] && !fresh.isComplete, "\(fresh)")
+        }
+        let incomplete = fresh
 
-        #expect(report.results.map(\.error) == [nil])
-        #expect(try await !cluster.exists(name))
+        let report = await executor(bench, inventory: { incomplete }).clean(items)
+
+        #expect(report.results.map(\.error) == [.ownersNotVerified, .ownersNotVerified])
+        #expect(report.results.allSatisfy { $0.outcome == nil })
+        #expect(report.dumpsTrashedBytes == 0)
+        #expect(bench.dumpFiles().isEmpty && bench.trash.trashedOriginals.isEmpty)
+        for name in names { #expect(try await cluster.exists(name)) }
     }
 
-    /// The dump went to the Trash, then the `DROP` failed: the result says both, and the dump's bytes count.
+    /// The dump went to the Trash, then the database was found in use: the result says both, and the dump's bytes
+    /// count.
     @Test func dumpOfFailedDropCountsAsTrashed() async throws {
         let bench = try await DatabaseBench()
         defer { bench.cleanup() }
@@ -108,7 +126,7 @@ struct DatabaseCleanupExecutorTests {
         try await cluster.createDatabase(name)
         let inventory = try await bench.inventory()
         let item = try await bench.scanItem(name, inventory: inventory)
-        let runner = HoldAfterDumpRunner()
+        let runner = AfterDumpRunner.holdingConnection()
         defer { runner.release() }
 
         let report = await executor(

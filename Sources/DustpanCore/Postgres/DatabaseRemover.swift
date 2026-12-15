@@ -3,14 +3,21 @@ import Foundation
 /// Why one database was not dropped. Stable and small: the app turns it into a short localized message.
 public enum DatabaseFailure: Equatable, Sendable {
     case inUse, gone, changedSinceConfirmation, notAllowed, noPermission, needsPassword
+    /// The fresh list of worktrees and branches is incomplete, so a new owner could not be ruled out (ruling R12).
+    case ownersNotVerified
     case dumpToolMissing(serverMajor: Int), notEnoughSpaceForDump
     case dumpFailed(String?), dumpNotTrashed(path: String), failed(String?)
 }
 
 public struct DatabaseRemovalOutcome: Equatable, Sendable {
-    /// Where the Trash put the dump; nil when the database was dropped without one.
+    /// Where the Trash put the dump, when it said so. Nil without a dump, and also when the Trash took the dump
+    /// without saying where: `wasDumped` tells the two apart.
     public var dumpTrashedTo: URL?
+    /// Size of the dump that went to the Trash; 0 without a dump (an empty dump is refused).
     public var dumpBytes: Int64
+
+    /// A dump of the database went to the Trash.
+    public var wasDumped: Bool { dumpBytes > 0 }
 
     public init(dumpTrashedTo: URL? = nil, dumpBytes: Int64 = 0) {
         self.dumpTrashedTo = dumpTrashedTo
@@ -60,26 +67,20 @@ public struct DatabaseRemover: Sendable {
     ///    project database, nor link it to an owner the confirmation did not show; a lost owner does not matter;
     /// 3. a name without "test" is dumped with `pg_dump -Fc` (the oldest one not older than the server) into
     ///    `dumpDirectory`, which needs as much free space as the database's size, and the dump goes to the Trash;
-    /// 4. `DROP DATABASE` without `FORCE`. When it fails after the dump went to the Trash, the error carries the dump.
+    /// 4. after a dump, the database is read once more (step 1 again: the dump took time), then `DROP DATABASE`
+    ///    without `FORCE`. When either fails after the dump went to the Trash, the error carries the dump.
     ///
-    /// Between the check and the `DROP`, the database may gain a session (the `DROP` then fails with `55006`); it
-    /// cannot be dropped and recreated by anyone else while `pg_dump` holds its own session on it.
+    /// Before all of that, a `fresh` matcher built from an incomplete inventory refuses everything (ruling R12): a
+    /// new owner could hide in what was not read.
+    ///
+    /// What is left between the last check and the `DROP` (one `psql` run): a new session makes the `DROP` fail with
+    /// `55006`, so only a database dropped and created again under the same name within that moment could be hit.
+    /// While `pg_dump` runs, its own session keeps anyone else from dropping the database.
     public func remove(_ item: DatabaseItem, fresh: DatabaseNameMatcher) async throws -> DatabaseRemovalOutcome {
+        guard fresh.inventoryComplete else { throw DatabaseRemovalError(.ownersNotVerified) }
         let server = item.id.server
 
-        let rows: [DatabaseRow]
-        do {
-            rows = try await client.databases(server).rows
-        } catch {
-            throw DatabaseRemovalError(Self.listFailure(error))
-        }
-        // By bytes: Swift's `==` takes canonically equivalent names for the same one.
-        let bytes = Array(item.name.utf8)
-        guard let row = rows.first(where: { Array($0.name.utf8) == bytes }) else {
-            throw DatabaseRemovalError(.gone)
-        }
-        guard row.oid == item.id.oid else { throw DatabaseRemovalError(.changedSinceConfirmation) }
-        guard row.connections == 0 else { throw DatabaseRemovalError(.inUse) }
+        let row = try await currentRow(of: item)
         guard row.canDrop else { throw DatabaseRemovalError(.noPermission) }
 
         let freshStatus = fresh.status(
@@ -89,14 +90,38 @@ public struct DatabaseRemover: Sendable {
         var outcome = DatabaseRemovalOutcome()
         if needsDump(row.name) {
             outcome = try await dumpToTrash(row, serverMajor: item.serverMajor, on: server)
+            do {
+                _ = try await currentRow(of: item)
+            } catch var error as DatabaseRemovalError {
+                error.dumped = outcome
+                throw error
+            }
         }
 
         do {
             try await client.drop(row.name, on: server)
         } catch {
-            throw DatabaseRemovalError(Self.dropFailure(error), dumped: outcome.dumpTrashedTo == nil ? nil : outcome)
+            throw DatabaseRemovalError(Self.dropFailure(error), dumped: outcome.wasDumped ? outcome : nil)
         }
         return outcome
+    }
+
+    /// The database as the server lists it now, found by its exact bytes (Swift's `==` takes canonically equivalent
+    /// names for the same one): gone, recreated (another `oid`) or in use → refused.
+    private func currentRow(of item: DatabaseItem) async throws -> DatabaseRow {
+        let rows: [DatabaseRow]
+        do {
+            rows = try await client.databases(item.id.server).rows
+        } catch {
+            throw DatabaseRemovalError(Self.listFailure(error))
+        }
+        let bytes = Array(item.name.utf8)
+        guard let row = rows.first(where: { Array($0.name.utf8) == bytes }) else {
+            throw DatabaseRemovalError(.gone)
+        }
+        guard row.oid == item.id.oid else { throw DatabaseRemovalError(.changedSinceConfirmation) }
+        guard row.connections == 0 else { throw DatabaseRemovalError(.inUse) }
+        return row
     }
 
     /// Ruling 7: the confirmation covers the owners it showed. A system or project database is never dropped, shown
@@ -149,8 +174,8 @@ public struct DatabaseRemover: Sendable {
         } catch {
             throw DatabaseRemovalError(.dumpNotTrashed(path: file.path(percentEncoded: false)))
         }
-        // The Trash may not say where it put the file; the dump is there all the same.
-        return DatabaseRemovalOutcome(dumpTrashedTo: trashed ?? file, dumpBytes: bytes)
+        // The Trash may not say where it put the file: the place then stays unknown, `dumpBytes` still counts it.
+        return DatabaseRemovalOutcome(dumpTrashedTo: trashed, dumpBytes: bytes)
     }
 
     /// `<name>-<yyyyMMdd-HHmmss>.dump`, the time in UTC. Only `[A-Za-z0-9._-]` of the name stays, every other
