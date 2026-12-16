@@ -231,6 +231,60 @@ import Testing
             files: Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) }))
     }
 
+    /// Items in the Trash and the offer to remove dustpan's own: the button, one object not found there and a dump
+    /// that stays. No model: nothing here can reach the real Trash.
+    @Test(arguments: Snapshot.Look.allCases)
+    func resultWithPurgeButton(_ look: Snapshot.Look) async {
+        var summary = Self.trashedSummary()
+        summary.untrackedTrashCount = 1
+        summary.dumpsInTrash = 1
+        await checkResult(
+            "result-purge-button", summary, look: look, height: 300, purgeableBytes: 490_000_000, askToPurge: {})
+    }
+
+    /// After the removal: what left the Trash, one object no longer there, one that could not be removed (the
+    /// button stays for another try).
+    @Test(arguments: Snapshot.Look.allCases)
+    func resultAfterPurge(_ look: Snapshot.Look) async {
+        var summary = Self.trashedSummary()
+        let records = ["old-cache", "gone-tree", "locked-dir"].enumerated().map { index, name in
+            TrashRecord(
+                path: URL(filePath: "\(Fixture.root)/.Trash/\(name)"), device: 1, inode: UInt64(index + 1),
+                bytes: 100_000_000 * Int64(index + 1), title: name)
+        }
+        summary.purge = TrashPurgeReport(
+            results: [
+                PurgeResult(record: records[0]), PurgeResult(record: records[1], error: .gone),
+                PurgeResult(record: records[2], error: .removeFailed("Operation not permitted")),
+            ], freeBefore: 50_000_000_000, freeAfter: 50_100_000_000)
+        summary.freeAfter = 50_100_000_000
+        await checkResult(
+            "result-after-purge", summary, look: look, height: 300, purgeableBytes: 300_000_000, askToPurge: {})
+    }
+
+    /// Little came back though much was expected: the snapshot explanation and its command.
+    @Test(arguments: Snapshot.Look.allCases)
+    func resultWithSnapshotLine(_ look: Snapshot.Look) async {
+        var summary = Self.trashedSummary()
+        summary.expectedImmediateBytes = 2_000_000_000
+        summary.snapshotsHoldSpace = true
+        await checkResult("result-snapshot-line", summary, look: look, height: 300)
+    }
+
+    /// The "for good" question before dustpan's own objects leave the Trash.
+    @Test(arguments: Snapshot.Look.allCases)
+    func confirmationSheetPurge(_ look: Snapshot.Look) async {
+        await check("confirm-sheet-purge", look: look, size: CGSize(width: 420, height: 170)) {
+            ConfirmPurgeSheet(count: 3, confirm: {}, cancel: {})
+        }
+    }
+
+    private static func trashedSummary() -> CleanupSummary {
+        let cleaned = [FileFixture.appCache, FileFixture.installer]
+        let files = FileFixture.cleanedAll(cleaned, freeBefore: 50_000_000_000)
+        return CleanupSummary(databases: nil, files: files, worktrees: nil)
+    }
+
     /// The Apps card: rows closed, Sample open and selected with a leftover of every kind, a running application
     /// with a long name, both its badges and its Quit button (the name must stay visible), one that asks for a
     /// password, and an unreadable folder. Icons are a symbol, never a real
@@ -394,12 +448,13 @@ import Testing
 
     private func checkResult(
         _ name: String, _ summary: CleanupSummary, look: Snapshot.Look, height: CGFloat = 230,
-        files: [URL: FileItem] = [:]
+        files: [URL: FileItem] = [:], purgeableBytes: Int64 = 0, askToPurge: (() -> Void)? = nil
     ) async {
         let items = Dictionary(uniqueKeysWithValues: Fixture.representative.map { ($0.id, $0) })
         // The freed amount counts up (14 steps of 55 ms, then a 0.2 s animation): wait for the final figure.
         await check("\(name)", look: look, size: CGSize(width: 640, height: height), settle: .milliseconds(1_000)) {
-            CleanupResultView(summary: summary, items: items, files: files, home: URL(filePath: Fixture.root))
+            CleanupResultView(summary: summary, items: items, files: files, home: URL(filePath: Fixture.root),
+                purgeableBytes: purgeableBytes, askToPurge: askToPurge)
                 .padding(32)
         }
     }

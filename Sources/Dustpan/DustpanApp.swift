@@ -27,7 +27,8 @@ struct ContentView: View {
                 HeaderView(model: model)
                 if let summary = model.cleanupSummary {
                     CleanupResultView(
-                        summary: summary, items: model.cleanedItems, files: model.cleanedFiles, home: model.home)
+                        summary: summary, items: model.cleanedItems, files: model.cleanedFiles, home: model.home,
+                        purgeableBytes: model.purgeableBytes, askToPurge: { model.askToPurgeTrash() })
                         .transition(.opacity)
                 }
                 FileCardView(model: model, section: .junk)
@@ -61,6 +62,16 @@ struct ContentView: View {
                 items: model.pendingConfirmation, databases: model.pendingDatabases, files: model.pendingFiles,
                 confirm: { Task { await model.confirmClean() } },
                 cancel: { model.cancelClean() })
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { model.isConfirmingPurge },
+                set: { if !$0 { model.cancelPurge() } })
+        ) {
+            ConfirmPurgeSheet(
+                count: model.trashRecords.count,
+                confirm: { Task { await model.purgeTrash() } },
+                cancel: { model.cancelPurge() })
         }
         .frame(minWidth: 520, minHeight: 560)
     }

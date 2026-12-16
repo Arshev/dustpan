@@ -11,6 +11,9 @@ struct CleanupResultView: View {
     var files: [URL: FileItem] = [:]
     /// Paths inside it are shown as `~/…`.
     var home: URL = .homeDirectory
+    /// What dustpan's own objects in the Trash weigh; a button offers their removal when it is above 0.
+    var purgeableBytes: Int64 = 0
+    var askToPurge: (() -> Void)?
     @State private var shownFreed: Int64 = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -73,6 +76,8 @@ struct CleanupResultView: View {
             if summary.trashedBytes > 0 {
                 line("trash", Text("\(formattedBytes(summary.trashedBytes)) in Trash — space returns after you empty it", bundle: .module))
             }
+            trashPurgeLines
+            snapshotLines
             fileCountLines
             // In the order they were cleaned: databases, files, applications, worktrees.
             ForEach(summary.databases?.results ?? [], id: \.id) { result in
@@ -128,6 +133,62 @@ struct CleanupResultView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+        }
+    }
+
+    /// The offer to remove dustpan's own objects from the Trash, what a removal did, what could not be offered.
+    @ViewBuilder private var trashPurgeLines: some View {
+        if purgeableBytes > 0, let askToPurge {
+            Button(action: askToPurge) {
+                Text("Remove these from the Trash (\(formattedBytes(purgeableBytes)))", bundle: .module)
+            }
+            .buttonStyle(.bordered)
+            .padding(.leading, 28)
+        }
+        if let purge = summary.purge {
+            let results = purge.results
+            if purge.purgedBytes > 0 {
+                line("trash.slash", Text("Removed from the Trash: \(formattedBytes(purge.purgedBytes))", bundle: .module))
+            }
+            let noLonger = results.count { $0.error == .gone || $0.error == .notInTrash }
+            if noLonger > 0 {
+                line("questionmark.folder", Text("\(noLonger) items were no longer in the Trash", bundle: .module))
+            }
+            let failed = results.count {
+                switch $0.error {
+                case .changed, .removeFailed: true
+                default: false
+                }
+            }
+            if failed > 0 {
+                line(
+                    "exclamationmark.triangle",
+                    Text("\(failed) items could not be removed from the Trash", bundle: .module), tint: .orange)
+            }
+        }
+        if summary.untrackedTrashCount > 0 {
+            line(
+                "questionmark.folder",
+                Text("\(summary.untrackedTrashCount) items could not be found in the Trash; empty it in Finder to free their space", bundle: .module))
+        }
+        // Only beside the offer: it says why the dumps are not in it. Without an offer, the dump's own line says enough.
+        if summary.dumpsInTrash > 0, purgeableBytes > 0 || summary.purge != nil {
+            line(
+                "arrow.down.doc",
+                Text("Database dumps stay in the Trash: they are the way back to the deleted databases", bundle: .module))
+        }
+    }
+
+    /// Why little came back though much was expected, and the command that frees it at once.
+    @ViewBuilder private var snapshotLines: some View {
+        if summary.snapshotsHoldSpace {
+            line(
+                "clock.arrow.circlepath",
+                Text("A local Time Machine snapshot still holds this space. It comes back when macOS deletes the snapshot; to free it now, run:", bundle: .module))
+            Text(verbatim: deleteSnapshotsCommand)
+                .font(.system(.callout, design: .monospaced))
+                .textSelection(.enabled)
+                .padding(.leading, 28)
         }
     }
 

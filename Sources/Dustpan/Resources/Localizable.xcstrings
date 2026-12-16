@@ -425,6 +425,162 @@
         }
       }
     },
+    "%lld items could not be found in the Trash; empty it in Finder to free their space": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld item could not be found in the Trash; empty it in Finder to free its space"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld items could not be found in the Trash; empty it in Finder to free their space"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld объект не найден в Корзине — чтобы освободить его место, очистите Корзину в Finder"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld объекта не найдено в Корзине — чтобы освободить их место, очистите Корзину в Finder"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld объектов не найдено в Корзине — чтобы освободить их место, очистите Корзину в Finder"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld объекта не найдено в Корзине — чтобы освободить их место, очистите Корзину в Finder"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld items could not be removed from the Trash": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld item could not be removed from the Trash"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld items could not be removed from the Trash"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld объект не удалось удалить из Корзины"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld объекта не удалось удалить из Корзины"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld объектов не удалось удалить из Корзины"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld объекта не удалось удалить из Корзины"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld items dustpan moved to the Trash will be deleted. Nothing else in the Trash is touched.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld item dustpan moved to the Trash will be deleted. Nothing else in the Trash is touched."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld items dustpan moved to the Trash will be deleted. Nothing else in the Trash is touched."
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld объект, который dustpan переместил в Корзину, будет удалён. Остальное в Корзине останется."
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld объекта, которые dustpan переместил в Корзину, будут удалены. Остальное в Корзине останется."
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld объектов, которые dustpan переместил в Корзину, будут удалены. Остальное в Корзине останется."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld объекта, которые dustpan переместил в Корзину, будут удалены. Остальное в Корзине останется."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld items moved to the Trash": {
       "localizations": {
         "en": {
@@ -470,6 +626,58 @@
                 "stringUnit": {
                   "state": "translated",
                   "value": "%lld объекта перемещено в Корзину"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld items were no longer in the Trash": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld item was no longer in the Trash"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld items were no longer in the Trash"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "В Корзине уже не было %lld объекта"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld объектов уже не было в Корзине"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld объектов уже не было в Корзине"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld объектов уже не было в Корзине"
                 }
               }
             }
@@ -903,6 +1111,16 @@
         }
       }
     },
+    "A local Time Machine snapshot still holds this space. It comes back when macOS deletes the snapshot; to free it now, run:": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Это место пока держит локальный снимок Time Machine. Оно вернётся, когда macOS удалит снимок; чтобы сразу, выполните:"
+          }
+        }
+      }
+    },
     "a running program is using the folder": {
       "localizations": {
         "ru": {
@@ -1245,6 +1463,16 @@
         }
       }
     },
+    "Database dumps stay in the Trash: they are the way back to the deleted databases": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дампы баз остаются в Корзине: только по ним можно вернуть удалённые базы"
+          }
+        }
+      }
+    },
     "Databases (Postgres)": {
       "localizations": {
         "ru": {
@@ -1271,6 +1499,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Удалить"
+          }
+        }
+      }
+    },
+    "Delete from the Trash for good?": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить из Корзины навсегда?"
           }
         }
       }
@@ -2379,6 +2617,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Данные с сервера ни разу не загружались"
+          }
+        }
+      }
+    },
+    "Remove these from the Trash (%@)": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить их из Корзины (%@)"
+          }
+        }
+      }
+    },
+    "Removed from the Trash: %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалено из Корзины: %@"
           }
         }
       }
