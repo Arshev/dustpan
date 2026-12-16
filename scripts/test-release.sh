@@ -64,7 +64,7 @@ run_release() {
         STUB_LOG="$log" STUB_DIR="$stubs" \
         DUSTPAN_SIGN_IDENTITY="${SIGN_IDENTITY-$IDENTITY}" DUSTPAN_NOTARY_PROFILE="${NOTARY_PROFILE-}" \
         CODESIGN="$bin/codesign" NOTARYTOOL="$bin/notarytool" STAPLER="$bin/stapler" SPCTL="$bin/spctl" \
-        GH="$bin/gh" LIPO="$bin/lipo" SECURITY="$bin/security" GIT="$bin/git" SWIFT=/usr/bin/false \
+        STAPLE_RETRY_PAUSE=0 GH="${GH_PROGRAM-$bin/gh}" LIPO="$bin/lipo" SECURITY="$bin/security" GIT="$bin/git" SWIFT=/usr/bin/false \
         TEST_CMD="$bin/TEST_CMD" BUNDLE_CMD="$bin/BUNDLE_CMD" SMOKE_CMD="$bin/SMOKE_CMD" \
         scripts/release.sh "$@" 2>&1) || status=$?
 }
@@ -112,6 +112,7 @@ expect_in_order \
     "spctl --assess --type execute --verbose=4 build/dustpan.app" \
     "gh release create v0.1.0 build/release/dustpan-0.1.0.zip build/release/dustpan-0.1.0.zip.sha256 --draft --target $sha --title dustpan 0.1.0 --notes-file build/release/notes.md"
 expect_logged "git fetch"
+expect_out "note: TEST_CMD is overridden"
 expect_logged "gh release view v0.1.0"
 expect_logged "security find-identity -v -p codesigning"
 [[ -f "$repo/build/release/dustpan-0.1.0.zip" ]] || fail "zip missing"
@@ -122,6 +123,13 @@ listing=$(unzip -l "$repo/build/release/dustpan-0.1.0.zip" 2>/dev/null || true)
 [[ "$(cat "$repo/build/release/notes.md" 2>/dev/null)" != *"Older notes."* ]] || fail "notes include the next section"
 expect_out "https://github.com/example/dustpan/releases/tag/untagged-0123"
 expect_out "publish"
+end
+
+begin real_run_prints_overrides
+run_release
+expect_status 0
+expect_out "note: TEST_CMD is overridden"
+expect_out "note: GH is overridden"
 end
 
 begin secrets_never_in_arguments
@@ -203,6 +211,19 @@ expect_not_logged "TEST_CMD"
 expect_not_logged "BUNDLE_CMD"
 end
 
+begin identity_as_hash_accepted
+SIGN_IDENTITY=0123456789abcdef0123456789abcdef01234567 run_release
+expect_status 0
+expect_logged "codesign --force --options runtime --timestamp --sign 0123456789abcdef0123456789abcdef01234567 build/dustpan.app"
+end
+
+begin identity_hash_unknown_refused
+SIGN_IDENTITY=fedcba9876543210fedcba9876543210fedcba98 run_release
+expect_status 1
+expect_out "not found"
+expect_not_logged "BUNDLE_CMD"
+end
+
 begin identity_unset_refused
 SIGN_IDENTITY="" run_release
 expect_status 1
@@ -225,6 +246,22 @@ run_release
 expect_status 1
 expect_out "gh auth login"
 expect_not_logged "BUNDLE_CMD"
+end
+
+begin gh_missing_refused
+GH_PROGRAM="$dir/no-such-gh" run_release
+expect_status 1
+expect_out "gh is not installed"
+expect_not_logged "BUNDLE_CMD"
+expect_not_logged "notarytool"
+end
+
+begin gh_error_mentioning_not_found_refused
+echo "gh: command not found" > "$stubs/gh_release_view.out"
+run_release
+expect_status 1
+expect_out "gh release view failed"
+expect_not_logged "notarytool"
 end
 
 begin existing_tag_refused
@@ -268,7 +305,7 @@ begin notary_rejected_stops_before_draft
 echo '{"id":"abc","message":"Processing complete","status":"Invalid"}' > "$stubs/notarytool.out"
 run_release
 expect_status 1
-expect_out "xcrun notarytool log abc --keychain-profile dustpan-notary"
+expect_out 'xcrun notarytool log abc --keychain-profile "dustpan-notary"'
 expect_not_logged "stapler"
 expect_not_logged "gh release create"
 end
@@ -280,6 +317,82 @@ run_release
 expect_status 1
 expect_out "notarytool"
 expect_not_logged "stapler"
+expect_not_logged "gh release create"
+end
+
+begin tree_changed_during_build_refused
+rm "$bin/BUNDLE_CMD"
+cat > "$bin/BUNDLE_CMD" <<EOS
+#!/bin/bash
+echo BUNDLE_CMD >> "$log"
+echo 9.9.9 > VERSION
+EOS
+chmod +x "$bin/BUNDLE_CMD"
+run_release
+expect_status 1
+expect_out "not clean"
+expect_not_logged "notarytool"
+expect_not_logged "gh release create"
+end
+
+begin head_changed_during_build_refused
+rm "$bin/BUNDLE_CMD"
+cat > "$bin/BUNDLE_CMD" <<EOS
+#!/bin/bash
+echo BUNDLE_CMD >> "$log"
+git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m moved
+EOS
+chmod +x "$bin/BUNDLE_CMD"
+run_release
+expect_status 1
+expect_out "HEAD changed"
+expect_not_logged "notarytool"
+expect_not_logged "gh release create"
+end
+
+begin tree_changed_before_draft_refused
+rm "$bin/spctl"
+cat > "$bin/spctl" <<EOS
+#!/bin/bash
+echo "spctl \$*" >> "$log"
+echo "source=Notarized Developer ID"
+echo 9.9.9 > VERSION
+EOS
+chmod +x "$bin/spctl"
+run_release
+expect_status 1
+expect_out "not clean"
+expect_logged "notarytool submit"
+expect_not_logged "gh release create"
+end
+
+# stapler that fails the first $1 calls, then succeeds.
+flaky_stapler() {
+    rm "$bin/stapler"
+    cat > "$bin/stapler" <<EOS
+#!/bin/bash
+echo "stapler \$*" >> "$log"
+n=\$(grep -c '^stapler ' "$log")
+[[ \$n -gt $1 ]]
+EOS
+    chmod +x "$bin/stapler"
+}
+
+begin staple_retries_then_succeeds
+flaky_stapler 2
+run_release
+expect_status 0
+[[ $(grep -c '^stapler ' "$log") == 3 ]] || fail "stapler not called exactly 3 times"
+expect_logged "gh release create"
+end
+
+begin staple_gives_up_after_three
+flaky_stapler 3
+run_release
+expect_status 1
+expect_out "stapler failed after 3 attempts"
+[[ $(grep -c '^stapler ' "$log") == 3 ]] || fail "stapler not called exactly 3 times"
+expect_not_logged "spctl"
 expect_not_logged "gh release create"
 end
 
@@ -321,8 +434,10 @@ expect_not_logged "gh"
 expect_not_logged "git fetch"
 expect_not_logged "git ls-remote"
 expect_not_logged "security"
-[[ -f "$repo/build/release/dustpan-0.1.0.zip" ]] || fail "zip missing"
-(cd "$repo/build/release" && shasum -a 256 -c dustpan-0.1.0.zip.sha256 >/dev/null 2>&1) || fail "shasum -c rejects the .sha256"
+[[ -f "$repo/build/release/dustpan-0.1.0-dryrun.zip" ]] || fail "dryrun zip missing"
+[[ ! -e "$repo/build/release/dustpan-0.1.0.zip" ]] || fail "dry run wrote a release-named zip"
+(cd "$repo/build/release" && shasum -a 256 -c dustpan-0.1.0-dryrun.zip.sha256 >/dev/null 2>&1) || fail "shasum -c rejects the .sha256"
+[[ "$out" != *"is overridden"* ]] || fail "dry run prints override notes"
 end
 
 begin dry_run_warns_on_feature_branch

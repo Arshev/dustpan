@@ -7,22 +7,30 @@
 # Usage: scripts/release.sh [--dry-run] [--skip-tests]
 #   --dry-run     ad-hoc signature (-), no notarization, no Gatekeeper check, no draft; never calls git fetch,
 #                 git ls-remote, gh or security. The branch, origin and CHANGELOG checks only warn; the clean
-#                 tree and VERSION checks still refuse.
-#   --skip-tests  only for debugging this script: skips the tests and never creates a draft.
+#                 tree and VERSION checks still refuse. The zip is named dustpan-<VERSION>-dryrun.zip: a
+#                 rehearsal, never upload it.
+#   --skip-tests  only for debugging this script: skips the tests, still notarizes, never creates a draft.
 # Exit: 0 success; 1 a preflight check or a step failed; 2 bad arguments.
 #
 # Secrets stay in the keychain; the script takes no password or key, only these names:
-#   DUSTPAN_SIGN_IDENTITY   Developer ID Application certificate name (required without --dry-run)
+#   DUSTPAN_SIGN_IDENTITY   Developer ID Application certificate name or its 40-hex SHA-1 (required without --dry-run)
 #   DUSTPAN_NOTARY_PROFILE  notarytool keychain profile name, default dustpan-notary
 # External programs come from variables so that scripts/test-release.sh can substitute stubs:
 #   CODESIGN, NOTARYTOOL (whole command, default "xcrun notarytool"), STAPLER (default "xcrun stapler"),
 #   SPCTL, GH, LIPO, SECURITY, GIT, SWIFT; script steps TEST_CMD, BUNDLE_CMD, SMOKE_CMD.
+#   STAPLE_RETRY_PAUSE (seconds between the 3 stapler attempts, default 10) is for tests.
+#   A real run prints a note for each of these that is set, so a stray variable in your shell is visible.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=lib/bundle.sh
 source scripts/lib/bundle.sh
 
-usage() { echo "usage: scripts/release.sh [--dry-run] [--skip-tests]" >&2; exit 2; }
+usage() {
+    echo "usage: scripts/release.sh [--dry-run] [--skip-tests]" >&2
+    echo "  --dry-run     rehearsal: ad-hoc signature, no notarization, no draft; zip is named -dryrun, never upload it" >&2
+    echo "  --skip-tests  debugging only: skips the tests, still notarizes, never creates a draft" >&2
+    exit 2
+}
 dry_run=0
 skip_tests=0
 for arg in "$@"; do
@@ -76,11 +84,34 @@ run_tests() {
         && scripts/coverage.sh
 }
 
-preflight() {
-    step "Preflight"
-    local changes branch origin tags
+# print_overrides: a real run names every program/step variable set in the environment.
+print_overrides() {
+    local v
+    for v in CODESIGN NOTARYTOOL STAPLER SPCTL GH LIPO SECURITY GIT SWIFT TEST_CMD BUNDLE_CMD SMOKE_CMD; do
+        if [[ -n "${!v:-}" ]]; then echo "note: $v is overridden"; fi
+    done
+}
+
+# check_tree: the tree is clean (ignored files such as build/ do not count).
+check_tree() {
+    local changes
     changes=$("${git_cmd[@]}" status --porcelain) || fail "git status failed"
     [[ -z "$changes" ]] || fail "working tree is not clean; commit or remove: $(echo "$changes" | head -1)…"
+}
+
+# check_unchanged <when>: neither the tree nor HEAD changed since the preflight.
+check_unchanged() {
+    local now
+    check_tree
+    now=$("${git_cmd[@]}" rev-parse HEAD) || fail "git rev-parse HEAD failed"
+    [[ "$now" == "$head" ]] || fail "HEAD changed $1 (${head:0:7} -> ${now:0:7})"
+}
+
+preflight() {
+    step "Preflight"
+    local branch origin tags
+    if ((!dry_run)); then print_overrides; fi
+    check_tree
 
     branch=$("${git_cmd[@]}" symbolic-ref --short -q HEAD || echo "detached HEAD")
     [[ "$branch" == main ]] || refuse "current branch is '$branch', not main"
@@ -99,11 +130,12 @@ preflight() {
 
     if ((!dry_run)); then
         local view
+        command -v "${gh_cmd[0]}" >/dev/null 2>&1 || fail "gh is not installed (GH=${gh_cmd[0]})"
         if view=$("${gh_cmd[@]}" release view "v$version" 2>&1); then
             fail "GitHub release v$version already exists"
         fi
         # Any other failure (no gh login, no network) must stop here, not after notarization.
-        [[ "$view" == *"not found"* ]] || fail "gh release view failed: ${view//$'\n'/; }"
+        [[ "$view" == *"release not found"* ]] || fail "gh release view failed: ${view//$'\n'/; }"
         tags=$("${git_cmd[@]}" ls-remote --tags origin "refs/tags/v$version") || fail "git ls-remote origin failed"
         [[ -z "$tags" ]] || fail "tag v$version already exists on origin"
     fi
@@ -120,7 +152,11 @@ preflight() {
         [[ -n "$identity" ]] || fail "DUSTPAN_SIGN_IDENTITY is not set (name of the Developer ID Application certificate)"
         local identities
         identities=$("${security_cmd[@]}" find-identity -v -p codesigning) || fail "security find-identity failed"
-        grep -qF "\"$identity\"" <<< "$identities" || fail "signing identity '$identity' not found in the keychain"
+        if [[ "$identity" =~ ^[0-9A-Fa-f]{40}$ ]]; then
+            grep -qiF "$identity" <<< "$identities" || fail "signing identity hash '$identity' not found in the keychain"
+        else
+            grep -qF "\"$identity\"" <<< "$identities" || fail "signing identity '$identity' not found in the keychain"
+        fi
     fi
 }
 
@@ -137,6 +173,7 @@ build() {
     step "Build universal app"
     "${bundle_cmd[@]}" || fail "build failed"
     [[ -x "$binary" ]] || fail "$binary missing after the build"
+    check_unchanged "during the build"
 }
 
 check_universal() {
@@ -170,14 +207,22 @@ notarize() {
     if [[ "$status" != Accepted ]]; then
         id=$(plutil -extract id raw - <<< "$json" 2>/dev/null || echo "<submission id>")
         echo "release: notarization status '$status' (submission $id). The log:" >&2
-        echo "  xcrun notarytool log $id --keychain-profile $notary_profile" >&2
+        echo "  xcrun notarytool log $id --keychain-profile \"$notary_profile\"" >&2
         exit 1
     fi
 }
 
 staple() {
     step "Staple"
-    "${stapler_cmd[@]}" staple "$app" || fail "stapler failed"
+    local attempt
+    for attempt in 1 2 3; do
+        if "${stapler_cmd[@]}" staple "$app"; then return; fi
+        if ((attempt < 3)); then
+            warn "stapler failed (attempt $attempt of 3), retrying: the ticket may not be published yet"
+            sleep "${STAPLE_RETRY_PAUSE:-10}"
+        fi
+    done
+    fail "stapler failed after 3 attempts"
 }
 
 gatekeeper() {
@@ -190,7 +235,7 @@ gatekeeper() {
 }
 
 package() {
-    zip_name=dustpan-$version.zip
+    if ((dry_run)); then zip_name=dustpan-$version-dryrun.zip; else zip_name=dustpan-$version.zip; fi
     step "Package $out_dir/$zip_name"
     ditto -c -k --keepParent "$app" "$out_dir/$zip_name" || fail "ditto failed"
     (cd "$out_dir" && shasum -a 256 "$zip_name" > "$zip_name.sha256") || fail "shasum failed"
@@ -200,6 +245,7 @@ package() {
 draft() {
     if ((dry_run)); then step "No draft release (--dry-run)"; return; fi
     if ((skip_tests)); then step "No draft release (--skip-tests)"; return; fi
+    check_unchanged "before the draft"
     step "Draft GitHub release v$version"
     local url
     url=$("${gh_cmd[@]}" release create "v$version" "$out_dir/$zip_name" "$out_dir/$zip_name.sha256" \
