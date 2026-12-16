@@ -64,11 +64,50 @@ public struct AppDataProbe: AppDataProbing {
         }
     }
 
-    /// `opendir`, one `readdir`, `closedir`: 0, or the `errno` of the step that failed.
+    /// Reads the folder, then one level deeper: 0, or the `errno` of the step that failed.
+    ///
+    /// The top-level listing of `~/Library/Containers` can pass while reading inside another app's container waits
+    /// for the prompt (seen live: the folder was listed, then `open` on `Containers/<id>` blocked). So the first
+    /// entry not starting with "." is opened too: its `Data` folder when it has one, else the entry itself, and one
+    /// entry is read from it. A missing folder, or an entry that vanished or is not a folder, counts as readable (0).
+    /// Symlinks are never followed; nothing is written.
     @Sendable public static func openAndReadOne(_ path: String) -> Int32 {
-        guard let dir = opendir(path) else { return errno }
+        guard let dir = opendir(path) else { return errno == ENOENT ? 0 : errno }
         defer { closedir(dir) }
+        var child: String?
+        while child == nil {
+            errno = 0
+            guard let entry = readdir(dir) else { return errno }
+            let name = withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) }
+            }
+            if !name.hasPrefix(".") { child = name }
+        }
+        guard let child else { return 0 }
+
+        let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+        let childFD = openat(dirfd(dir), child, flags)
+        guard childFD >= 0 else { return skippable(errno) }
+        var info = stat()
+        var target = childFD
+        if fstatat(childFD, "Data", &info, AT_SYMLINK_NOFOLLOW) == 0, info.st_mode & S_IFMT == S_IFDIR {
+            target = openat(childFD, "Data", flags)
+            let failure = errno
+            close(childFD)
+            guard target >= 0 else { return skippable(failure) }
+        }
+        guard let inner = fdopendir(target) else {
+            let failure = errno
+            close(target)
+            return skippable(failure)
+        }
+        defer { closedir(inner) }
         errno = 0
-        return readdir(dir) == nil ? errno : 0
+        return readdir(inner) == nil ? skippable(errno) : 0
+    }
+
+    /// One level down, a vanished entry or a file is no answer about access.
+    private static func skippable(_ code: Int32) -> Int32 {
+        code == ENOENT || code == ENOTDIR ? 0 : code
     }
 }
