@@ -12,12 +12,15 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
     databases: FakeDatabaseScanner = FakeDatabaseScanner(), databaseCleaner: FakeDatabaseCleaner = FakeDatabaseCleaner(),
     files: FakeFileScanner = FakeFileScanner(), fileCleaner: FakeFileCleaner = FakeFileCleaner(),
     apps: FakeAppScanner = FakeAppScanner(), appCleaner: FakeAppCleaner = FakeAppCleaner(),
-    appQuitter: FakeAppQuitter = FakeAppQuitter()
+    appQuitter: FakeAppQuitter = FakeAppQuitter(), trash: FakeTrashLocator = .nowhere,
+    purger: FakeTrashPurger = FakeTrashPurger(), snapshots: FakeSnapshots = FakeSnapshots()
 ) -> AppModel {
+    // Ruling PF3: the Trash, its purge and the snapshots are always fakes here, never the live defaults.
     AppModel(
         scanner: scanner, cleaner: cleaner, databaseScanner: databases, databaseCleaner: databaseCleaner,
         fileScanner: files, fileCleaner: fileCleaner, appScanner: apps, appCleaner: appCleaner,
-        appQuitter: appQuitter, freeSpace: { free.read() }, environment: fixtureRoots,
+        appQuitter: appQuitter, freeSpace: { free.read() }, trashLocator: trash, trashPurger: purger,
+        snapshots: snapshots, environment: fixtureRoots,
         home: URL(filePath: "\(Fixture.root)/home", directoryHint: .isDirectory))
 }
 
@@ -94,7 +97,8 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
             scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(),
             databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(), fileCleaner: FakeFileCleaner(),
             appScanner: FakeAppScanner(), appCleaner: FakeAppCleaner(), appQuitter: FakeAppQuitter(),
-            freeSpace: { nil }, environment: ["DUSTPAN_ROOTS": ""], home: home)
+            freeSpace: { nil }, trashLocator: FakeTrashLocator.nowhere, trashPurger: FakeTrashPurger(),
+            snapshots: FakeSnapshots(), environment: ["DUSTPAN_ROOTS": ""], home: home)
         #expect(byDefault.roots == RepoScanner.defaultRoots(home: home))
         #expect(byDefault.roots.count == 1)
     }
@@ -431,7 +435,10 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
 
         #expect(await scanner.callCount == 2)
         #expect(model.phase == .results)
-        #expect(model.cleanupSummary == CleanupSummary(databases: nil, worktrees: failed))
+        var expected = CleanupSummary(databases: nil, worktrees: failed)
+        // Both removed trees went to the Trash without saying where: counted, not recorded.
+        expected.untrackedTrashCount = 2
+        #expect(model.cleanupSummary == expected)
         // Removed items are gone, the no longer selectable one is dropped, the user's own pick is kept
         // (a fresh preselection would select nothing here).
         #expect(model.selection == [Fixture.fresh.id])
@@ -652,7 +659,9 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         #expect(await databaseCleaner.calls.map(\.items) == [[DatabaseFixture.orphanDump, DatabaseFixture.orphan]])
         #expect(await cleaner.calls.isEmpty, "no worktree was selected")
         let summary = DatabaseFixture.droppedAll([DatabaseFixture.orphanDump, DatabaseFixture.orphan])
-        #expect(model.cleanupSummary == CleanupSummary(databases: summary, worktrees: nil))
+        var expected = CleanupSummary(databases: summary, worktrees: nil)
+        expected.expectedImmediateBytes = DatabaseFixture.orphanDump.size + DatabaseFixture.orphan.size
+        #expect(model.cleanupSummary == expected)
         #expect(!model.isConfirming)
     }
 
@@ -1127,7 +1136,10 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
 
         #expect(!model.isConfirming && model.pendingFiles.isEmpty)
         #expect(await fileCleaner.calls == [FakeFileCleaner.Call(items: chosen, alsoRemoved: [])])
-        #expect(model.cleanupSummary == CleanupSummary(databases: nil, files: FileFixture.cleanedAll(chosen), worktrees: nil))
+        var expected = CleanupSummary(databases: nil, files: FileFixture.cleanedAll(chosen), worktrees: nil)
+        // The fixture's Trash places are not in the (fake) Trash: counted, not recorded.
+        expected.untrackedTrashCount = chosen.count
+        #expect(model.cleanupSummary == expected)
         #expect(model.cleanedFiles[FileFixture.appCache.id] == FileFixture.appCache)
         #expect(model.phase == .results)
     }
@@ -1502,11 +1514,11 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         #expect(
             await appCleaner.calls
                 == [FakeAppCleaner.Call(apps: [AppFixture.sample], leftovers: leftovers, alsoRemoved: [])])
-        #expect(
-            model.cleanupSummary
-                == CleanupSummary(
-                    databases: nil, apps: AppFixture.removedAll([AppFixture.sample], leftovers: leftovers),
-                    worktrees: nil))
+        var expected = CleanupSummary(
+            databases: nil, apps: AppFixture.removedAll([AppFixture.sample], leftovers: leftovers), worktrees: nil)
+        // The package and two leftovers; the fixture's Trash places are not in the (fake) Trash.
+        expected.untrackedTrashCount = 3
+        #expect(model.cleanupSummary == expected)
         #expect(await apps.callCount == 2, "the cleanup rescans")
         #expect(model.phase == .results)
     }
@@ -1657,13 +1669,375 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
                 == [.probeFailed, .skipped(1)])
     }
 
+    // MARK: dustpan's own objects in the Trash; Time Machine snapshots
+
+    /// The tree, the file, the package and its leftover went to the Trash: four records with the scan's sizes. The
+    /// emptied log and the deleted simulator leave nothing in the Trash; the dump stays unrecorded, only counted.
+    @Test func cleanupRecordsTrashedItems() async throws {
+        let trash = try TempTrash()
+        let (model, _) = try await Self.cleanedEverywhere(trash)
+        let summary = try #require(model.cleanupSummary)
+        let app = Self.sampleWithCache
+        #expect(
+            Set(model.trashRecords.map { "\($0.path.lastPathComponent) \($0.bytes) \($0.title)" }) == [
+                "checkout-redesign \(Fixture.merged.size) \(Fixture.merged.title)",
+                "org.example.app \(FileFixture.appCache.size) \(FileFixture.appCache.title)",
+                "Sample.app \(app.bundleSize) Sample",
+                "com.example.sample \(AppFixture.cache.item.size) \(AppFixture.cache.item.title)",
+            ])
+        for record in model.trashRecords {
+            #expect(normalizedPath(record.path.deletingLastPathComponent().path(percentEncoded: false)) == trash.folder)
+            var info = stat()
+            #expect(lstat(record.path.path(percentEncoded: false), &info) == 0)
+            #expect(record.inode == UInt64(info.st_ino))
+        }
+        #expect(model.purgeableBytes == Fixture.merged.size + FileFixture.appCache.size + app.bundleSize + AppFixture.cache.item.size)
+        #expect(summary.dumpsInTrash == 1)
+        #expect(summary.untrackedTrashCount == 0)
+        // The emptied log, the deleted simulator and the dropped database.
+        #expect(
+            summary.expectedImmediateBytes
+                == FileFixture.bigLog.size + FileFixture.simulator.size + DatabaseFixture.orphanDump.size)
+        #expect(summary.purge == nil)
+    }
+
+    /// The Trash did not say where it put an item, or put it somewhere that is not the Trash's top level: the item is
+    /// counted, never offered for removal.
+    @Test func unknownTrashPlaceIsCountedNotRecorded() async throws {
+        let trash = try TempTrash()
+        let elsewhere = try trash.outside("org.example.app")
+        let files = [FileFixture.appCache, FileFixture.uvCache]
+        let fileCleaner = FakeFileCleaner(answer: { items in
+            FileCleanupReport(
+                results: items.map {
+                    FileCleanupResult(
+                        id: $0.id, title: $0.title,
+                        outcome: FileOutcome(trashedTo: $0.id == FileFixture.appCache.id ? elsewhere : nil))
+                }, freeBefore: 1_000, freeAfter: 1_000, trashedBytes: items.reduce(0) { $0 + $1.size })
+        })
+        let model = makeModel(
+            FakeScanner(Fixture.report([])), files: FakeFileScanner(FileFixture.report(files)),
+            fileCleaner: fileCleaner, trash: trash.locator)
+        await model.scan()
+        await model.clean()
+        let summary = try #require(model.cleanupSummary)
+        #expect(model.trashRecords.isEmpty)
+        #expect(model.purgeableBytes == 0)
+        #expect(summary.untrackedTrashCount == 2)
+        #expect(summary.dumpsInTrash == 0 && summary.expectedImmediateBytes == 0)
+    }
+
+    @Test func purgeNeedsConfirmation() async throws {
+        let trash = try TempTrash()
+        let purger = FakeTrashPurger()
+        let (model, files) = try await Self.cleanedToTrash(trash, purger: purger)
+        #expect(!model.isConfirmingPurge)
+        model.askToPurgeTrash()
+        #expect(model.isConfirmingPurge)
+        // While the window is open no scan forgets the records and no cleanup adds to them.
+        let scans = await files.callCount
+        await model.scan()
+        await model.clean()
+        #expect(await files.callCount == scans)
+        #expect(model.trashRecords.count == 4)
+        model.cancelPurge()
+        #expect(!model.isConfirmingPurge)
+        #expect(await purger.calls.isEmpty)
+        #expect(model.trashRecords.count == 4)
+        #expect(model.cleanupSummary?.purge == nil)
+        #expect(model.phase == .results)
+    }
+
+    /// Nothing to remove, or a scan or cleanup running: no window.
+    @Test func purgeIsOfferedOnlyWithRecordsAfterResults() async throws {
+        let model = makeModel(FakeScanner(Fixture.report([])))
+        model.askToPurgeTrash()
+        #expect(!model.isConfirmingPurge)
+        await model.scan()
+        model.askToPurgeTrash()
+        #expect(!model.isConfirmingPurge, "no records")
+        let purger = FakeTrashPurger()
+        let idle = makeModel(FakeScanner(Fixture.report([])), purger: purger)
+        await idle.purgeTrash()
+        #expect(await purger.calls.isEmpty)
+        #expect(idle.phase == .idle)
+    }
+
+    /// The removal goes into the same summary: its free space after, what it removed as expected at once, the
+    /// snapshots read again. Records removed or gone are dropped; one that failed to remove stays.
+    @Test func purgeUpdatesSummary() async throws {
+        let trash = try TempTrash()
+        let purger = FakeTrashPurger(answer: { records in
+            let byName = Dictionary(uniqueKeysWithValues: records.map { ($0.path.lastPathComponent, $0) })
+            return TrashPurgeReport(
+                results: [
+                    PurgeResult(record: byName["checkout-redesign"]!),
+                    PurgeResult(record: byName["org.example.app"]!),
+                    PurgeResult(record: byName["Sample.app"]!, error: .removeFailed("Permission denied")),
+                    PurgeResult(record: byName["com.example.sample"]!, error: .gone),
+                ], freeBefore: 10_000_000_000, freeAfter: 10_000_000_100)
+        })
+        let snapshots = FakeSnapshots(["com.apple.TimeMachine.2027-01-15-101010.local"])
+        let (model, _) = try await Self.cleanedToTrash(trash, purger: purger, snapshots: snapshots)
+        let before = try #require(model.cleanupSummary)
+        #expect(before.expectedImmediateBytes == 0)
+        #expect(!before.snapshotsHoldSpace)
+        #expect(await snapshots.callCount == 0, "nothing was expected at once: no need to ask tmutil")
+        let records = model.trashRecords
+
+        model.askToPurgeTrash()
+        await model.purgeTrash()
+
+        #expect(await purger.calls == [records])
+        #expect(!model.isConfirmingPurge)
+        let summary = try #require(model.cleanupSummary)
+        let report = try #require(summary.purge)
+        #expect(report.purgedBytes == Fixture.merged.size + FileFixture.appCache.size)
+        #expect(summary.freeAfter == 10_000_000_100)
+        #expect(summary.freeBefore == before.freeBefore)
+        #expect(summary.expectedImmediateBytes == before.expectedImmediateBytes + report.purgedBytes)
+        #expect(model.trashRecords.map(\.path.lastPathComponent) == ["Sample.app"])
+        #expect(model.purgeableBytes == Self.sampleWithCache.bundleSize)
+        #expect(summary.snapshotsHoldSpace, "half a gigabyte expected, a hundred bytes came back, a snapshot exists")
+        #expect(await snapshots.callCount == 1)
+        #expect(model.phase == .results)
+    }
+
+    /// The removal runs in the cleaning phase: no scan, cleanup or second removal meanwhile.
+    @Test func purgeRunsInTheCleaningPhase() async throws {
+        let trash = try TempTrash()
+        let purger = FakeTrashPurger()
+        let (model, _) = try await Self.cleanedToTrash(trash, purger: purger)
+        let before = try #require(model.cleanupSummary)
+        model.askToPurgeTrash()
+        await purger.holdNextPurge()
+        let running = Task { await model.purgeTrash() }
+        await purger.waitUntilHeld()
+        #expect(model.phase == .cleaning)
+        model.askToPurgeTrash()
+        #expect(!model.isConfirmingPurge)
+        await model.purgeTrash()
+        await purger.release()
+        await running.value
+        #expect(await purger.calls.count == 1)
+        #expect(model.phase == .results)
+        #expect(model.trashRecords.isEmpty)
+        // The fake purger could not measure (0 and 0): the cleanup's own readings stay.
+        let summary = try #require(model.cleanupSummary)
+        #expect(summary.freeBefore == before.freeBefore && summary.freeAfter == before.freeAfter)
+        #expect(summary.expectedImmediateBytes == summary.purge?.purgedBytes)
+    }
+
+    /// A record whose removal failed is offered again; the second report replaces its earlier result and keeps the
+    /// first one's reading before.
+    @Test func secondPurgeRetriesWhatFailed() async throws {
+        let trash = try TempTrash()
+        let purger = FakeTrashPurger(answer: { records in
+            // The first purge gets all four records, the retry only the one that failed.
+            let first = records.count == 4
+            return TrashPurgeReport(
+                results: records.map {
+                    PurgeResult(
+                        record: $0,
+                        error: first && $0.path.lastPathComponent == "Sample.app" ? .removeFailed("busy") : nil)
+                }, freeBefore: first ? 10_000_000_000 : 10_100_000_000, freeAfter: first ? 10_100_000_000 : 10_500_000_000)
+        })
+        let (model, _) = try await Self.cleanedToTrash(trash, purger: purger)
+        model.askToPurgeTrash()
+        await model.purgeTrash()
+        #expect(model.trashRecords.map(\.path.lastPathComponent) == ["Sample.app"])
+        model.askToPurgeTrash()
+        #expect(model.isConfirmingPurge)
+        await model.purgeTrash()
+        #expect(model.trashRecords.isEmpty)
+        let calls = await purger.calls
+        #expect(calls.count == 2 && calls[1].map(\.path.lastPathComponent) == ["Sample.app"])
+        let report = try #require(model.cleanupSummary?.purge)
+        #expect(report.results.count == 4 && report.results.allSatisfy { $0.error == nil })
+        #expect(report.freeBefore == 10_000_000_000 && report.freeAfter == 10_500_000_000)
+        #expect(model.cleanupSummary?.freeAfter == 10_500_000_000)
+        #expect(model.cleanupSummary?.expectedImmediateBytes == model.purgeableBytes + report.purgedBytes)
+    }
+
+    @Test func manualScanForgetsRecords() async throws {
+        let trash = try TempTrash()
+        let (model, _) = try await Self.cleanedToTrash(trash)
+        #expect(!model.trashRecords.isEmpty)
+        model.askToPurgeTrash()
+        model.cancelPurge()
+        await model.scan()
+        #expect(model.trashRecords.isEmpty)
+        #expect(model.purgeableBytes == 0)
+    }
+
+    /// A later cleanup before any manual scan adds to the records: they all are still dustpan's own.
+    @Test func recordsAccumulateUntilManualScan() async throws {
+        let trash = try TempTrash()
+        let places = [
+            FileFixture.appCache.id: try trash.put("org.example.app"),
+            FileFixture.installer.id: try trash.put("Example-2.1.dmg"),
+        ]
+        let fileCleaner = FakeFileCleaner(answer: { items in
+            FileCleanupReport(
+                results: items.map {
+                    FileCleanupResult(id: $0.id, title: $0.title, outcome: FileOutcome(trashedTo: places[$0.id]))
+                }, freeBefore: 1_000, freeAfter: 1_000, trashedBytes: items.reduce(0) { $0 + $1.size })
+        })
+        let model = makeModel(
+            FakeScanner(Fixture.report([])),
+            files: FakeFileScanner(
+                FileFixture.report([FileFixture.appCache]), FileFixture.report([FileFixture.installer])),
+            fileCleaner: fileCleaner, trash: trash.locator)
+        await model.scan()
+        await model.clean()
+        #expect(model.trashRecords.map(\.path.lastPathComponent) == ["org.example.app"])
+        model.toggleFile(FileFixture.installer.id)
+        await model.clean()
+        #expect(model.trashRecords.map(\.path.lastPathComponent) == ["org.example.app", "Example-2.1.dmg"])
+        #expect(model.purgeableBytes == FileFixture.appCache.size + FileFixture.installer.size)
+        await model.scan()
+        #expect(model.trashRecords.isEmpty)
+    }
+
+    /// The log was emptied, 4 MiB expected back at once, nothing came back: the snapshot line, only when snapshots
+    /// exist; a Trash-only cleanup expects nothing at once and does not ask.
+    @Test func snapshotLineAfterPoorFree() async throws {
+        func emptiedLog(snapshots: FakeSnapshots) async throws -> CleanupSummary {
+            let log = FileFixture.bigLog
+            let fileCleaner = FakeFileCleaner(answer: { items in
+                FileCleanupReport(
+                    results: items.map {
+                        FileCleanupResult(id: $0.id, title: $0.title, outcome: FileOutcome(freedByTruncate: 4_194_304))
+                    }, freeBefore: 10_000_000_000, freeAfter: 10_000_000_000, trashedBytes: 0)
+            })
+            let model = makeModel(
+                FakeScanner(Fixture.report([])), files: FakeFileScanner(FileFixture.report([log])),
+                fileCleaner: fileCleaner, snapshots: snapshots)
+            await model.scan()
+            await model.clean()
+            await model.confirmClean()
+            return try #require(model.cleanupSummary)
+        }
+        let withSnapshot = FakeSnapshots(["s"])
+        let held = try await emptiedLog(snapshots: withSnapshot)
+        #expect(held.expectedImmediateBytes == 4_194_304)
+        #expect(held.snapshotsHoldSpace)
+        #expect(await withSnapshot.callCount == 1)
+
+        let noSnapshots = try await emptiedLog(snapshots: FakeSnapshots([]))
+        #expect(!noSnapshots.snapshotsHoldSpace)
+        let unreadable = try await emptiedLog(snapshots: FakeSnapshots(nil))
+        #expect(!unreadable.snapshotsHoldSpace)
+
+        let trashOnly = FakeSnapshots(["s"])
+        let model = makeModel(
+            FakeScanner(Fixture.report([])), files: FakeFileScanner(FileFixture.report([FileFixture.appCache])),
+            snapshots: trashOnly)
+        await model.scan()
+        await model.clean()
+        let summary = try #require(model.cleanupSummary)
+        #expect(summary.expectedImmediateBytes == 0)
+        #expect(!summary.snapshotsHoldSpace)
+        #expect(await trashOnly.callCount == 0)
+    }
+
+    /// An application with one leftover, its cache, chosen with it.
+    private static let sampleWithCache = AppFixture.app(
+        "Sample", bundleID: "com.example.sample", size: 410_000_000, leftovers: [AppFixture.cache])
+
+    /// Cleaners that move to `trash` exactly the paths named, at the top of it; a free space that does not move.
+    private static func trashingCleaners(_ trash: TempTrash, worktree: URL, file: URL, package: URL, leftover: URL)
+        -> (FakeCleaner, FakeFileCleaner, FakeAppCleaner)
+    {
+        let app = sampleWithCache
+        let cleaner = FakeCleaner(answer: { items in
+            CleanupReport(
+                results: items.map { CleanupResult(id: $0.id, outcome: RemovalOutcome(trashedTo: worktree, pruned: true)) },
+                freeBefore: 10_000_000_000, freeAfter: 10_000_000_000, trashedBytes: items.reduce(0) { $0 + $1.size })
+        })
+        let fileCleaner = FakeFileCleaner(answer: { items in
+            FileCleanupReport(
+                results: items.map { item in
+                    let outcome: FileOutcome =
+                        switch item.action {
+                        case .trash: FileOutcome(trashedTo: file)
+                        case .truncate: FileOutcome(freedByTruncate: item.size)
+                        default: FileOutcome()
+                        }
+                    return FileCleanupResult(id: item.id, title: item.title, outcome: outcome)
+                }, freeBefore: 10_000_000_000, freeAfter: 10_000_000_000, trashedBytes: 0)
+        })
+        let appCleaner = FakeAppCleaner(answer: { _, _ in
+            AppCleanupReport(
+                results: [
+                    AppCleanupResult(
+                        id: app.id, name: app.info.name, trashedTo: package,
+                        leftovers: [
+                            FileCleanupResult(
+                                id: AppFixture.cache.id, title: AppFixture.cache.item.title,
+                                outcome: FileOutcome(trashedTo: leftover))
+                        ])
+                ], freeBefore: 10_000_000_000, freeAfter: 10_000_000_000, trashedBytes: 0)
+        })
+        return (cleaner, fileCleaner, appCleaner)
+    }
+
+    /// A tree, a Junk file and an application with its leftover, all bound for the Trash: no sheet.
+    private static func cleanedToTrash(
+        _ trash: TempTrash, purger: FakeTrashPurger = FakeTrashPurger(), snapshots: FakeSnapshots = FakeSnapshots()
+    ) async throws -> (AppModel, FakeFileScanner) {
+        let (cleaner, fileCleaner, appCleaner) = trashingCleaners(
+            trash, worktree: try trash.put("checkout-redesign"), file: try trash.put("org.example.app"),
+            package: try trash.put("Sample.app"), leftover: try trash.put("com.example.sample"))
+        let files = FakeFileScanner(FileFixture.report([FileFixture.appCache]))
+        let model = makeModel(
+            FakeScanner(Fixture.report([Fixture.merged])), cleaner: cleaner, files: files, fileCleaner: fileCleaner,
+            apps: FakeAppScanner(AppFixture.report([sampleWithCache])), appCleaner: appCleaner, trash: trash.locator,
+            purger: purger, snapshots: snapshots)
+        await model.scan()
+        model.toggleApp(sampleWithCache.id)
+        await model.clean()
+        #expect(!model.isConfirming)
+        return (model, files)
+    }
+
+    /// As `cleanedToTrash`, plus an emptied log, a deleted simulator and a database dropped after its dump went to
+    /// the Trash: through the sheet.
+    private static func cleanedEverywhere(_ trash: TempTrash) async throws -> (AppModel, FakeFileScanner) {
+        let (cleaner, fileCleaner, appCleaner) = trashingCleaners(
+            trash, worktree: try trash.put("checkout-redesign"), file: try trash.put("org.example.app"),
+            package: try trash.put("Sample.app"), leftover: try trash.put("com.example.sample"))
+        let dump = try trash.put("shop_dev_ft404.dump")
+        let databaseCleaner = FakeDatabaseCleaner(answer: { items in
+            DatabaseCleanupReport(
+                results: items.map {
+                    DatabaseCleanupResult(
+                        id: $0.id, name: $0.name, outcome: DatabaseRemovalOutcome(dumpTrashedTo: dump, dumpBytes: 9_000))
+                }, freeBefore: 10_000_000_000, freeAfter: 10_000_000_000, dumpsTrashedBytes: 9_000)
+        })
+        let files = FakeFileScanner(
+            FileFixture.report([FileFixture.appCache, FileFixture.bigLog, FileFixture.simulator]))
+        let model = makeModel(
+            FakeScanner(Fixture.report([Fixture.merged])), cleaner: cleaner,
+            databases: FakeDatabaseScanner(DatabaseFixture.report([DatabaseFixture.orphanDump])),
+            databaseCleaner: databaseCleaner, files: files, fileCleaner: fileCleaner,
+            apps: FakeAppScanner(AppFixture.report([sampleWithCache])), appCleaner: appCleaner, trash: trash.locator)
+        await model.scan()
+        model.toggleApp(sampleWithCache.id)
+        await model.clean()
+        #expect(model.isConfirming)
+        await model.confirmClean()
+        return (model, files)
+    }
+
     @Test func openSettingsGoesThroughTheInjectedClosure() {
         var opened: [URL] = []
         let model = AppModel(
             scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(),
             databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(), fileCleaner: FakeFileCleaner(),
             appScanner: FakeAppScanner(), appCleaner: FakeAppCleaner(), appQuitter: FakeAppQuitter(),
-            openURL: { opened.append($0) }, freeSpace: { nil }, environment: fixtureRoots)
+            openURL: { opened.append($0) }, freeSpace: { nil }, trashLocator: FakeTrashLocator.nowhere,
+            trashPurger: FakeTrashPurger(), snapshots: FakeSnapshots(), environment: fixtureRoots)
         model.openFullDiskAccessSettings()
         #expect(opened == [URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!])
     }

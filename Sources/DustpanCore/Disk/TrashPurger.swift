@@ -63,6 +63,11 @@ public enum PurgeFailure: Error, Equatable, Sendable {
 public struct PurgeResult: Equatable, Sendable {
     public var record: TrashRecord
     public var error: PurgeFailure?
+
+    public init(record: TrashRecord, error: PurgeFailure? = nil) {
+        self.record = record
+        self.error = error
+    }
 }
 
 public struct TrashPurgeReport: Equatable, Sendable {
@@ -71,6 +76,12 @@ public struct TrashPurgeReport: Equatable, Sendable {
     public var freeAfter: Int64
     public var purgedBytes: Int64 { results.filter { $0.error == nil }.reduce(0) { $0 + $1.record.bytes } }
     public var freedBytes: Int64 { max(0, freeAfter - freeBefore) }
+
+    public init(results: [PurgeResult], freeBefore: Int64, freeAfter: Int64) {
+        self.results = results
+        self.freeBefore = freeBefore
+        self.freeAfter = freeAfter
+    }
 }
 
 public protocol TrashPurging: Sendable {

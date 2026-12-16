@@ -221,6 +221,18 @@ private func inUseProbe(runner: ProcessRunner, tools: ToolLocator) -> InUseProbe
     InUseProbe(runner: runner, lsof: tools.find("lsof"), ps: tools.find("ps"))
 }
 
+// MARK: - Time Machine snapshots
+
+/// `tmutil listlocalsnapshots /` when tmutil is found; otherwise a listing that never answers, so no snapshot line.
+func liveSnapshotListing(tools: ToolLocator = ToolLocator()) -> any SnapshotListing {
+    guard let tmutil = tools.find("tmutil") else { return UnavailableSnapshots() }
+    return TmutilSnapshots(runner: ProcessRunner(), tmutil: tmutil)
+}
+
+private struct UnavailableSnapshots: SnapshotListing {
+    func timeMachineSnapshots() async -> [String]? { nil }
+}
+
 /// System Settings, Privacy & Security, Full Disk Access.
 let fullDiskAccessSettingsURL = URL(
     string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!

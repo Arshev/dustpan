@@ -258,3 +258,84 @@ actor FakeAppQuitter: AppQuitting {
 
     func quit(_ app: AppItem) async { calls.append(app) }
 }
+
+// MARK: - Trash and snapshots
+
+/// Names `folder` as the Trash of every path: never the real Trash.
+struct FakeTrashLocator: TrashLocating {
+    let folder: URL
+
+    /// A `.Trash` inside a temp folder that is never created: nothing the fixtures name lies in it, so a cleanup
+    /// with the default fakes records nothing.
+    static let nowhere = FakeTrashLocator(
+        folder: FileManager.default.temporaryDirectory.appending(
+            path: "dustpan-app-no-trash-\(UUID().uuidString)/.Trash", directoryHint: .isDirectory))
+
+    func trashFolder(for url: URL) -> URL? { folder }
+}
+
+/// A real `.Trash` folder inside a fresh temp folder, in `realpath` form, as the recorder checks it.
+final class TempTrash: Sendable {
+    let root: URL
+    let folder: URL
+    var locator: FakeTrashLocator { FakeTrashLocator(folder: folder) }
+
+    init() throws {
+        let made = FileManager.default.temporaryDirectory.appending(
+            path: "dustpan-app-trash-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(
+            at: made.appending(path: ".Trash", directoryHint: .isDirectory), withIntermediateDirectories: true)
+        root = canonicalURL(made)!
+        folder = root.appending(path: ".Trash", directoryHint: .notDirectory)
+    }
+
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    /// A file at the top of this Trash, as if something had just been moved there.
+    func put(_ name: String) throws -> URL {
+        let url = folder.appending(path: name, directoryHint: .notDirectory)
+        try Data("synthetic".utf8).write(to: url)
+        return url
+    }
+
+    /// A file next to the Trash, not in it.
+    func outside(_ name: String) throws -> URL {
+        let url = root.appending(path: name, directoryHint: .notDirectory)
+        try Data("synthetic".utf8).write(to: url)
+        return url
+    }
+}
+
+/// Answers with fixed snapshot names (nil: could not be read) and counts the reads. Never runs tmutil.
+actor FakeSnapshots: SnapshotListing {
+    private let answer: [String]?
+    private(set) var callCount = 0
+
+    init(_ answer: [String]? = nil) { self.answer = answer }
+
+    func timeMachineSnapshots() async -> [String]? {
+        callCount += 1
+        return answer
+    }
+}
+
+/// Records what the model asked to remove from the Trash and answers with `answer` (every record removed, nothing
+/// measured, by default). Never touches the disk. Can hold a purge until released.
+actor FakeTrashPurger: TrashPurging {
+    private(set) var calls: [[TrashRecord]] = []
+    private let answer: (@Sendable ([TrashRecord]) -> TrashPurgeReport)?
+    private let hold = Hold()
+
+    init(answer: (@Sendable ([TrashRecord]) -> TrashPurgeReport)? = nil) { self.answer = answer }
+
+    func holdNextPurge() async { await hold.arm() }
+    func waitUntilHeld() async { await hold.waitUntilHeld() }
+    func release() async { await hold.release() }
+
+    func purge(_ records: [TrashRecord]) async -> TrashPurgeReport {
+        calls.append(records)
+        await hold.passOrWait()
+        return answer?(records)
+            ?? TrashPurgeReport(results: records.map { PurgeResult(record: $0) }, freeBefore: 0, freeAfter: 0)
+    }
+}

@@ -46,6 +46,11 @@ import Testing
         #expect(matches(app, id, target: nil))
     }
 
+    /// Without tmutil the listing answers nil (no snapshot line) and runs nothing.
+    @Test func snapshotListingWithoutTmutilAnswersNothing() async {
+        #expect(await liveSnapshotListing(tools: Self.noTools).timeMachineSnapshots() == nil)
+    }
+
     @Test func scannerWithoutGitReportsTheMissingTool() async {
         let report = await LiveWorktreeScanner(tools: Self.noTools).scan(roots: [URL(filePath: "/nonexistent")])
         #expect(report.missingTool == "git")
