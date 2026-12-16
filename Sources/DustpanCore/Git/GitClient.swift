@@ -73,6 +73,8 @@ public struct GitClient: Sendable {
         "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT",
         "GIT_EXTERNAL_DIFF", "GIT_EXEC_PATH", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_PROXY_COMMAND", "GIT_EDITOR",
         "GIT_SEQUENCE_EDITOR", "GIT_PAGER",
+        // Pathspec switches would change what `ls-files`, `check-ignore` and the like match.
+        "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS",
     ]
     static let scrubbedPrefixes = ["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_", "GIT_TRACE"]
 
@@ -122,7 +124,7 @@ public struct GitClient: Sendable {
     /// files whose stat data changed, `update-ref` runs the reference-transaction hook) first gets the
     /// repository's filter drivers and configured hooks switched off by name.
     static let runsNoRepoPrograms: Set<String> = [
-        "config", "for-each-ref", "log", "ls-files", "merge-base", "reflog", "rev-parse", "symbolic-ref",
+        "check-ignore", "config", "for-each-ref", "log", "ls-files", "merge-base", "reflog", "rev-parse", "symbolic-ref",
         "worktree",
     ]
 
@@ -187,6 +189,81 @@ public struct GitClient: Sendable {
             }
         }
         return overrides.isEmpty ? [:] : Self.configEnv(overrides)
+    }
+
+    /// How many paths one `check-ignore` call takes (stdin is not available, so they travel as arguments).
+    static let checkIgnoreChunk = 200
+
+    /// Which of `relativePaths` (relative to `worktree`; a folder ends with "/") git ignores. A tracked path is
+    /// never reported (no `--no-index`). The paths in the result are spelled as given. A path that is not valid
+    /// UTF-8 in git's output, that contains a newline or that starts with ":" is treated as not ignored.
+    public func checkIgnored(_ relativePaths: [String], in worktree: URL) async throws -> Set<String> {
+        let location = GitLocation.directory(worktree.path(percentEncoded: false))
+        var ignored = Set<String>()
+        // check-ignore reads its arguments as pathspecs and refuses magic: a leading ":" would be taken as magic.
+        let candidates = relativePaths.filter { !$0.isEmpty && !$0.contains("\n") && !$0.hasPrefix(":") }
+        for start in stride(from: 0, to: candidates.count, by: Self.checkIgnoreChunk) {
+            let chunk = Array(candidates[start..<min(start + Self.checkIgnoreChunk, candidates.count)])
+            let result = try await run(location, ["check-ignore", "--"] + chunk)
+            if result.status == 1 { continue }  // none of them
+            try Self.requireSuccess(result)  // 128: an error
+            let asked = Set(chunk)
+            for line in result.stdout.split(separator: UInt8(ascii: "\n")) {
+                if let path = Self.unquotedPath(Data(line)), asked.contains(path) { ignored.insert(path) }
+            }
+        }
+        return ignored
+    }
+
+    /// Every path in the index of `worktree` (`git ls-files -z --cached`, no pathspec). The caller compares them
+    /// itself: git's `icase` folds ASCII only. Throws `GitOutputError.notUTF8` for a name that is not UTF-8.
+    public func trackedPaths(in worktree: URL) async throws -> [String] {
+        let result = try await runChecked(
+            .directory(worktree.path(percentEncoded: false)), ["ls-files", "-z", "--cached"])
+        return try result.stdout.split(separator: 0).map {
+            guard let path = String(bytes: $0, encoding: .utf8) else { throw GitOutputError.notUTF8 }
+            return path
+        }
+    }
+
+    /// One line of git's path output: plain, or C-quoted (`"` ... `"` with `\\`, `\"`, `\n`, `\t`... and octal bytes
+    /// for non-ASCII). Nil when the bytes are not valid UTF-8.
+    static func unquotedPath(_ line: Data) -> String? {
+        guard line.first == UInt8(ascii: "\""), line.count >= 2, line.last == UInt8(ascii: "\"") else {
+            return String(data: line, encoding: .utf8)
+        }
+        let body = Array(line.dropFirst().dropLast())
+        var bytes: [UInt8] = []
+        var index = 0
+        while index < body.count {
+            let byte = body[index]
+            index += 1
+            guard byte == UInt8(ascii: "\\") else {
+                bytes.append(byte)
+                continue
+            }
+            guard index < body.count else { return nil }
+            let escaped = body[index]
+            index += 1
+            switch escaped {
+            case UInt8(ascii: "a"): bytes.append(7)
+            case UInt8(ascii: "b"): bytes.append(8)
+            case UInt8(ascii: "f"): bytes.append(12)
+            case UInt8(ascii: "n"): bytes.append(10)
+            case UInt8(ascii: "r"): bytes.append(13)
+            case UInt8(ascii: "t"): bytes.append(9)
+            case UInt8(ascii: "v"): bytes.append(11)
+            case UInt8(ascii: "\\"), UInt8(ascii: "\""): bytes.append(escaped)
+            case UInt8(ascii: "0")...UInt8(ascii: "3"):
+                guard index + 1 < body.count else { return nil }
+                let digits = [escaped, body[index], body[index + 1]]
+                guard digits.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "7")).contains($0) }) else { return nil }
+                bytes.append(digits.reduce(0) { $0 * 8 + ($1 - UInt8(ascii: "0")) })
+                index += 2
+            default: return nil
+            }
+        }
+        return String(bytes: bytes, encoding: .utf8)
     }
 
     public func worktrees(commonGitDir: URL) async throws -> [GitWorktreeEntry] {

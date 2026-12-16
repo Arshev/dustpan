@@ -1,11 +1,14 @@
 import DustpanCore
 import SwiftUI
 
-/// Shows what would go to the Trash with each worktree that has unsaved work, or a folder git does not know, and
-/// every selected database, which is deleted for good. "Cancel" removes nothing at all.
+/// Shows what would go to the Trash with each worktree that has unsaved work, or a folder git does not know, every
+/// selected database and simulator, which are deleted for good, and the logs emptied in place. "Cancel" removes
+/// nothing at all.
 struct ConfirmCleanSheet: View {
     let items: [WorktreeItem]
     var databases: [DatabaseItem] = []
+    /// The whole file selection: the sheet lists its simulators and its logs; the rest goes to the Trash.
+    var files: [FileItem] = []
     let confirm: () -> Void
     let cancel: () -> Void
 
@@ -21,11 +24,21 @@ struct ConfirmCleanSheet: View {
         return facts.nestedRepos.isEmpty ? .keptCommits : .nestedRepos
     }
 
-    /// The title follows what the sheet lists; a mix, and anything with databases, gets a neutral one (the databases
-    /// have their own heading).
+    private var simulators: [FileItem] {
+        files.filter { if case .simctlDelete = $0.action { true } else { false } }
+    }
+
+    private var logs: [FileItem] { files.filter { $0.action == .truncate } }
+
+    private var logsToEmpty: Int { logs.count }
+
+    /// The title follows what the sheet lists; a mix, and anything with databases, simulators or logs, gets a
+    /// neutral one (those have their own lines).
     private var title: Text {
         let reasons = Set(items.map(Self.reason))
-        guard databases.isEmpty else { return Text("Check before deleting", bundle: .module) }
+        guard databases.isEmpty, simulators.isEmpty, logsToEmpty == 0 else {
+            return Text("Check before deleting", bundle: .module)
+        }
         guard reasons.count == 1, let only = reasons.first else {
             return Text("Check before deleting", bundle: .module)
         }
@@ -47,13 +60,21 @@ struct ConfirmCleanSheet: View {
                     title
                         .font(.title3.weight(.semibold))
                 }
-                // Outside the scrolling list: long worktree details must not push this below the fold.
+                // Outside the scrolling list: long worktree details must not push these below the fold.
                 if !databases.isEmpty {
+                    warning(Text("\(databases.count) databases will be deleted permanently", bundle: .module))
+                }
+                if !simulators.isEmpty {
+                    warning(Text("\(simulators.count) simulators will be deleted permanently", bundle: .module))
+                }
+                if logsToEmpty > 0 {
                     Label {
-                        Text("\(databases.count) databases will be deleted permanently", bundle: .module)
+                        Text("\(logsToEmpty) logs will be emptied", bundle: .module)
                     } icon: {
+                        // In the warnings' slot, so the text lines up with theirs.
                         Image(systemName: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
+                            .hidden()
+                            .overlay { Image(systemName: "scissors").foregroundStyle(.secondary) }
                             .accessibilityHidden(true)
                     }
                     .font(.callout)
@@ -64,20 +85,10 @@ struct ConfirmCleanSheet: View {
 
             Divider()
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    ForEach(items) { ItemDetails(item: $0, limit: Self.shownLimit) }
-                    if !databases.isEmpty {
-                        DatabaseDetails(databases: databases)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(22)
+            if !items.isEmpty || !databases.isEmpty || !simulators.isEmpty || !logs.isEmpty {
+                details
+                Divider()
             }
-            .frame(maxHeight: 420)
-            .fixedSize(horizontal: false, vertical: true)
-
-            Divider()
 
             HStack(spacing: 10) {
                 Spacer()
@@ -86,9 +97,9 @@ struct ConfirmCleanSheet: View {
                 }
                 .keyboardShortcut(.cancelAction)
                 Button(role: .destructive, action: confirm) {
-                    // Databases do not go to the Trash.
+                    // Databases and simulators do not go to the Trash, and logs are emptied in place.
                     Group {
-                        if databases.isEmpty {
+                        if databases.isEmpty && simulators.isEmpty && logsToEmpty == 0 {
                             Text("Delete to Trash", bundle: .module)
                         } else {
                             Text("Delete", bundle: .module)
@@ -104,6 +115,39 @@ struct ConfirmCleanSheet: View {
             .padding(.vertical, 16)
         }
         .frame(width: 500)
+    }
+
+    /// What exactly goes, scrolling when long.
+    private var details: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                ForEach(items) { ItemDetails(item: $0, limit: Self.shownLimit) }
+                if !databases.isEmpty {
+                    DatabaseDetails(databases: databases)
+                }
+                if !simulators.isEmpty {
+                    SimulatorDetails(simulators: simulators)
+                }
+                if !logs.isEmpty {
+                    LogDetails(logs: logs)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(22)
+        }
+        .frame(maxHeight: 420)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func warning(_ text: Text) -> some View {
+        Label {
+            text
+        } icon: {
+            Image(systemName: "exclamationmark.triangle")
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+        }
+        .font(.callout)
     }
 }
 
@@ -240,6 +284,94 @@ private struct DatabaseDetails: View {
             .font(.callout)
             .monospacedDigit()
             .frame(minWidth: 56, alignment: .trailing)
+        }
+    }
+}
+
+/// The selected simulators, deleted with `simctl`: name and size; then the total.
+private struct SimulatorDetails: View {
+    let simulators: [FileItem]
+
+    private var total: Int64 { simulators.reduce(0) { $0 + $1.size } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+                Text("Simulators are deleted permanently", bundle: .module)
+                    .font(.headline)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(simulators) { simulator in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(verbatim: simulator.title)
+                            .font(.callout)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(Text(verbatim: simulator.id.path(percentEncoded: false)))
+                        Spacer(minLength: 8)
+                        Text(verbatim: formattedBytes(simulator.size))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .frame(minWidth: 56, alignment: .trailing)
+                    }
+                }
+            }
+            .padding(.leading, 2)
+            Divider()
+            HStack {
+                Spacer()
+                Text("Total \(formattedBytes(total))", bundle: .module)
+                    .font(.callout.weight(.semibold))
+                    .monospacedDigit()
+            }
+        }
+    }
+}
+
+/// The selected logs, emptied in place (the files stay): title and size; then the total.
+private struct LogDetails: View {
+    let logs: [FileItem]
+
+    private var total: Int64 { logs.reduce(0) { $0 + $1.size } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "scissors")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text("Logs are emptied in place", bundle: .module)
+                    .font(.headline)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(logs) { log in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(verbatim: log.title)
+                            .font(.callout)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(Text(verbatim: log.id.path(percentEncoded: false)))
+                        Spacer(minLength: 8)
+                        Text(verbatim: formattedBytes(log.size))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .frame(minWidth: 56, alignment: .trailing)
+                    }
+                }
+            }
+            .padding(.leading, 2)
+            Divider()
+            HStack {
+                Spacer()
+                Text("Total \(formattedBytes(total))", bundle: .module)
+                    .font(.callout.weight(.semibold))
+                    .monospacedDigit()
+            }
         }
     }
 }

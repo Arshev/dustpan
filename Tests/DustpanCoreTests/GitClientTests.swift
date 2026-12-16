@@ -116,3 +116,48 @@ struct GitClientTests {
         #expect(try await git.baseRef(commonGitDir: fixture.commonGitDir) == "origin/develop")
     }
 }
+
+struct GitCheckIgnoredTests {
+    private func client(_ fixture: GitFixture) -> GitClient {
+        GitClient(runner: ProcessRunner(), git: fixture.gitURL)
+    }
+
+    @Test func reportsOnlyIgnoredUntrackedPaths() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        try fixture.commit(in: fixture.repo, file: "coverage/keep.txt", message: "tracked")
+        try "node_modules/\ncoverage/\n*.log\n".write(
+            to: fixture.repo.appending(path: ".gitignore"), atomically: true, encoding: .utf8)
+        let ignored = try await client(fixture).checkIgnored(
+            ["node_modules/", "coverage/", "src/", "log/a.log", "Проекты/x.log", ":(glob)*.log"], in: fixture.repo)
+        #expect(ignored == ["node_modules/", "log/a.log", "Проекты/x.log"])
+    }
+
+    @Test func nothingIgnoredIsEmptyNotAnError() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        #expect(try await client(fixture).checkIgnored(["a/", "b.txt"], in: fixture.repo).isEmpty)
+        #expect(try await client(fixture).checkIgnored([], in: fixture.repo).isEmpty)
+    }
+
+    @Test func manyPathsAreChunked() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        try "*.tmp\n".write(to: fixture.repo.appending(path: ".gitignore"), atomically: true, encoding: .utf8)
+        let paths = (0..<450).map { "f\($0).tmp" }
+        #expect(try await client(fixture).checkIgnored(paths, in: fixture.repo) == Set(paths))
+    }
+
+    @Test func gitErrorThrows() async throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        let missing = fixture.root.appending(path: "no-such-dir")
+        await #expect(throws: (any Error).self) { try await client(fixture).checkIgnored(["a/"], in: missing) }
+    }
+
+    @Test func quotedOutputIsDecoded() {
+        #expect(GitClient.unquotedPath(Data("plain/x".utf8)) == "plain/x")
+        #expect(GitClient.unquotedPath(Data(#""\320\237/a\"b""#.utf8)) == "П/a\"b")
+        #expect(GitClient.unquotedPath(Data(#""\377""#.utf8)) == nil)
+    }
+}

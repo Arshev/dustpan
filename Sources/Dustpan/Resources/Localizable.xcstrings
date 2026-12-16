@@ -11,6 +11,16 @@
         }
       }
     },
+    "%@ not found": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ не найден"
+          }
+        }
+      }
+    },
     "%@: password required — dustpan does not guess passwords": {
       "localizations": {
         "ru": {
@@ -239,6 +249,266 @@
         }
       }
     },
+    "%lld folders skipped": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld folder skipped"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld folders skipped"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Пропущена %lld папка"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Пропущены %lld папки"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Пропущено %lld папок"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Пропущено %lld папки"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld items moved to the Trash": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld item moved to the Trash"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld items moved to the Trash"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld объект перемещён в Корзину"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld объекта перемещены в Корзину"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld объектов перемещено в Корзину"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld объекта перемещено в Корзину"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld logs emptied": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld log emptied"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld logs emptied"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Обнулён %lld лог"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Обнулено %lld лога"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Обнулено %lld логов"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Обнулено %lld лога"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld logs will be emptied": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld log will be emptied"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld logs will be emptied"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld лог будет обнулён"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld лога будут обнулены"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld логов будут обнулены"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld лога будут обнулены"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld of %lld selected": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld of %lld selected"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld of %lld selected"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Отмечено: %lld из %lld"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Отмечено: %lld из %lld"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Отмечено: %lld из %lld"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Отмечено: %lld из %lld"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld repositories or worktrees could not be read": {
       "localizations": {
         "en": {
@@ -343,6 +613,110 @@
         }
       }
     },
+    "%lld simulators deleted": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld simulator deleted"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld simulators deleted"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Удалена %lld среда симулятора"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Удалены %lld среды симуляторов"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Удалено %lld сред симуляторов"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Удалено %lld среды симуляторов"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld simulators will be deleted permanently": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld simulator will be deleted permanently"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld simulators will be deleted permanently"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld среда симулятора будет удалена безвозвратно"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld среды симуляторов будут удалены безвозвратно"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld сред симуляторов будут удалены безвозвратно"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld среды симуляторов будут удалены безвозвратно"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "a folder inside could not be read": {
       "localizations": {
         "ru": {
@@ -411,6 +785,26 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "App caches": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Кэши приложений"
+          }
+        }
+      }
+    },
+    "apps need it": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "нужно приложениям"
           }
         }
       }
@@ -535,6 +929,16 @@
         }
       }
     },
+    "Container caches": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Кэши контейнеров"
+          }
+        }
+      }
+    },
     "Could not check running processes, so nothing was preselected": {
       "localizations": {
         "ru": {
@@ -545,12 +949,62 @@
         }
       }
     },
+    "Could not check what programs keep open — nothing selected": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось проверить, что программы ничего не держат открытым — ничего не отмечено"
+          }
+        }
+      }
+    },
     "Could not delete database %@: %@": {
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
             "value": "Не удалось удалить базу %@: %@"
+          }
+        }
+      }
+    },
+    "could not empty the log": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "не удалось обнулить лог"
+          }
+        }
+      }
+    },
+    "could not empty the log: %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "не удалось обнулить лог: %@"
+          }
+        }
+      }
+    },
+    "could not move it to the Trash": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "не удалось переместить в Корзину"
+          }
+        }
+      }
+    },
+    "could not move it to the Trash: %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "не удалось переместить в Корзину: %@"
           }
         }
       }
@@ -615,12 +1069,42 @@
         }
       }
     },
+    "Development": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разработка"
+          }
+        }
+      }
+    },
+    "Device Support": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device Support"
+          }
+        }
+      }
+    },
     "directory missing": {
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
             "value": "папки нет"
+          }
+        }
+      }
+    },
+    "Docker.raw takes %@. To free it: docker system prune": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Docker.raw занимает %@. Освободить: docker system prune"
           }
         }
       }
@@ -671,6 +1155,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Освобождено %@"
+          }
+        }
+      }
+    },
+    "Full Disk Access needed to see everything": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Чтобы видеть всё, нужен полный доступ к диску"
           }
         }
       }
@@ -777,6 +1271,26 @@
         }
       }
     },
+    "Installers": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Установщики"
+          }
+        }
+      }
+    },
+    "irreversible": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "необратимо"
+          }
+        }
+      }
+    },
     "it can no longer be removed": {
       "localizations": {
         "ru": {
@@ -787,12 +1301,62 @@
         }
       }
     },
+    "it changed since the scan — scan again": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "изменилось после сканирования — просканируйте снова"
+          }
+        }
+      }
+    },
     "it is a project or system database": {
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
             "value": "это база проекта или системная база"
+          }
+        }
+      }
+    },
+    "it is no longer there": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "его уже нет на месте"
+          }
+        }
+      }
+    },
+    "it is outside the folder it was found in": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "лежит вне папки, в которой было найдено"
+          }
+        }
+      }
+    },
+    "it may be in use by a running program": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "возможно, им пользуется запущенная программа"
+          }
+        }
+      }
+    },
+    "it may not be removed": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "его нельзя удалять"
           }
         }
       }
@@ -823,6 +1387,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "размер неизвестен (нет доступа к базе), поэтому место под дамп не проверить"
+          }
+        }
+      }
+    },
+    "Junk": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Мусор"
           }
         }
       }
@@ -933,6 +1507,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "заблокировано"
+          }
+        }
+      }
+    },
+    "Logs": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Логи"
+          }
+        }
+      }
+    },
+    "Logs are emptied in place": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Логи обнуляются на месте"
           }
         }
       }
@@ -1057,6 +1651,16 @@
         }
       }
     },
+    "Open Settings": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть настройки"
+          }
+        }
+      }
+    },
     "orphan": {
       "localizations": {
         "ru": {
@@ -1103,6 +1707,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Внутри другие репозитории — уйдут в Корзину вместе с ним"
+          }
+        }
+      }
+    },
+    "Package caches": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Кэши пакетов"
           }
         }
       }
@@ -1219,6 +1833,36 @@
         }
       }
     },
+    "Project dependencies": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Зависимости проектов"
+          }
+        }
+      }
+    },
+    "Project junk": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Мусор в проектах"
+          }
+        }
+      }
+    },
+    "Project logs": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Логи проектов"
+          }
+        }
+      }
+    },
     "psql not found": {
       "localizations": {
         "ru": {
@@ -1265,6 +1909,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "PR не проверены: gh не установлен"
+          }
+        }
+      }
+    },
+    "recent": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "свежее"
           }
         }
       }
@@ -1341,6 +1995,16 @@
         }
       }
     },
+    "runtime not mounted": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "рантайм не подключён"
+          }
+        }
+      }
+    },
     "Scan": {
       "localizations": {
         "ru": {
@@ -1371,12 +2035,72 @@
         }
       }
     },
+    "simctl could not delete it": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "simctl не смог удалить"
+          }
+        }
+      }
+    },
+    "simctl could not delete it: %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "simctl не смог удалить: %@"
+          }
+        }
+      }
+    },
+    "simctl finished, but its data is still on the disk": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "simctl завершился, но данные остались на диске"
+          }
+        }
+      }
+    },
+    "Simulators": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Симуляторы"
+          }
+        }
+      }
+    },
+    "Simulators are deleted permanently": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Симуляторы удаляются безвозвратно"
+          }
+        }
+      }
+    },
     "someone is connected to it": {
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
             "value": "к ней подключены"
+          }
+        }
+      }
+    },
+    "system": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "системное"
           }
         }
       }
@@ -1427,6 +2151,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "дамп не удался: %@"
+          }
+        }
+      }
+    },
+    "the log has another name (a hard link) that would be emptied too": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "у лога есть другое имя (жёсткая ссылка), оно обнулилось бы тоже"
           }
         }
       }
@@ -1501,12 +2235,52 @@
         }
       }
     },
+    "User caches": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Кэши пользователя"
+          }
+        }
+      }
+    },
+    "will be emptied": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "будет обнулён"
+          }
+        }
+      }
+    },
     "Worktrees": {
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
             "value": "Worktree"
+          }
+        }
+      }
+    },
+    "Xcode Archives": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Архивы Xcode"
+          }
+        }
+      }
+    },
+    "Xcode DerivedData": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xcode DerivedData"
           }
         }
       }

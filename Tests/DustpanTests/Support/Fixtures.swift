@@ -174,3 +174,107 @@ enum DatabaseFixture {
             freeBefore: freeBefore, freeAfter: freeBefore + items.reduce(0) { $0 + $1.size }, dumpsTrashedBytes: 0)
     }
 }
+
+/// Synthetic Junk and Development items, as the file scan reports them. Paths are never touched: the app tests use
+/// fake scanners and cleaners.
+enum FileFixture {
+    static let home = "\(Fixture.root)/home"
+
+    static func item(
+        _ path: String, group: FileGroup, title: String? = nil, size: Int64, action: FileAction = .trash,
+        badges: Set<FileBadge> = [], selectable: Bool = true, preselected: Bool = false, root: String? = nil
+    ) -> FileItem {
+        let id = URL(filePath: path, directoryHint: .notDirectory)
+        return FileItem(
+            id: id, group: group, title: title ?? id.lastPathComponent, size: size, action: action,
+            allowedRoot: URL(filePath: root ?? id.deletingLastPathComponent().path(percentEncoded: false)),
+            badges: badges, selectable: selectable, preselected: preselected)
+    }
+
+    // MARK: Junk
+
+    static let appCache = item(
+        "\(home)/Library/Caches/org.example.app", group: .appCaches, size: 220_000_000, preselected: true)
+    /// Shown, never preselected.
+    static let systemCache = item(
+        "\(home)/Library/Caches/com.apple.example", group: .appCaches, size: 40_000_000, badges: [.system])
+    /// A running program uses it: never selectable.
+    static let busyCache = item(
+        "\(home)/Library/Caches/org.example.editor", group: .appCaches, size: 80_000_000, badges: [.inUse],
+        selectable: false)
+    static let uvCache = item("\(home)/.cache/uv", group: .userCaches, size: 150_000_000, preselected: true)
+    /// Apps need it: selectable, not preselected.
+    static let models = item(
+        "\(home)/.cache/huggingface", group: .userCaches, size: 610_000_000, badges: [.keepsAppsWorking])
+    /// Written to three days ago: not preselected.
+    static let recentLogs = item(
+        "\(home)/Library/Logs/org.example.sync", group: .logs, size: 18_000_000, badges: [.recent(days: 3)])
+    static let installer = item(
+        "\(home)/Downloads/Example-2.1.dmg", group: .installers, size: 120_000_000, preselected: true)
+
+    // MARK: Development
+
+    static let derivedData = item(
+        "\(home)/Library/Developer/Xcode/DerivedData/Shop-abcdef", group: .xcodeDerivedData, title: "Shop-abcdef",
+        size: 310_000_000, preselected: true)
+    static let archive = item(
+        "\(home)/Library/Developer/Xcode/Archives/2026-11-02", group: .xcodeArchives, size: 75_000_000)
+    static let simulator = simulator(
+        "A1B2C3D4-0000-4000-8000-00000000A001", title: "iPhone 15 · iOS 17.5", size: 240_000_000)
+    static let otherSimulator = simulator(
+        "A1B2C3D4-0000-4000-8000-00000000A002", title: "iPad Air · iOS 17.2", size: 180_000_000)
+    /// Inside the worktree `Fixture.merged`, which the worktree rules preselect.
+    static let nodeModules = item(
+        "\(Fixture.root)/checkout-redesign/node_modules", group: .projectDependencies,
+        title: "shop / node_modules", size: 140_000_000, preselected: true, root: "\(Fixture.root)/checkout-redesign")
+    static let coverage = item(
+        "\(Fixture.root)/shop/coverage", group: .projectJunk, title: "shop / coverage", size: 22_000_000,
+        preselected: true, root: "\(Fixture.root)/shop")
+    /// A big log in an idle checkout: emptied, not removed.
+    static let bigLog = item(
+        "\(Fixture.root)/shop/log/development.log", group: .projectLogs, title: "shop / log/development.log",
+        size: 96_000_000, action: .truncate, badges: [.truncates], preselected: true, root: "\(Fixture.root)/shop")
+
+    /// Another big log, only in the confirmation sheet with logs.
+    static let otherBigLog = item(
+        "\(Fixture.root)/blog/log/test.log", group: .projectLogs, title: "blog / log/test.log", size: 61_000_000,
+        action: .truncate, badges: [.truncates], preselected: true, root: "\(Fixture.root)/blog")
+
+    static func simulator(_ udid: String, title: String, size: Int64) -> FileItem {
+        item(
+            "\(home)/Library/Developer/CoreSimulator/Devices/\(udid)/data", group: .simulators, title: title,
+            size: size, action: .simctlDelete(udid: udid), badges: [.irreversible], preselected: true,
+            root: "\(home)/Library/Developer/CoreSimulator/Devices")
+    }
+
+    static let junk = [appCache, systemCache, busyCache, uvCache, models, recentLogs, installer]
+    static let development = [derivedData, archive, simulator, otherSimulator, nodeModules, coverage, bigLog]
+    static let representative = junk + development
+
+    static func report(
+        _ items: [FileItem] = representative, needsFullDiskAccess: Bool = false, skipped: [URL] = [],
+        docker: DockerInfo? = nil, missingTools: [String] = []
+    ) -> FileScanReport {
+        FileScanReport(
+            items: items, needsFullDiskAccess: needsFullDiskAccess, skipped: skipped, docker: docker,
+            missingTools: missingTools)
+    }
+
+    /// Only items that go to the Trash: the cleanup runs without a sheet.
+    static let trashOnly = [appCache, systemCache, uvCache, installer, derivedData]
+
+    /// Every item cleaned: to the Trash, emptied, or deleted with simctl, as its action says.
+    static func cleanedAll(_ items: [FileItem], freeBefore: Int64 = 10_000_000_000) -> FileCleanupReport {
+        FileCleanupReport(
+            results: items.map { item in
+                let outcome: FileOutcome =
+                    switch item.action {
+                    case .trash: FileOutcome(trashedTo: Fixture.url(".Trash/\(item.id.lastPathComponent)"))
+                    case .truncate: FileOutcome(freedByTruncate: item.size)
+                    default: FileOutcome()
+                    }
+                return FileCleanupResult(id: item.id, title: item.title, outcome: outcome)
+            }, freeBefore: freeBefore, freeAfter: freeBefore + 2_000_000,
+            trashedBytes: items.filter { $0.action == .trash }.reduce(0) { $0 + $1.size })
+    }
+}

@@ -9,6 +9,26 @@ Scans the usual places where junk piles up — caches, logs, old installers in
 Downloads, build artifacts left by developer tools — shows you exactly what it
 found, and removes only what you select. Nothing is uploaded anywhere.
 
+What it covers:
+
+- **Junk:** app caches in `~/Library/Caches` (Apple's own are shown but not preselected), container caches, every folder
+  in `~/.cache` (only the known recoverable ones are preselected; browsers of test runners such as `ms-playwright`
+  and `puppeteer` never are), logs and `.dmg`/`.pkg` installers in Downloads (younger than 14 days are listed but not
+  preselected; other files there are never shown).
+- **Development:** Xcode DerivedData, package manager caches, unavailable simulators (preselected only when their
+  runtime is installed nowhere), and `node_modules`, `target`, coverage and big logs that git ignores in idle git
+  checkouts. Xcode Archives and DeviceSupport are shown but never preselected; `Docker.raw` is only shown, with a hint
+  to run `docker system prune`.
+- **Worktrees** and **Postgres databases**, described below.
+
+Files go to the Trash; only what programs recreate on their own is preselected, and a group's checkbox never selects
+what apps need or what macOS owns: those take their own click. Big project logs are emptied in place and simulators
+are deleted with `xcrun simctl`; both ask first, by name. Anything a running program uses is left alone, and nothing
+in a checkout is touched while a program works in it.
+
+**Full Disk Access.** dustpan asks for it (a note with a button that opens the setting) when it cannot read a folder under `~/Library`:
+macOS hides the caches inside app containers from programs that lack it. Without it, dustpan still works with what it can see and shows how many folders it skipped.
+
 It also lists the databases of your local Postgres servers (found by their unix sockets in `/tmp`, nothing over the
 network), guesses which worktree or branch each one belongs to from its name, and drops the ones whose work is gone.
 A database whose name has no `test` part (`test`, `tests`, `testing` or `test2`, split at anything but ASCII letters and

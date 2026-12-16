@@ -494,3 +494,34 @@ private struct HardeningSetup {
         #expect(await s.client.prHead(sha, covers: sha, commonGitDir: common))
     }
 }
+
+struct PathspecEnvironmentTests {
+    private static let names = [
+        "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS",
+    ]
+
+    /// Plain git, with the variable in its environment.
+    private func listed(_ fixture: GitFixture, env: [String: String]) throws -> String {
+        let process = Process()
+        process.executableURL = fixture.gitURL
+        process.arguments = ["ls-files", "--", "*.md"]
+        process.currentDirectoryURL = fixture.repo
+        process.environment = ProcessInfo.processInfo.environment.merging(GitFixture.isolatedEnv) { $1 }.merging(env) { $1 }
+        let out = Pipe()
+        process.standardOutput = out
+        try process.run()
+        let data = (try? out.fileHandleForReading.readToEnd()) ?? Data()
+        process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    @Test func pathspecVariablesChangeGitAndAreScrubbed() throws {
+        let fixture = try GitFixture()
+        defer { fixture.cleanup() }
+        #expect(try listed(fixture, env: [:]) == "README.md")
+        #expect(try listed(fixture, env: ["GIT_LITERAL_PATHSPECS": "1"]).isEmpty)  // the variable matters
+
+        let inherited = Dictionary(uniqueKeysWithValues: Self.names.map { ($0, "1") })
+        #expect(GitClient.inheritedGitVariables(in: inherited) == Set(Self.names))
+    }
+}

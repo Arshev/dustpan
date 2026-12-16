@@ -155,4 +155,48 @@ import Testing
         }
         #expect(!FileManager.default.fileExists(atPath: cleaner.dumpDirectory.path(percentEncoded: false)))
     }
+
+    // MARK: Junk and Development
+
+    /// An empty temp home and no tools on the search path: lsof, ps, git and xcrun never run, the real home is never
+    /// read, and the in-use check fails closed.
+    @Test func fileScannerOnAnEmptyHomeWithoutToolsFindsNothing() async throws {
+        let home = try Self.tempDir()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let report = await LiveFileScanner(home: home, tools: Self.noTools).scan(roots: [home])
+        #expect(report.items.isEmpty)
+        #expect(Set(report.missingTools) == ["lsof", "git", "xcrun"])
+        #expect(report.docker == nil && !report.needsFullDiskAccess)
+        #expect(LiveFileScanner().home == .homeDirectory)
+        #expect(
+            simulatorDevicesRoot(home: URL(filePath: "/Users/someone", directoryHint: .isDirectory))
+                .path(percentEncoded: false) == "/Users/someone/Library/Developer/CoreSimulator/Devices/")
+    }
+
+    /// Without lsof and ps nothing can be proved free: the item is refused as in use and stays where it is. The
+    /// Trash is never reached.
+    @Test func fileCleanerWithoutTheInUseCheckRemovesNothing() async throws {
+        let dir = try Self.tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // The remover compares the item with its realpath (/var is /private/var).
+        let real = try #require(realpath(dir.path(percentEncoded: false), nil))
+        defer { free(real) }
+        let canonical = String(cString: real)
+        let path = canonical + "/stale-cache"
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        let item = FileItem(
+            id: URL(filePath: path, directoryHint: .notDirectory), group: .appCaches, title: "stale-cache", size: 1,
+            action: .trash, allowedRoot: URL(filePath: canonical, directoryHint: .isDirectory), preselected: true)
+        let report = await LiveFileCleaner(home: dir, tools: Self.noTools).clean([item], alsoRemoved: [])
+        #expect(report.results == [FileCleanupResult(id: item.id, title: item.title, error: .inUse)])
+        #expect(report.trashedBytes == 0)
+        #expect(FileManager.default.fileExists(atPath: path))
+    }
+
+    @Test func fileCleanerWithNothingChosenRemovesNothing() async throws {
+        let dir = try Self.tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let report = await LiveFileCleaner(home: dir, tools: Self.noTools).clean([], alsoRemoved: [])
+        #expect(report.results.isEmpty && report.trashedBytes == 0)
+    }
 }

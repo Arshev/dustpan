@@ -26,9 +26,12 @@ struct ContentView: View {
             VStack(spacing: 32) {
                 HeaderView(model: model)
                 if let summary = model.cleanupSummary {
-                    CleanupResultView(summary: summary, items: model.cleanedItems, home: model.home)
+                    CleanupResultView(
+                        summary: summary, items: model.cleanedItems, files: model.cleanedFiles, home: model.home)
                         .transition(.opacity)
                 }
+                FileCardView(model: model, section: .junk)
+                FileCardView(model: model, section: .developer)
                 WorktreeCardView(model: model)
                 DatabaseCardView(model: model)
             }
@@ -53,7 +56,7 @@ struct ContentView: View {
                 set: { if !$0 { model.cancelClean() } })
         ) {
             ConfirmCleanSheet(
-                items: model.pendingConfirmation, databases: model.pendingDatabases,
+                items: model.pendingConfirmation, databases: model.pendingDatabases, files: model.pendingFiles,
                 confirm: { Task { await model.confirmClean() } },
                 cancel: { model.cancelClean() })
         }

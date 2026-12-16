@@ -123,9 +123,12 @@ struct WorktreeCardView: View {
     }
 
     @ViewBuilder private var notes: some View {
-        if let report = model.report {
+        // Only when there is something to say: an empty stack would still add the card's spacing.
+        if let report = model.report, case let notes = Self.notes(for: report, now: fixedNow ?? Date()),
+            !notes.isEmpty
+        {
             VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(Self.notes(for: report, now: fixedNow ?? Date()).enumerated()), id: \.offset) { _, note in
+                ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
                     self.note(note)
                 }
             }

@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 
 @testable import Dustpan
@@ -8,11 +9,12 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
 
 @MainActor private func makeModel(
     _ scanner: FakeScanner, cleaner: FakeCleaner = FakeCleaner(), free: FakeFreeSpace = FakeFreeSpace(50_000_000_000),
-    databases: FakeDatabaseScanner = FakeDatabaseScanner(), databaseCleaner: FakeDatabaseCleaner = FakeDatabaseCleaner()
+    databases: FakeDatabaseScanner = FakeDatabaseScanner(), databaseCleaner: FakeDatabaseCleaner = FakeDatabaseCleaner(),
+    files: FakeFileScanner = FakeFileScanner(), fileCleaner: FakeFileCleaner = FakeFileCleaner()
 ) -> AppModel {
     AppModel(
         scanner: scanner, cleaner: cleaner, databaseScanner: databases, databaseCleaner: databaseCleaner,
-        freeSpace: { free.read() }, environment: fixtureRoots,
+        fileScanner: files, fileCleaner: fileCleaner, freeSpace: { free.read() }, environment: fixtureRoots,
         home: URL(filePath: "\(Fixture.root)/home", directoryHint: .isDirectory))
 }
 
@@ -70,7 +72,8 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         defer { try? FileManager.default.removeItem(at: home) }
         let byDefault = AppModel(
             scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(),
-            databaseCleaner: FakeDatabaseCleaner(), freeSpace: { nil }, environment: ["DUSTPAN_ROOTS": ""], home: home)
+            databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(), fileCleaner: FakeFileCleaner(),
+            freeSpace: { nil }, environment: ["DUSTPAN_ROOTS": ""], home: home)
         #expect(byDefault.roots == RepoScanner.defaultRoots(home: home))
         #expect(byDefault.roots.count == 1)
     }
@@ -939,6 +942,371 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         // Folders unknown to git are not judged by remote data.
         #expect(notes(fetchedDaysAgo: nil, items: [Fixture.unknown]) == [])
         #expect(notes(fetchedDaysAgo: nil, items: []) == [])
+    }
+
+    // MARK: Junk and Development
+
+    @Test func scanRunsThreeSectionsAndPreselects() async {
+        let scanner = FakeScanner(Fixture.report(Fixture.representative))
+        await scanner.holdNextScan()
+        let databases = FakeDatabaseScanner(DatabaseFixture.report(DatabaseFixture.representative))
+        let files = FakeFileScanner(FileFixture.report())
+        let model = makeModel(scanner, databases: databases, files: files)
+        let scan = Task { await model.scan() }
+        await scanner.waitUntilHeld()
+        // The worktree scan is held: the other two must not wait for it.
+        while await files.callCount == 0 { await Task.yield() }
+        while await databases.callCount == 0 { await Task.yield() }
+        #expect(model.phase == .scanning)
+        await scanner.release()
+        await scan.value
+
+        #expect(model.phase == .results)
+        #expect(await files.calls == [model.roots])
+        #expect(model.fileReport == FileFixture.report())
+        #expect(
+            model.fileSelection
+                == Set(
+                    [
+                        FileFixture.appCache, FileFixture.uvCache, FileFixture.installer, FileFixture.derivedData,
+                        FileFixture.simulator, FileFixture.otherSimulator, FileFixture.nodeModules,
+                        FileFixture.coverage, FileFixture.bigLog,
+                    ].map(\.id)))
+        #expect(model.selection == [Fixture.merged.id, Fixture.stale.id], "the worktrees are preselected as before")
+        #expect(model.databaseSelection == [DatabaseFixture.orphanDump.id, DatabaseFixture.orphan.id])
+    }
+
+    @Test func anUnselectableFileIsNeverPreselected() async {
+        var odd = FileFixture.busyCache
+        odd.preselected = true
+        let model = makeModel(FakeScanner(Fixture.report([])), files: FakeFileScanner(FileFixture.report([odd])))
+        await model.scan()
+        #expect(model.fileSelection.isEmpty)
+        model.toggleFile(odd.id)
+        #expect(model.fileSelection.isEmpty, "a busy item cannot be selected by hand either")
+    }
+
+    /// The group checkbox selects what a scan may preselect: never "apps need it" or "system" items, which need an
+    /// individual click; "all selected" counts only the others.
+    @Test func groupToggleSelectsOnlyAutoSelectable() async {
+        let model = makeModel(FakeScanner(Fixture.report([])), files: FakeFileScanner(FileFixture.report()))
+        await model.scan()
+        // App caches: one preselected, one system cache, one busy.
+        #expect(model.selectedCount(in: .appCaches) == 1 && model.selectableCount(in: .appCaches) == 2)
+        #expect(model.groupState(.appCaches) == .on, "the system cache does not count")
+
+        model.toggleGroup(.appCaches)
+        #expect(!model.fileSelection.contains(FileFixture.appCache.id))
+        #expect(model.groupState(.appCaches) == .off)
+
+        model.toggleGroup(.appCaches)
+        #expect(model.fileSelection.contains(FileFixture.appCache.id))
+        #expect(!model.fileSelection.contains(FileFixture.systemCache.id), "a system cache needs its own click")
+        #expect(!model.fileSelection.contains(FileFixture.busyCache.id), "a busy item is never selected")
+        #expect(model.groupState(.appCaches) == .on)
+
+        // Picked by hand, then the group switched off: everything of the group goes.
+        model.toggleFile(FileFixture.systemCache.id)
+        #expect(model.groupState(.appCaches) == .on)
+        model.toggleGroup(.appCaches)
+        #expect(model.fileSelection.isDisjoint(with: [FileFixture.appCache.id, FileFixture.systemCache.id]))
+        #expect(model.groupState(.appCaches) == .off)
+
+        // "Apps need it" is left out the same way; other groups are untouched.
+        model.toggleGroup(.userCaches)
+        model.toggleGroup(.userCaches)
+        #expect(model.fileSelection.contains(FileFixture.uvCache.id))
+        #expect(!model.fileSelection.contains(FileFixture.models.id))
+        #expect(model.groupState(.userCaches) == .on)
+        #expect(model.fileSelection.contains(FileFixture.installer.id))
+
+        // A group with nothing selectable stays off and cannot be toggled on.
+        let busy = makeModel(
+            FakeScanner(Fixture.report([])), files: FakeFileScanner(FileFixture.report([FileFixture.busyCache])))
+        await busy.scan()
+        busy.toggleGroup(.appCaches)
+        #expect(busy.fileSelection.isEmpty && busy.groupState(.appCaches) == .off)
+
+        // Only system items: the checkbox selects nothing, but clears a hand-picked one.
+        let system = makeModel(
+            FakeScanner(Fixture.report([])), files: FakeFileScanner(FileFixture.report([FileFixture.systemCache])))
+        await system.scan()
+        system.toggleGroup(.appCaches)
+        #expect(system.fileSelection.isEmpty && system.groupState(.appCaches) == .off)
+        system.toggleFile(FileFixture.systemCache.id)
+        #expect(system.groupState(.appCaches) == .mixed)
+        system.toggleGroup(.appCaches)
+        #expect(system.fileSelection.isEmpty && system.groupState(.appCaches) == .off)
+    }
+
+    @Test func fileTogglesAreRefusedWhileScanning() async {
+        let files = FakeFileScanner(FileFixture.report())
+        let model = makeModel(FakeScanner(Fixture.report([])), files: files)
+        await model.scan()
+        let before = model.fileSelection
+        await files.holdNextScan()
+        let rescan = Task { await model.scan() }
+        await files.waitUntilHeld()
+        model.toggleFile(FileFixture.appCache.id)
+        model.toggleGroup(.userCaches)
+        #expect(model.fileSelection == before)
+        await files.release()
+        await rescan.value
+    }
+
+    @Test func fileSelectionAddsToTotalsBySection() async {
+        let model = makeModel(FakeScanner(Fixture.report([])), files: FakeFileScanner(FileFixture.report()))
+        await model.scan()
+        let selected = FileFixture.representative.filter { model.fileSelection.contains($0.id) }
+        #expect(model.selectedBytes == selected.reduce(0) { $0 + $1.size })
+        let selectable = FileFixture.representative.filter(\.selectable)
+        #expect(model.freeableBytes == selectable.reduce(0) { $0 + $1.size })
+        #expect(model.foundBytes == FileFixture.representative.reduce(0) { $0 + $1.size })
+        #expect(model.fileFoundBytes(in: .junk) == FileFixture.junk.reduce(0) { $0 + $1.size })
+        #expect(model.fileFoundBytes(in: .developer) == FileFixture.development.reduce(0) { $0 + $1.size })
+        #expect(model.selectedFileCount(in: .junk) == 3)
+        #expect(model.fileGroups(in: .junk) == [.appCaches, .userCaches, .logs, .installers])
+        #expect(
+            model.fileGroups(in: .developer)
+                == [.xcodeDerivedData, .xcodeArchives, .simulators, .projectDependencies, .projectJunk, .projectLogs])
+        #expect(model.groupSize(.simulators) == FileFixture.simulator.size + FileFixture.otherSimulator.size)
+        #expect(model.hasSelection)
+    }
+
+    /// A worktree and its `node_modules`: the folder inside goes with the tree and counts once.
+    @Test func nestedAcrossSectionsCountedOnce() async {
+        let model = makeModel(
+            FakeScanner(Fixture.report([Fixture.merged])),
+            files: FakeFileScanner(FileFixture.report([FileFixture.nodeModules, FileFixture.coverage])))
+        await model.scan()
+        #expect(model.selection == [Fixture.merged.id])
+        #expect(model.fileSelection == [FileFixture.nodeModules.id, FileFixture.coverage.id])
+        #expect(model.selectedBytes == Fixture.merged.size + FileFixture.coverage.size)
+        #expect(model.freeableBytes == Fixture.merged.size + FileFixture.coverage.size)
+        #expect(model.foundBytes == Fixture.merged.size + FileFixture.coverage.size)
+
+        // Without the tree the folder inside counts on its own.
+        model.toggle(Fixture.merged.id)
+        #expect(model.selectedBytes == FileFixture.nodeModules.size + FileFixture.coverage.size)
+        // The card still shows the folder's own size.
+        #expect(model.fileFoundBytes(in: .developer) == FileFixture.nodeModules.size + FileFixture.coverage.size)
+    }
+
+    /// The Trash is reversible: no sheet.
+    @Test func trashOnlySelectionCleansWithoutSheet() async {
+        let fileCleaner = FakeFileCleaner()
+        let free = FakeFreeSpace(50_000_000_000)
+        let model = makeModel(
+            FakeScanner(Fixture.report([])), free: free, files: FakeFileScanner(FileFixture.report(FileFixture.trashOnly)),
+            fileCleaner: fileCleaner)
+        await model.scan()
+        let chosen = FileFixture.trashOnly.filter { model.fileSelection.contains($0.id) }
+        #expect(!chosen.isEmpty)
+        await model.clean()
+
+        #expect(!model.isConfirming && model.pendingFiles.isEmpty)
+        #expect(await fileCleaner.calls == [FakeFileCleaner.Call(items: chosen, alsoRemoved: [])])
+        #expect(model.cleanupSummary == CleanupSummary(databases: nil, files: FileFixture.cleanedAll(chosen), worktrees: nil))
+        #expect(model.cleanedFiles[FileFixture.appCache.id] == FileFixture.appCache)
+        #expect(model.phase == .results)
+    }
+
+    @Test func simulatorsAskToConfirm() async {
+        let fileCleaner = FakeFileCleaner()
+        let model = makeModel(
+            FakeScanner(Fixture.report([])),
+            files: FakeFileScanner(FileFixture.report([FileFixture.appCache, FileFixture.simulator])),
+            fileCleaner: fileCleaner)
+        await model.scan()
+        await model.clean()
+
+        #expect(model.isConfirming)
+        #expect(model.pendingFiles == [FileFixture.appCache, FileFixture.simulator])
+        #expect(model.pendingConfirmation.isEmpty && model.pendingDatabases.isEmpty)
+        #expect(await fileCleaner.calls.isEmpty, "nothing is removed before the answer")
+
+        // While the sheet is open the selection changes: the sheet's list is what gets cleaned.
+        model.toggleFile(FileFixture.appCache.id)
+        model.cancelClean()
+        #expect(!model.isConfirming && model.pendingFiles.isEmpty)
+        #expect(await fileCleaner.calls.isEmpty)
+
+        model.toggleFile(FileFixture.appCache.id)
+        await model.clean()
+        let shown = model.pendingFiles
+        model.toggleFile(FileFixture.appCache.id)
+        await model.confirmClean()
+        #expect(await fileCleaner.calls.map(\.items) == [shown])
+        #expect(!model.isConfirming)
+    }
+
+    @Test func logsToEmptyAskToConfirm() async {
+        let model = makeModel(
+            FakeScanner(Fixture.report([])), files: FakeFileScanner(FileFixture.report([FileFixture.bigLog])))
+        await model.scan()
+        await model.clean()
+        #expect(model.isConfirming)
+        #expect(model.pendingFiles == [FileFixture.bigLog])
+    }
+
+    @Test func orderDatabasesFilesWorktrees() async throws {
+        let journal = CallJournal()
+        let cleaner = FakeCleaner(journal: journal)
+        let databaseCleaner = FakeDatabaseCleaner(journal: journal)
+        let fileCleaner = FakeFileCleaner(journal: journal)
+        let pruneOnly = Fixture.registered(Fixture.facts("old-review", daysIdle: 40, prunable: true), size: 0)
+        #expect(pruneOnly.verdict.action == .pruneOnly)
+        let model = makeModel(
+            FakeScanner(Fixture.report([Fixture.merged, Fixture.unknown, pruneOnly, Fixture.fresh])), cleaner: cleaner,
+            databases: FakeDatabaseScanner(DatabaseFixture.report([DatabaseFixture.orphan])),
+            databaseCleaner: databaseCleaner,
+            files: FakeFileScanner(FileFixture.report([FileFixture.nodeModules, FileFixture.appCache])),
+            fileCleaner: fileCleaner)
+        await model.scan()
+        model.toggle(Fixture.unknown.id)
+        #expect(model.selection == [Fixture.merged.id, Fixture.unknown.id, pruneOnly.id])
+        await model.clean()
+        #expect(model.isConfirming)
+        await model.confirmClean()
+
+        #expect(await journal.entries == ["databases", "files", "worktrees"])
+        let call = try #require(await fileCleaner.calls.first)
+        #expect(call.items == [FileFixture.nodeModules, FileFixture.appCache])
+        // Trees that go to the Trash take what is inside them; a prune-only tree leaves its folder.
+        #expect(call.alsoRemoved == [Fixture.merged.id, Fixture.unknown.id])
+        // The worktree cleaner's fallback free space is the one measured after the files went.
+        let files = FileFixture.cleanedAll(call.items)
+        #expect(await cleaner.calls.first?.freeBytes == files.freeAfter)
+        #expect(model.cleanupSummary?.files == files)
+        #expect(model.cleanupSummary?.freeBefore == DatabaseFixture.droppedAll([DatabaseFixture.orphan]).freeBefore)
+    }
+
+    @Test func rescanKeepsFileSelection() async {
+        // The app cache fails and stays; the uv cache goes; on the rescan the models folder has become busy.
+        let failed: @Sendable ([FileItem]) -> FileCleanupReport = { items in
+            FileCleanupReport(
+                results: items.map {
+                    $0.id == FileFixture.appCache.id
+                        ? FileCleanupResult(id: $0.id, title: $0.title, error: .inUse)
+                        : FileCleanupResult(id: $0.id, title: $0.title, outcome: FileOutcome())
+                }, freeBefore: 100, freeAfter: 200, trashedBytes: 0)
+        }
+        var busyModels = FileFixture.models
+        busyModels.selectable = false
+        busyModels.badges = [.inUse]
+        let files = FakeFileScanner(
+            FileFixture.report([FileFixture.appCache, FileFixture.uvCache, FileFixture.models, FileFixture.systemCache]),
+            FileFixture.report([FileFixture.appCache, busyModels, FileFixture.systemCache]))
+        let model = makeModel(FakeScanner(Fixture.report([])), files: files, fileCleaner: FakeFileCleaner(answer: failed))
+        await model.scan()
+        model.toggleFile(FileFixture.models.id)
+        #expect(model.fileSelection == [FileFixture.appCache.id, FileFixture.uvCache.id, FileFixture.models.id])
+        await model.clean()
+        #expect(!model.isConfirming)
+
+        #expect(await files.callCount == 2, "the cleanup rescans")
+        // The cleaned one is gone, the no longer selectable one is dropped, the failed one stays selected, and the
+        // system cache the user left alone is not preselected.
+        #expect(model.fileSelection == [FileFixture.appCache.id])
+        #expect(model.cleanupSummary?.files?.results.count == 3)
+
+        // The next manual scan preselects anew.
+        await model.scan()
+        #expect(model.fileSelection == [FileFixture.appCache.id])
+        #expect(model.cleanupSummary == nil)
+    }
+
+    /// Found and freeable figures are cached per report: they follow a new report, and views that read them hear of it.
+    @Test func cachedTotalsFollowTheReportsAndNotify() async {
+        let model = makeModel(FakeScanner(Fixture.report([])), files: FakeFileScanner(FileFixture.report()))
+        await model.scan()
+        #expect(model.foundBytes == FileFixture.representative.reduce(0) { $0 + $1.size })
+
+        nonisolated(unsafe) var notified = false
+        withObservationTracking {
+            _ = model.foundBytes
+        } onChange: {
+            notified = true
+        }
+        model.fileReport = FileFixture.report([FileFixture.appCache])
+        #expect(notified, "a view showing the total must redraw")
+        #expect(model.foundBytes == FileFixture.appCache.size)
+        #expect(model.freeableBytes == FileFixture.appCache.size)
+        #expect(model.fileFoundBytes(in: .junk) == FileFixture.appCache.size)
+        #expect(model.fileFoundBytes(in: .developer) == 0)
+        #expect(model.groupSize(.appCaches) == FileFixture.appCache.size && model.groupSize(.simulators) == 0)
+
+        model.report = Fixture.report([Fixture.merged])
+        #expect(model.worktreeFoundBytes == Fixture.merged.size)
+        #expect(model.foundBytes == Fixture.merged.size + FileFixture.appCache.size)
+        model.databaseReport = DatabaseFixture.report([DatabaseFixture.orphan])
+        #expect(model.databaseFoundBytes == DatabaseFixture.orphan.size)
+    }
+
+    @Test func summaryMeasuresAcrossThreeSections() {
+        let databases = DatabaseCleanupReport(results: [], freeBefore: 100, freeAfter: 300, dumpsTrashedBytes: 20)
+        let files = FileCleanupReport(results: [], freeBefore: 300, freeAfter: 500, trashedBytes: 30)
+        let worktrees = CleanupReport(results: [], freeBefore: 500, freeAfter: 900, trashedBytes: 50)
+        let all = CleanupSummary(databases: databases, files: files, worktrees: worktrees)
+        #expect(all.freeBefore == 100 && all.freeAfter == 900 && all.trashedBytes == 100)
+        let filesAlone = CleanupSummary(databases: nil, files: files, worktrees: nil)
+        #expect(filesAlone.freeBefore == 300 && filesAlone.freeAfter == 500 && filesAlone.trashedBytes == 30)
+        let unmeasured = FileCleanupReport(results: [], freeBefore: 0, freeAfter: 0, trashedBytes: 0)
+        let middle = CleanupSummary(databases: databases, files: unmeasured, worktrees: nil)
+        #expect(middle.freeBefore == 100 && middle.freeAfter == 300, "an unmeasured section gives way")
+        let last = CleanupSummary(databases: nil, files: files, worktrees: CleanupReport(results: [], freeBefore: 0, freeAfter: 0, trashedBytes: 0))
+        #expect(last.freeAfter == 500)
+    }
+
+    @Test func headlineCountsFilesAndIgnoresNested() {
+        func summary(_ results: [FileCleanupResult]) -> CleanupSummary {
+            CleanupSummary(
+                databases: nil, files: FileCleanupReport(results: results, freeBefore: 1, freeAfter: 2, trashedBytes: 0),
+                worktrees: nil)
+        }
+        let a = FileFixture.appCache, b = FileFixture.uvCache
+        let done = FileCleanupResult(id: a.id, title: a.title, outcome: FileOutcome())
+        let nested = FileCleanupResult(id: b.id, title: b.title, skippedAsNested: true)
+        let failed = FileCleanupResult(id: b.id, title: b.title, error: .gone)
+        #expect(CleanupResultView.headline(of: summary([done, nested])) == .allRemoved)
+        #expect(CleanupResultView.headline(of: summary([done, failed])) == .someFailed)
+        #expect(CleanupResultView.headline(of: summary([failed])) == .nothingRemoved)
+    }
+
+    @Test func fileResultCountsFollowTheActions() {
+        let items = [FileFixture.appCache, FileFixture.uvCache, FileFixture.bigLog, FileFixture.simulator, FileFixture.coverage]
+        var results = FileFixture.cleanedAll(items).results
+        results[4] = FileCleanupResult(id: FileFixture.coverage.id, title: "", skippedAsNested: true)
+        let counts = CleanupResultView.fileCounts(
+            results, items: Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) }))
+        #expect(counts == .init(trashed: 2, emptied: 1, simulators: 1))
+        // Without the items, the outcome alone tells a truncation and a known Trash place.
+        #expect(CleanupResultView.fileCounts(results, items: [:]) == .init(trashed: 2, emptied: 1, simulators: 0))
+    }
+
+    @Test func fileNotes() {
+        typealias Note = FileCardView.Note
+        let everything = FileFixture.report(
+            [], needsFullDiskAccess: true, skipped: [Fixture.url("a"), Fixture.url("b")],
+            missingTools: ["lsof", "git", "xcrun"])
+        #expect(FileCardView.notes(for: everything, section: .junk) == [.probeFailed, .fullDiskAccess, .skipped(2)])
+        #expect(FileCardView.notes(for: everything, section: .developer) == [.notFound("git"), .notFound("xcrun")])
+        // The worktree card already says git is missing: Development does not say it again.
+        #expect(
+            FileCardView.notes(for: everything, section: .developer, gitShownElsewhere: true) == [.notFound("xcrun")])
+        #expect(FileCardView.notes(for: everything, section: .junk, gitShownElsewhere: true).count == 3)
+        #expect(FileCardView.notes(for: FileFixture.report(), section: .junk) == [])
+        #expect(FileCardView.notes(for: FileFixture.report(), section: .developer) == [])
+    }
+
+    @Test func openSettingsGoesThroughTheInjectedClosure() {
+        var opened: [URL] = []
+        let model = AppModel(
+            scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(),
+            databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(), fileCleaner: FakeFileCleaner(),
+            openURL: { opened.append($0) }, freeSpace: { nil }, environment: fixtureRoots)
+        model.openFullDiskAccessSettings()
+        #expect(opened == [URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!])
     }
 }
 

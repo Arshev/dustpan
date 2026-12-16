@@ -1,12 +1,14 @@
 import DustpanCore
 import SwiftUI
 
-/// What the last cleanup really did, across both sections: space freed on the disk, what waits in the Trash
-/// (worktrees and dumps), branches and commits kept, and every failure by item.
+/// What the last cleanup really did, across all sections: space freed on the disk, what waits in the Trash
+/// (worktrees, files and dumps), how many items went where, branches and commits kept, and every failure by item.
 struct CleanupResultView: View {
     let summary: CleanupSummary
     /// Items as they were when cleaned, to name them after the rescan dropped them.
     let items: [URL: WorktreeItem]
+    /// File items as they were when cleaned, to count them by action.
+    var files: [URL: FileItem] = [:]
     /// Paths inside it are shown as `~/…`.
     var home: URL = .homeDirectory
     @State private var shownFreed: Int64 = 0
@@ -16,17 +18,46 @@ struct CleanupResultView: View {
 
     enum Headline { case allRemoved, someFailed, nothingRemoved }
 
-    /// Both sections together. Partly removed worktrees (problems after the move) count as failures, not as success;
-    /// a database counts as removed only without an error (its dump may be in the Trash while the `DROP` failed).
+    /// All sections together. Partly removed worktrees (problems after the move) count as failures, not as success;
+    /// a database counts as removed only without an error (its dump may be in the Trash while the `DROP` failed); a
+    /// file item that went with a selected folder around it is not counted at all.
     static func headline(of summary: CleanupSummary) -> Headline {
         let worktrees = summary.worktrees?.results ?? []
         let databases = summary.databases?.results ?? []
+        let files = (summary.files?.results ?? []).filter { !$0.skippedAsNested }
         let dropped = databases.filter { $0.error == nil }.count
-        let removed = worktrees.filter { $0.outcome != nil }.count + dropped
-        let total = worktrees.count + databases.count
+        let cleanedFiles = files.filter { $0.outcome != nil }.count
+        let removed = worktrees.filter { $0.outcome != nil }.count + dropped + cleanedFiles
+        let total = worktrees.count + databases.count + files.count
         if removed == 0 && total > 0 { return .nothingRemoved }
-        let clean = worktrees.filter { $0.outcome?.problems.isEmpty == true }.count + dropped
+        let clean = worktrees.filter { $0.outcome?.problems.isEmpty == true }.count + dropped + cleanedFiles
         return clean == total ? .allRemoved : .someFailed
+    }
+
+    struct FileCounts: Equatable {
+        var trashed = 0, emptied = 0, simulators = 0
+    }
+
+    /// Cleaned file items by what happened to them. The item's action decides; without the item, a truncation and a
+    /// known place in the Trash still tell.
+    static func fileCounts(_ results: [FileCleanupResult], items: [URL: FileItem]) -> FileCounts {
+        var counts = FileCounts()
+        for result in results {
+            guard let outcome = result.outcome else { continue }
+            switch items[result.id]?.action {
+            case .trash: counts.trashed += 1
+            case .truncate: counts.emptied += 1
+            case .simctlDelete: counts.simulators += 1
+            case .none?: break
+            case nil:
+                if outcome.freedByTruncate > 0 {
+                    counts.emptied += 1
+                } else if outcome.trashedTo != nil {
+                    counts.trashed += 1
+                }
+            }
+        }
+        return counts
     }
 
     private var headline: Headline { Self.headline(of: summary) }
@@ -37,8 +68,12 @@ struct CleanupResultView: View {
             if summary.trashedBytes > 0 {
                 line("trash", Text("\(formattedBytes(summary.trashedBytes)) in Trash — space returns after you empty it", bundle: .module))
             }
-            // In the order they were cleaned: databases first.
+            fileCountLines
+            // In the order they were cleaned: databases, files, worktrees.
             ForEach(summary.databases?.results ?? [], id: \.id) { result in
+                details(result)
+            }
+            ForEach(Array((summary.files?.results ?? []).enumerated()), id: \.offset) { _, result in
                 details(result)
             }
             ForEach(summary.worktrees?.results ?? [], id: \.id) { result in
@@ -115,6 +150,28 @@ struct CleanupResultView: View {
         }
     }
 
+    @ViewBuilder private var fileCountLines: some View {
+        let counts = Self.fileCounts(summary.files?.results ?? [], items: files)
+        if counts.trashed > 0 {
+            line("trash", Text("\(counts.trashed) items moved to the Trash", bundle: .module))
+        }
+        if counts.emptied > 0 {
+            line("scissors", Text("\(counts.emptied) logs emptied", bundle: .module), slot: "trash")
+        }
+        if counts.simulators > 0 {
+            line("ipad.and.iphone", Text("\(counts.simulators) simulators deleted", bundle: .module), slot: "trash")
+        }
+    }
+
+    /// Why a file item was not cleaned.
+    @ViewBuilder private func details(_ result: FileCleanupResult) -> some View {
+        if let error = result.error {
+            line(
+                "exclamationmark.triangle", Text("Could not remove \(result.title): \(reason(error))", bundle: .module),
+                tint: .orange)
+        }
+    }
+
     /// A dump in the Trash (also when the `DROP` then failed: both are said), and why a database was not dropped.
     @ViewBuilder private func details(_ result: DatabaseCleanupResult) -> some View {
         if let outcome = result.outcome, outcome.wasDumped {
@@ -133,13 +190,21 @@ struct CleanupResultView: View {
         }
     }
 
-    private func line(_ symbol: String, _ text: Text, tint: Color? = nil) -> some View {
+    /// - Parameter slot: a symbol whose width the icon takes, centered in it, so a wide symbol does not push its
+    ///   text off the line of the others.
+    private func line(_ symbol: String, _ text: Text, tint: Color? = nil, slot: String? = nil) -> some View {
         Label {
             text.foregroundStyle(.secondary).textSelection(.enabled)
         } icon: {
-            Image(systemName: symbol)
-                .foregroundStyle(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary))
-                .accessibilityHidden(true)
+            Group {
+                if let slot {
+                    Image(systemName: slot).hidden().overlay { Image(systemName: symbol) }
+                } else {
+                    Image(systemName: symbol)
+                }
+            }
+            .foregroundStyle(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary))
+            .accessibilityHidden(true)
         }
     }
 
@@ -181,6 +246,30 @@ struct CleanupResultView: View {
             Text("the dump could not be moved to the Trash; it is at \(path)", bundle: .module)
         case .failed(let detail?) where !detail.isEmpty: Text(verbatim: detail)
         case .failed: Text("Postgres reported an error", bundle: .module)
+        }
+    }
+
+    /// The system's own words (a Trash or simctl message) follow the localized lead.
+    private func reason(_ failure: FileFailure) -> Text {
+        switch failure {
+        // Also when the in-use check itself failed: then nothing can be proved free.
+        case .inUse: Text("it may be in use by a running program", bundle: .module)
+        case .gone: Text("it is no longer there", bundle: .module)
+        case .changed: Text("it changed since the scan — scan again", bundle: .module)
+        case .outsideRoot: Text("it is outside the folder it was found in", bundle: .module)
+        case .notAllowed: Text("it may not be removed", bundle: .module)
+        case .trashFailed(let detail) where !detail.isEmpty:
+            Text("could not move it to the Trash: \(detail)", bundle: .module)
+        case .trashFailed: Text("could not move it to the Trash", bundle: .module)
+        case .truncateFailed(let detail) where !detail.isEmpty:
+            Text("could not empty the log: \(detail)", bundle: .module)
+        case .truncateFailed: Text("could not empty the log", bundle: .module)
+        case .hasOtherLinks:
+            Text("the log has another name (a hard link) that would be emptied too", bundle: .module)
+        case .simulatorFailed(let detail?) where !detail.isEmpty:
+            Text("simctl could not delete it: \(detail)", bundle: .module)
+        case .simulatorFailed: Text("simctl could not delete it", bundle: .module)
+        case .simulatorNotFreed: Text("simctl finished, but its data is still on the disk", bundle: .module)
         }
     }
 

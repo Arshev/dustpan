@@ -13,7 +13,8 @@ import Testing
     func emptyStart(_ look: Snapshot.Look) async {
         let model = AppModel(
             scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(),
-            databaseCleaner: FakeDatabaseCleaner(), freeSpace: { 50_000_000_000 }, environment: [:],
+            databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(), fileCleaner: FakeFileCleaner(),
+            freeSpace: { 50_000_000_000 }, environment: [:],
             home: URL(filePath: Fixture.root))
         await check("empty-start", look: look, size: Self.window) { ContentView(model: model) }
     }
@@ -21,7 +22,7 @@ import Testing
     @Test(arguments: Snapshot.Look.allCases)
     func results(_ look: Snapshot.Look) async {
         let model = await Self.scanned(Fixture.report(Fixture.representative, fetchedDaysAgo: 3))
-        await check("results", look: look, size: CGSize(width: 640, height: 980)) { ContentView(model: model) }
+        await check("results", look: look, size: CGSize(width: 640, height: 1180)) { ContentView(model: model) }
     }
 
     /// Everything the scan could not do, under the list.
@@ -33,7 +34,7 @@ import Testing
             prCheck: .failed("HTTP 502"), remoteRefsFetchedAt: nil,
             usageCheckFailed: true, skipped: ["\(Fixture.root)/broken/.git", "\(Fixture.root)/locked-tree"])
         let model = await Self.scanned(report)
-        await check("results-scan-problems", look: look, size: CGSize(width: 640, height: 760)) {
+        await check("results-scan-problems", look: look, size: CGSize(width: 640, height: 960)) {
             ContentView(model: model)
         }
     }
@@ -42,7 +43,7 @@ import Testing
     func noGit(_ look: Snapshot.Look) async {
         let report = WorktreeScanReport(prCheck: .disabled, missingTool: "git")
         let model = await Self.scanned(report)
-        await check("results-no-git", look: look, size: Self.window) { ContentView(model: model) }
+        await check("results-no-git", look: look, size: CGSize(width: 640, height: 920)) { ContentView(model: model) }
     }
 
     @Test(arguments: Snapshot.Look.allCases)
@@ -99,7 +100,7 @@ import Testing
             DatabaseFixture.representative,
             servers: [DatabaseFixture.server: .ok(major: 17), DatabaseFixture.otherServer: .needsPassword])
         let model = await Self.scanned(Fixture.report([Fixture.merged, Fixture.fresh]), databases: databases)
-        await check("results-databases", look: look, size: CGSize(width: 640, height: 1060)) {
+        await check("results-databases", look: look, size: CGSize(width: 640, height: 1260)) {
             ContentView(model: model)
         }
     }
@@ -114,9 +115,76 @@ import Testing
                 failedRepos: [URL(filePath: "\(Fixture.root)/dev/blog/.git", directoryHint: .isDirectory)],
                 unreadablePaths: [URL(filePath: "\(Fixture.root)/dev/infra/data", directoryHint: .isDirectory)]))
         let model = await Self.scanned(Fixture.report([Fixture.merged]), databases: databases)
-        await check("results-databases-unverified", look: look, size: CGSize(width: 640, height: 1000)) {
+        await check("results-databases-unverified", look: look, size: CGSize(width: 640, height: 1200)) {
             ContentView(model: model)
         }
+    }
+
+    /// Both file cards: groups closed and App caches open (a system cache, a busy one; the group checkbox is on: a
+    /// system cache needs its own click),
+    /// Docker's disk image, and the Full Disk Access note.
+    @Test(arguments: Snapshot.Look.allCases)
+    func resultsJunkAndDevelopment(_ look: Snapshot.Look) async {
+        let report = FileFixture.report(
+            needsFullDiskAccess: true,
+            docker: DockerInfo(
+                path: URL(filePath: "\(FileFixture.home)/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw"),
+                allocatedBytes: 640_000_000))
+        let model = AppModel(
+            scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(),
+            databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(report), fileCleaner: FakeFileCleaner(),
+            openURL: { _ in }, freeSpace: { 50_000_000_000 }, environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev"],
+            home: URL(filePath: Fixture.root))
+        await model.scan()
+        await check("results-junk-dev", look: look, size: CGSize(width: 640, height: 770)) {
+            VStack(spacing: 32) {
+                FileCardView(model: model, section: .junk, expandedGroups: [.appCaches])
+                FileCardView(model: model, section: .developer)
+            }
+            .padding(32)
+            .frame(maxHeight: .infinity, alignment: .top)
+        }
+    }
+
+    /// Simulators and the logs to empty are listed with their sizes and totals; both are counted above the list.
+    @Test(arguments: Snapshot.Look.allCases)
+    func confirmationSheetWithSimulators(_ look: Snapshot.Look) async {
+        await check("confirm-sheet-simulators", look: look, size: CGSize(width: 500, height: 396)) {
+            ConfirmCleanSheet(
+                items: [],
+                files: [FileFixture.appCache, FileFixture.simulator, FileFixture.otherSimulator, FileFixture.bigLog],
+                confirm: {}, cancel: {})
+        }
+    }
+
+    /// Only logs to empty (and a cache to the Trash): the logs are named, like simulators, under the count line.
+    @Test(arguments: Snapshot.Look.allCases)
+    func confirmationSheetWithLogsOnly(_ look: Snapshot.Look) async {
+        await check("confirm-sheet-logs", look: look, size: CGSize(width: 500, height: 290)) {
+            ConfirmCleanSheet(
+                items: [], files: [FileFixture.appCache, FileFixture.bigLog, FileFixture.otherBigLog], confirm: {},
+                cancel: {})
+        }
+    }
+
+    /// Items to the Trash, a log emptied, a simulator deleted, two failures with their reasons; the item that went
+    /// with a selected folder around it is not mentioned.
+    @Test(arguments: Snapshot.Look.allCases)
+    func cleanupFiles(_ look: Snapshot.Look) async {
+        let cleaned = [FileFixture.appCache, FileFixture.uvCache, FileFixture.installer, FileFixture.bigLog, FileFixture.simulator]
+        var results = FileFixture.cleanedAll(cleaned).results
+        results.append(
+            FileCleanupResult(
+                id: FileFixture.otherSimulator.id, title: FileFixture.otherSimulator.title,
+                error: .simulatorFailed("Invalid device state")))
+        results.append(FileCleanupResult(id: FileFixture.models.id, title: FileFixture.models.title, error: .inUse))
+        results.append(FileCleanupResult(id: FileFixture.coverage.id, title: FileFixture.coverage.title, skippedAsNested: true))
+        let files = FileCleanupReport(
+            results: results, freeBefore: 50_000_000_000, freeAfter: 50_336_000_000, trashedBytes: 490_000_000)
+        let items = cleaned + [FileFixture.otherSimulator, FileFixture.models, FileFixture.coverage]
+        await checkResult(
+            "result-files", CleanupSummary(databases: nil, files: files, worktrees: nil), look: look, height: 270,
+            files: Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) }))
     }
 
     @Test(arguments: Snapshot.Look.allCases)
@@ -213,8 +281,8 @@ import Testing
     ) async -> AppModel {
         let model = AppModel(
             scanner: FakeScanner(report), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(databases),
-            databaseCleaner: FakeDatabaseCleaner(), freeSpace: { 50_000_000_000 },
-            environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev:\(Fixture.root)/Projects"],
+            databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(), fileCleaner: FakeFileCleaner(),
+            freeSpace: { 50_000_000_000 }, environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev:\(Fixture.root)/Projects"],
             home: URL(filePath: Fixture.root))
         await model.scan()
         return model
@@ -227,12 +295,14 @@ import Testing
     }
 
     private func checkResult(
-        _ name: String, _ summary: CleanupSummary, look: Snapshot.Look, height: CGFloat = 230
+        _ name: String, _ summary: CleanupSummary, look: Snapshot.Look, height: CGFloat = 230,
+        files: [URL: FileItem] = [:]
     ) async {
         let items = Dictionary(uniqueKeysWithValues: Fixture.representative.map { ($0.id, $0) })
         // The freed amount counts up (14 steps of 55 ms, then a 0.2 s animation): wait for the final figure.
         await check("\(name)", look: look, size: CGSize(width: 640, height: height), settle: .milliseconds(1_000)) {
-            CleanupResultView(summary: summary, items: items, home: URL(filePath: Fixture.root)).padding(32)
+            CleanupResultView(summary: summary, items: items, files: files, home: URL(filePath: Fixture.root))
+                .padding(32)
         }
     }
 
@@ -263,5 +333,11 @@ import Testing
         #expect(ru.localizedString(forKey: "Scan", value: nil, table: nil) == "Сканировать")
         let format = ru.localizedString(forKey: "%lld selected", value: nil, table: nil)
         #expect(String(format: format, locale: Locale(identifier: "ru"), 3) == "Отмечено: 3")
+        // Two numbers through one plural rule: both land in their places.
+        let groupFormat = ru.localizedString(forKey: "%lld of %lld selected", value: nil, table: nil)
+        #expect(String(format: groupFormat, locale: Locale(identifier: "ru"), 3, 5) == "Отмечено: 3 из 5")
+        let en = try #require(Bundle.module.path(forResource: "en", ofType: "lproj").flatMap(Bundle.init(path:)))
+        let enFormat = en.localizedString(forKey: "%lld of %lld selected", value: nil, table: nil)
+        #expect(String(format: enFormat, locale: Locale(identifier: "en"), 1, 4) == "1 of 4 selected")
     }
 }
