@@ -10,6 +10,8 @@ let package = Package(
         .executableTarget(
             name: "Dustpan",
             dependencies: ["DustpanCore"],
+            // The app icon goes into dustpan.app's own Resources (scripts/bundle-app.sh), not the module bundle.
+            exclude: ["Resources/AppIcon.icns"],
             resources: [.process("Resources")]
         ),
         .testTarget(name: "DustpanCoreTests", dependencies: ["DustpanCore"]),
