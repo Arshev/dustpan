@@ -327,14 +327,15 @@ enum AppFixture {
     static let sample = app(
         "Sample", bundleID: "com.example.sample", version: "2.4.1", size: 410_000_000,
         leftovers: [cache, preferences, support, group, savedState], lastUsedDaysAgo: 40)
-    /// Running: cannot be selected; the row offers to quit it.
+    /// Running, and its helpers keep the package open (a real running application carries both badges): cannot be
+    /// selected; the row offers to quit it. The long name must stay visible next to both badges and Quit.
     static let player = app(
-        "Sample Player", bundleID: "com.example.player", version: "5.0", size: 260_000_000,
+        "Sample Media Player Studio", bundleID: "com.example.player", version: "5.0", size: 260_000_000,
         leftovers: [leftover("Caches/com.example.player", size: 30_000_000, preselected: true)],
-        lastUsedDaysAgo: 0, badges: [.running], selectable: false)
+        lastUsedDaysAgo: 0, badges: [.running, .inUse], selectable: false)
     /// The same application after it quit.
     static let playerQuit = app(
-        "Sample Player", bundleID: "com.example.player", version: "5.0", size: 260_000_000,
+        "Sample Media Player Studio", bundleID: "com.example.player", version: "5.0", size: 260_000_000,
         leftovers: [leftover("Caches/com.example.player", size: 30_000_000, preselected: true)],
         lastUsedDaysAgo: 0)
     /// Its folder is not writable for the user: Finder will ask for a password.

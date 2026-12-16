@@ -190,7 +190,8 @@ import Testing
     }
 
     /// The Apps card: rows closed, Sample open and selected with a leftover of every kind, a running application
-    /// with its Quit button, one that asks for a password, and an unreadable folder. Icons are a symbol, never a real
+    /// with a long name, both its badges and its Quit button (the name must stay visible), one that asks for a
+    /// password, and an unreadable folder. Icons are a symbol, never a real
     /// application's.
     @Test(arguments: Snapshot.Look.allCases)
     func resultsApps(_ look: Snapshot.Look) async {
@@ -233,7 +234,7 @@ import Testing
                             id: AppFixture.preferences.id, title: AppFixture.preferences.item.title, error: .inUse),
                     ]),
                 AppCleanupResult(
-                    id: editor.id, name: editor.info.name, error: .recycleFailed("User canceled."),
+                    id: editor.id, name: editor.info.name, error: .notMoved,
                     leftovers: editor.leftovers.map { FileCleanupResult(id: $0.id, title: $0.item.title) }),
                 AppCleanupResult(id: player.id, name: player.info.name, error: .running),
             ], freeBefore: 50_000_000_000, freeAfter: 50_004_000_000, trashedBytes: 630_000_000)

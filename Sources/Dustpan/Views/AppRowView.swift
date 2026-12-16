@@ -31,13 +31,18 @@ struct AppRowView: View {
                             .frame(width: 32, height: 32)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 6) {
-                                Text(verbatim: app.info.name)
-                                    .font(.body.weight(.medium))
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                    .layoutPriority(1)
-                                ForEach(badges, id: \.self) { AppBadgeView(badge: $0) }
+                            // The name is what the user judges by: when the badges leave it no room, they go under
+                            // it (badges never shrink, so on one line they would squeeze the name away).
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 6) {
+                                    name.fixedSize()
+                                    badgeViews
+                                }
+                                VStack(alignment: .leading, spacing: 4) {
+                                    // Even in a narrow window a few letters of it stay.
+                                    name.frame(minWidth: 72, alignment: .leading)
+                                    HStack(spacing: 6) { badgeViews }
+                                }
                             }
                             details
                         }
@@ -84,6 +89,17 @@ struct AppRowView: View {
                 .transition(.opacity)
             }
         }
+    }
+
+    private var name: some View {
+        Text(verbatim: app.info.name)
+            .font(.body.weight(.medium))
+            .lineLimit(1)
+            .truncationMode(.middle)
+    }
+
+    private var badgeViews: some View {
+        ForEach(badges, id: \.self) { AppBadgeView(badge: $0) }
     }
 
     /// The chevron; an application without leftovers keeps its place so the rows line up.

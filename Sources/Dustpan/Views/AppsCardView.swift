@@ -99,7 +99,13 @@ struct AppsCardView: View {
                             if expandedApps.remove(app.id) == nil { expandedApps.insert(app.id) }
                         }
                     },
-                    toggle: { model.toggleApp(app.id) }, toggleLeftover: { model.toggleLeftover($0) },
+                    toggle: {
+                        model.toggleApp(app.id)
+                        withAnimation(animation) {
+                            expandedApps = Self.expanded(expandedApps, after: app.id, selection: model.appSelection)
+                        }
+                    },
+                    toggleLeftover: { model.toggleLeftover($0) },
                     quit: { Task { await model.quitApp(app.id) } })
                     .disabled(model.phase == .scanning || model.phase == .cleaning)
                     .transition(rowTransition)
@@ -108,6 +114,11 @@ struct AppsCardView: View {
                 }
             }
         }
+    }
+
+    /// Selecting an application opens it, so the leftovers chosen with it are in sight; deselecting leaves it as it is.
+    static func expanded(_ expanded: Set<URL>, after toggled: URL, selection: Set<URL>) -> Set<URL> {
+        selection.contains(toggled) ? expanded.union([toggled]) : expanded
     }
 
     /// What the scan could not do or judge, in display order.

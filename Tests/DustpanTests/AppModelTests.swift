@@ -1360,6 +1360,40 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         #expect(model.selectedBytes == 0 && !model.hasSelection)
     }
 
+    /// Two applications list the same leftover (e.g. two copies): deselecting one keeps it for the other.
+    @Test func untoggleAppKeepsALeftoverTheOtherSelectedAppAlsoLists() async {
+        let copy = AppFixture.app(
+            "Sample Copy", bundleID: "com.example.sample", size: 400_000_000, leftovers: [AppFixture.cache])
+        let model = makeModel(
+            FakeScanner(Fixture.report([])), apps: FakeAppScanner(AppFixture.report([AppFixture.sample, copy])))
+        await model.scan()
+        model.toggleApp(AppFixture.sample.id)
+        model.toggleApp(copy.id)
+        #expect(model.appLeftoverSelection.contains(AppFixture.cache.id))
+
+        model.toggleApp(AppFixture.sample.id)
+        #expect(model.appSelection == [copy.id])
+        #expect(model.appLeftoverSelection == [AppFixture.cache.id], "the shared leftover stays with the copy")
+        model.toggleApp(copy.id)
+        #expect(model.appLeftoverSelection.isEmpty)
+    }
+
+    /// Selecting an application opens it, so the leftovers it selects are in sight; deselecting leaves it open.
+    @Test func selectingAnAppExpandsIt() async {
+        let model = makeModel(FakeScanner(Fixture.report([])), apps: FakeAppScanner(AppFixture.report()))
+        await model.scan()
+        let sample = AppFixture.sample.id, editor = AppFixture.editor.id
+        model.toggleApp(sample)
+        var expanded = AppsCardView.expanded([editor], after: sample, selection: model.appSelection)
+        #expect(expanded == [editor, sample])
+        model.toggleApp(sample)
+        expanded = AppsCardView.expanded(expanded, after: sample, selection: model.appSelection)
+        #expect(expanded == [editor, sample])
+        // A running application cannot be selected: it stays closed.
+        model.toggleApp(AppFixture.player.id)
+        #expect(AppsCardView.expanded([], after: AppFixture.player.id, selection: model.appSelection).isEmpty)
+    }
+
     @Test func leftoverToggleNeedsSelectedApp() async {
         let model = makeModel(FakeScanner(Fixture.report([])), apps: FakeAppScanner(AppFixture.report()))
         await model.scan()
