@@ -88,15 +88,18 @@ public struct FileScanReport: Equatable, Sendable {
     public var docker: DockerInfo?
     /// Tools that were not found: "lsof", "xcrun"…
     public var missingTools: [String]
+    /// macOS was still asking whether other apps' data may be read: the container caches and Docker were left out.
+    public var appDataPending: Bool
 
     public init(
         items: [FileItem] = [], needsFullDiskAccess: Bool = false, skipped: [URL] = [], docker: DockerInfo? = nil,
-        missingTools: [String] = []
+        missingTools: [String] = [], appDataPending: Bool = false
     ) {
         self.items = items
         self.needsFullDiskAccess = needsFullDiskAccess
         self.skipped = skipped
         self.docker = docker
         self.missingTools = missingTools
+        self.appDataPending = appDataPending
     }
 }

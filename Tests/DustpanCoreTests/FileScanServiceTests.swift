@@ -18,7 +18,10 @@ struct FileScanServiceTests {
         var service: FileScanService
     }
 
-    private func makeService(usage: UsageSnapshot = UsageSnapshot(paths: []), withSimulator: Bool = true) throws -> Setup {
+    private func makeService(
+        usage: UsageSnapshot = UsageSnapshot(paths: []), withSimulator: Bool = true,
+        appData: any AppDataProbing = FakeAppDataProbe()
+    ) throws -> Setup {
         let home = try TempHome()
         let fixture = try GitFixture()
         // Junk: an app cache. Developer: DerivedData, an unavailable simulator, project node_modules.
@@ -59,7 +62,8 @@ struct FileScanServiceTests {
             simulators: SimulatorScanner(
                 client: SimulatorClient(
                     runner: FakeSimctl(listJSON: Data(list.utf8)), xcrun: URL(filePath: "/usr/bin/xcrun")),
-                devicesRoot: devices))
+                devicesRoot: devices),
+            appData: appData)
         return Setup(home: home, fixture: fixture, service: service)
     }
 
@@ -74,6 +78,33 @@ struct FileScanServiceTests {
         #expect(sections == [.junk, .developer, .developer, .developer])
         #expect(report.items.allSatisfy { $0.preselected && $0.selectable })
         #expect(report.docker == nil)
+        #expect(!report.appDataPending)
+    }
+
+    /// While macOS asks about other apps' data, nothing under `~/Library/Containers` is read: no container caches,
+    /// no Docker line; the rest of the scan goes on and the report says why.
+    @Test func pendingAppDataSetsFlagAndSkipsDocker() async throws {
+        let probe = FakeAppDataProbe(pending: ["Containers"])
+        let setup = try makeService(appData: probe)
+        defer { setup.fixture.cleanup() }
+        try setup.home.make("Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw", size: 64 * 1024)
+        try setup.home.make("Library/Containers/x.y.z/Data/Library/Caches/blob", size: 64 * 1024)
+
+        let report = await setup.service.scan(roots: [setup.fixture.root])
+        #expect(report.appDataPending)
+        #expect(report.docker == nil)
+        #expect(!report.items.contains { $0.group == .containerCaches })
+        #expect(report.items.contains { $0.group == .appCaches })
+        #expect(report.skipped.isEmpty && !report.needsFullDiskAccess)
+        // Group Containers is never read by this scan, so it is not asked about.
+        #expect(probe.askedFolders == ["Containers"])
+
+        let readable = try makeService()
+        defer { readable.fixture.cleanup() }
+        try readable.home.make("Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw", size: 64 * 1024)
+        let shown = await readable.service.scan(roots: [readable.fixture.root])
+        #expect(!shown.appDataPending)
+        #expect(shown.docker != nil)
     }
 
     @Test func dockerShownByAllocatedSize() async throws {
@@ -114,7 +145,8 @@ struct FileScanServiceTests {
             homeScanner: HomeScanner(home: setup.home.url, now: { Date() }),
             projects: ProjectArtifactScanner(
                 tools: ToolLocator(searchPaths: []), runner: ProcessRunner(), staleAfterDays: 14, now: { Date() }),
-            simulators: SimulatorScanner(client: SimulatorClient(runner: ProcessRunner(), xcrun: nil)))
+            simulators: SimulatorScanner(client: SimulatorClient(runner: ProcessRunner(), xcrun: nil)),
+            appData: FakeAppDataProbe())
         let report = await noTools.scan(roots: [setup.fixture.root])
         #expect(report.missingTools.sorted() == ["git", "xcrun"])
     }

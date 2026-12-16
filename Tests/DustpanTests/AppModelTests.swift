@@ -1322,6 +1322,26 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
 
     // MARK: Apps
 
+    /// Either scan waiting on macOS's question about other apps' data raises the header line.
+    @Test func appDataPendingIsShown() async {
+        let quiet = makeModel(FakeScanner(Fixture.report([])))
+        await quiet.scan()
+        #expect(!quiet.appDataPending)
+
+        var files = FileFixture.report()
+        files.appDataPending = true
+        let byFiles = makeModel(FakeScanner(Fixture.report([])), files: FakeFileScanner(files))
+        #expect(!byFiles.appDataPending, "nothing is pending before a scan")
+        await byFiles.scan()
+        #expect(byFiles.appDataPending)
+
+        var apps = AppFixture.report()
+        apps.appDataPending = true
+        let byApps = makeModel(FakeScanner(Fixture.report([])), apps: FakeAppScanner(apps))
+        await byApps.scan()
+        #expect(byApps.appDataPending)
+    }
+
     @Test func scanRunsFourSectionsAndPreselectsNoApps() async {
         let scanner = FakeScanner(Fixture.report(Fixture.representative))
         await scanner.holdNextScan()

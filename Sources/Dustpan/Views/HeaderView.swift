@@ -10,28 +10,9 @@ struct HeaderView: View {
 
     var body: some View {
         VStack(spacing: 22) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("dustpan", bundle: .module)
-                    .font(.title2.weight(.semibold))
-                Spacer()
-                Label {
-                    Text("Free: \(formattedBytes(model.freeBytes))", bundle: .module)
-                        .monospacedDigit()
-                        .contentTransition(reduceMotion ? .opacity : .numericText())
-                } icon: {
-                    Image(systemName: "internaldrive").accessibilityHidden(true)
-                }
-                .foregroundStyle(.secondary)
-                SettingsLink {
-                    Label {
-                        Text("Settings", bundle: .module)
-                    } icon: {
-                        Image(systemName: "gearshape")
-                    }
-                    .labelStyle(.iconOnly)
-                }
-                .buttonStyle(.borderless)
-                .padding(.leading, 6)
+            VStack(alignment: .trailing, spacing: 8) {
+                topBar
+                if model.appDataPending { appDataPendingNote }
             }
 
             VStack(spacing: 16) {
@@ -63,6 +44,44 @@ struct HeaderView: View {
                 .disabled(isBusy)
             }
         }
+    }
+
+    private var topBar: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text("dustpan", bundle: .module)
+                .font(.title2.weight(.semibold))
+            Spacer()
+            Label {
+                Text("Free: \(formattedBytes(model.freeBytes))", bundle: .module)
+                    .monospacedDigit()
+                    .contentTransition(reduceMotion ? .opacity : .numericText())
+            } icon: {
+                Image(systemName: "internaldrive").accessibilityHidden(true)
+            }
+            .foregroundStyle(.secondary)
+            SettingsLink {
+                Label {
+                    Text("Settings", bundle: .module)
+                } icon: {
+                    Image(systemName: "gearshape")
+                }
+                .labelStyle(.iconOnly)
+            }
+            .buttonStyle(.borderless)
+            .padding(.leading, 6)
+        }
+    }
+
+    /// Reads inside other apps' folders wait for the user's answer to macOS, so the scan left them out.
+    private var appDataPendingNote: some View {
+        Label {
+            Text("macOS is asking whether dustpan may read other apps' data. Answer the prompt, then scan again.", bundle: .module)
+        } icon: {
+            Image(systemName: "hand.raised").accessibilityHidden(true)
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

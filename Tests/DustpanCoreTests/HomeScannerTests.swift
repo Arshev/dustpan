@@ -250,6 +250,28 @@ struct HomeScannerTests {
         #expect(result.skipped.isEmpty)
     }
 
+    /// While macOS asks about other apps' data, `Containers` is not opened at all: no item, no gap, no access note.
+    @Test func pendingAppDataSkipsContainerCaches() throws {
+        try #require(getuid() != 0)
+        let home = try TempHome()
+        try home.make("Library/Containers/x.y.z/Data/Library/Caches/blob", size: 64 * 1024)
+        try home.make("Library/Caches/org.example.app/a")
+        let scanner = HomeScanner(home: home.url, now: { Self.now })
+        #expect(scanner.scan(usage: UsageSnapshot(paths: [])).items.contains { $0.group == .containerCaches })
+
+        let pending = scanner.scan(usage: UsageSnapshot(paths: []), appDataPending: true)
+        #expect(!pending.items.contains { $0.group == .containerCaches })
+        #expect(pending.items.contains { $0.group == .appCaches }, "the other rules still run")
+        #expect(pending.skipped.isEmpty)
+        #expect(!pending.needsFullDiskAccess)
+
+        // Not even listed: an unreadable Containers would otherwise be a gap.
+        home.makeUnreadable("Library/Containers")
+        let locked = scanner.scan(usage: UsageSnapshot(paths: []), appDataPending: true)
+        #expect(locked.skipped.isEmpty)
+        #expect(!locked.needsFullDiskAccess)
+    }
+
     @Test func unreadableLibraryFolderAsksForAccess() throws {
         try #require(getuid() != 0)
         let home = try TempHome()

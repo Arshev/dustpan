@@ -106,6 +106,10 @@ enum SettingsKey {
         !selection.isEmpty || !selectedDatabases.isEmpty || !selectedFiles.isEmpty || !selectedApps.isEmpty
     }
 
+    /// macOS was still asking whether dustpan may read other apps' data when the files or the apps were scanned:
+    /// what lives there was left out until the user answers and scans again.
+    var appDataPending: Bool { fileReport?.appDataPending == true || appReport?.appDataPending == true }
+
     private var items: [WorktreeItem] { report?.items ?? [] }
     private var databases: [DatabaseItem] { databaseReport?.items ?? [] }
     private var files: [FileItem] { fileReport?.items ?? [] }

@@ -32,14 +32,18 @@ public struct AppScanner: Sendable {
     private let isReadOnlyVolume: @Sendable (URL) -> Bool
     private let running: any RunningAppsListing
     private let lastUsed: any LastUsedReading
+    private let appData: any AppDataProbing
     private let sizer: SizeCalculator
+
+    /// The `~/Library` folders of other apps' data: asked about before they are read (ruling 5).
+    static let appDataFolders = ["Containers", "Group Containers"]
 
     /// `otherAppRoots` (for example `/System/Applications`) are read only for names and identifiers: an application
     /// there is "another application" for the leftovers of the listed ones, never listed itself.
     public init(
         roots: [URL], otherAppRoots: [URL], library: URL, excludedBundleIDs: Set<String>, excludedPaths: Set<URL>,
         isReadOnlyVolume: @escaping @Sendable (URL) -> Bool, running: any RunningAppsListing,
-        lastUsed: any LastUsedReading, sizer: SizeCalculator = SizeCalculator()
+        lastUsed: any LastUsedReading, appData: any AppDataProbing, sizer: SizeCalculator = SizeCalculator()
     ) {
         self.roots = roots
         self.otherAppRoots = otherAppRoots
@@ -49,6 +53,7 @@ public struct AppScanner: Sendable {
         self.isReadOnlyVolume = isReadOnlyVolume
         self.running = running
         self.lastUsed = lastUsed
+        self.appData = appData
         self.sizer = sizer
     }
 
@@ -76,6 +81,9 @@ public struct AppScanner: Sendable {
     }
 
     public func scan(usage: UsageSnapshot) async -> AppScanReport {
+        let libraryRoot = trustedLibrary()
+        // Asked while the packages are read: a pending answer costs the deadline once, alongside that work.
+        async let pendingProbe = pendingAppDataFolders(in: libraryRoot)
         var skipped: [URL] = []
         var found: [Found] = []
 
@@ -94,8 +102,8 @@ public struct AppScanner: Sendable {
             if app.listed { listed.append(app) }
         }
 
-        let libraryRoot = trustedLibrary()
-        let listing = libraryRoot.map(listLibrary)
+        let pendingFolders = await pendingProbe
+        let listing = libraryRoot.map { listLibrary($0, skipping: pendingFolders) }
         let runningApps = await running.running()
         let runningURLs = Set(runningApps.compactMap { $0.bundleURL.flatMap(canonicalURL) })
         let runningIDs = Set(runningApps.compactMap(\.bundleID))
@@ -139,7 +147,8 @@ public struct AppScanner: Sendable {
             if order != .orderedSame { return order == .orderedAscending }
             return $0.id.path(percentEncoded: false) < $1.id.path(percentEncoded: false)
         }
-        return AppScanReport(items: items, skipped: skipped, probeFailed: usage.probeFailed)
+        return AppScanReport(
+            items: items, skipped: skipped, probeFailed: usage.probeFailed, appDataPending: !pendingFolders.isEmpty)
     }
 
     // MARK: - Roots
@@ -197,9 +206,30 @@ public struct AppScanner: Sendable {
         return canonical
     }
 
-    private func listLibrary(_ root: URL) -> LibraryListing {
+    /// The folders of other apps' data macOS is still asking about, by name: both are asked at once.
+    private func pendingAppDataFolders(in library: URL?) async -> Set<String> {
+        guard let library else { return [] }
+        let appData = appData
+        return await withTaskGroup(of: (String, AppDataAccess).self) { group in
+            for folder in Self.appDataFolders {
+                group.addTask {
+                    (folder, await appData.access(library.appending(path: folder, directoryHint: .isDirectory)))
+                }
+            }
+            var pending = Set<String>()
+            for await (folder, access) in group where access == .pending { pending.insert(folder) }
+            return pending
+        }
+    }
+
+    /// `skipping`: folders not read at all, as if empty: no leftover is offered from them.
+    private func listLibrary(_ root: URL, skipping: Set<String>) -> LibraryListing {
         var entries: [String: [String]] = [:]
         for folder in LeftoverMatcher.folders {
+            guard !skipping.contains(folder) else {
+                entries[folder] = []
+                continue
+            }
             let path = root.appending(path: folder, directoryHint: .isDirectory).path(percentEncoded: false)
             entries[folder] = (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []
         }

@@ -30,13 +30,15 @@ public struct HomeScanner: Sendable {
         self.now = now
     }
 
-    public func scan(usage: UsageSnapshot) -> HomeScanResult {
+    /// - Parameter appDataPending: macOS is asking whether other apps' data may be read: `~/Library/Containers` is
+    ///   not opened at all (every read there would wait for the answer), and that is no gap.
+    public func scan(usage: UsageSnapshot, appDataPending: Bool = false) -> HomeScanResult {
         var run = Run(usage: usage, now: now(), exactPaths: exactPaths())
         for rule in rules {
             switch rule.kind {
             case .exact(let relative): scanExact(rule, relative, &run)
             case .children(let relative): scanChildren(rule, relative, &run)
-            case .containerCaches: scanContainers(rule, &run)
+            case .containerCaches: if !appDataPending { scanContainers(rule, &run) }
             case .installers: scanInstallers(rule, &run)
             }
         }

@@ -171,6 +171,25 @@ import Testing
         }
     }
 
+    /// macOS is still asking whether dustpan may read other apps' data: the header says so under the free space.
+    @Test(arguments: Snapshot.Look.allCases)
+    func appDataPendingHeader(_ look: Snapshot.Look) async {
+        var files = FileFixture.report()
+        files.appDataPending = true
+        let model = AppModel(
+            scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(),
+            databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(files), fileCleaner: FakeFileCleaner(),
+            appScanner: FakeAppScanner(), appCleaner: FakeAppCleaner(), appQuitter: FakeAppQuitter(),
+            openURL: { _ in }, freeSpace: { 50_000_000_000 }, environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev"],
+            home: URL(filePath: Fixture.root))
+        await model.scan()
+        await check("app-data-pending-header", look: look, size: CGSize(width: 640, height: 360)) {
+            HeaderView(model: model)
+                .padding(32)
+                .frame(maxHeight: .infinity, alignment: .top)
+        }
+    }
+
     /// Simulators and the logs to empty are listed with their sizes and totals; both are counted above the list.
     @Test(arguments: Snapshot.Look.allCases)
     func confirmationSheetWithSimulators(_ look: Snapshot.Look) async {

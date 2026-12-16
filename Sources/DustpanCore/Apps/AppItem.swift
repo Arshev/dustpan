@@ -92,10 +92,14 @@ public struct AppScanReport: Equatable, Sendable {
     /// Roots and packages that could not be read.
     public var skipped: [URL]
     public var probeFailed: Bool
+    /// macOS was still asking whether other apps' data may be read: leftovers in the folders it was asked about were
+    /// left out.
+    public var appDataPending: Bool
 
-    public init(items: [AppItem] = [], skipped: [URL] = [], probeFailed: Bool = false) {
+    public init(items: [AppItem] = [], skipped: [URL] = [], probeFailed: Bool = false, appDataPending: Bool = false) {
         self.items = items
         self.skipped = skipped
         self.probeFailed = probeFailed
+        self.appDataPending = appDataPending
     }
 }

@@ -1817,6 +1817,16 @@
         }
       }
     },
+    "macOS is asking whether dustpan may read other apps' data. Answer the prompt, then scan again.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS спрашивает, можно ли dustpan читать данные других приложений. Ответьте на запрос и просканируйте снова."
+          }
+        }
+      }
+    },
     "may be shared": {
       "localizations": {
         "ru": {

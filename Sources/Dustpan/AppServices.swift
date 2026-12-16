@@ -189,7 +189,8 @@ struct LiveFileScanner: FileScanning {
                 tools: tools, runner: runner, staleAfterDays: currentPolicy().staleAfterDays, now: now),
             simulators: SimulatorScanner(
                 client: SimulatorClient(runner: runner, xcrun: tools.find("xcrun")),
-                devicesRoot: simulatorDevicesRoot(home: home)))
+                devicesRoot: simulatorDevicesRoot(home: home)),
+            appData: AppDataProbe())
         return await service.scan(roots: roots)
     }
 }
@@ -267,7 +268,7 @@ struct LiveAppScanner: AppScanning {
             roots: roots, otherAppRoots: roots + [URL(filePath: "/System/Applications", directoryHint: .isDirectory)],
             library: home.appending(path: "Library", directoryHint: .isDirectory), excludedBundleIDs: excludedIDs,
             excludedPaths: [Bundle.main.bundleURL], isReadOnlyVolume: isOnReadOnlyVolume,
-            running: WorkspaceRunningApps(), lastUsed: SpotlightLastUsed())
+            running: WorkspaceRunningApps(), lastUsed: SpotlightLastUsed(), appData: AppDataProbe())
         let usage = await inUseProbe(runner: ProcessRunner(), tools: tools).snapshot()
         return await scanner.scan(usage: usage)
     }
