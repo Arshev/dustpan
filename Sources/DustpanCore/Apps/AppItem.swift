@@ -60,6 +60,8 @@ public struct AppItem: Identifiable, Equatable, Sendable {
     public var root: URL
     public var info: AppBundleInfo
     public var bundleSize: Int64
+    /// `bundleSize` may be too high: shown as "up to N".
+    public var bundleSizeIsUpperBound: Bool
     public var leftovers: [AppLeftover]
     public var lastUsed: Date?
     public var badges: Set<AppBadge>
@@ -70,12 +72,14 @@ public struct AppItem: Identifiable, Equatable, Sendable {
 
     public init(
         id: URL, root: URL, info: AppBundleInfo, bundleSize: Int64, leftovers: [AppLeftover] = [],
-        lastUsed: Date? = nil, badges: Set<AppBadge> = [], selectable: Bool = true
+        lastUsed: Date? = nil, badges: Set<AppBadge> = [], selectable: Bool = true,
+        bundleSizeIsUpperBound: Bool = false
     ) {
         self.id = id
         self.root = root
         self.info = info
         self.bundleSize = bundleSize
+        self.bundleSizeIsUpperBound = bundleSizeIsUpperBound
         self.leftovers = leftovers
         self.lastUsed = lastUsed
         self.badges = badges
@@ -88,10 +92,14 @@ public struct AppScanReport: Equatable, Sendable {
     /// Roots and packages that could not be read.
     public var skipped: [URL]
     public var probeFailed: Bool
+    /// macOS was still asking whether other apps' data may be read: leftovers in the folders it was asked about were
+    /// left out.
+    public var appDataPending: Bool
 
-    public init(items: [AppItem] = [], skipped: [URL] = [], probeFailed: Bool = false) {
+    public init(items: [AppItem] = [], skipped: [URL] = [], probeFailed: Bool = false, appDataPending: Bool = false) {
         self.items = items
         self.skipped = skipped
         self.probeFailed = probeFailed
+        self.appDataPending = appDataPending
     }
 }

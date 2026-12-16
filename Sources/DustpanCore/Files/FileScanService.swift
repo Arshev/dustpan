@@ -3,6 +3,8 @@ import Foundation
 /// Scans the Junk and Development sections as one: the home folder, the project artifacts and the simulators, all
 /// judged by ONE usage snapshot, plus a read-only size line for `Docker.raw`.
 public struct FileScanService: Sendable {
+    /// The one folder of other apps' data this scan reads: the container caches and Docker live there.
+    static let containersRelativePath = "Library/Containers"
     static let dockerRelativePath = "Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw"
 
     private let home: URL
@@ -10,25 +12,34 @@ public struct FileScanService: Sendable {
     private let homeScanner: HomeScanner
     private let projects: ProjectArtifactScanner
     private let simulators: SimulatorScanner
+    private let appData: any AppDataProbing
     private let sizer: SizeCalculator
 
     public init(
         home: URL, usage: any UsageSnapshotting, homeScanner: HomeScanner, projects: ProjectArtifactScanner,
-        simulators: SimulatorScanner, sizer: SizeCalculator = SizeCalculator()
+        simulators: SimulatorScanner, appData: any AppDataProbing, sizer: SizeCalculator = SizeCalculator()
     ) {
         self.home = home
         self.usage = usage
         self.homeScanner = homeScanner
         self.projects = projects
         self.simulators = simulators
+        self.appData = appData
         self.sizer = sizer
     }
 
     public func scan(roots: [URL]) async -> FileScanReport {
+        // Asked while the usage snapshot is taken: a pending answer costs the deadline once, not on top of lsof.
+        let containers = (canonicalURL(home) ?? home)
+            .appending(path: Self.containersRelativePath, directoryHint: .isDirectory)
+        async let access = appData.access(containers)
         let snapshot = await usage.snapshot()
+        let appDataPending = await access == .pending
         // The home scan is synchronous and walks the disk: keep it off the cooperative pool's critical path.
         let homeScanner = homeScanner
-        async let homeResult = Task.detached(priority: .userInitiated) { homeScanner.scan(usage: snapshot) }.value
+        async let homeResult = Task.detached(priority: .userInitiated) {
+            homeScanner.scan(usage: snapshot, appDataPending: appDataPending)
+        }.value
         async let projectResult = projects.scan(roots: roots, usage: snapshot)
         async let simulatorResult = simulators.scan(usage: snapshot)
         let (homePart, projectPart, simulatorPart) = await (homeResult, projectResult, simulatorResult)
@@ -45,7 +56,8 @@ public struct FileScanService: Sendable {
 
         return FileScanReport(
             items: Self.ordered(items), needsFullDiskAccess: homePart.needsFullDiskAccess,
-            skipped: homePart.skipped + projectPart.skipped, docker: dockerInfo(), missingTools: missing)
+            skipped: homePart.skipped + projectPart.skipped, docker: appDataPending ? nil : dockerInfo(),
+            missingTools: missing, appDataPending: appDataPending)
     }
 
     /// When the in-use check failed nothing may be selected: every item is busy.

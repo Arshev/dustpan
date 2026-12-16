@@ -31,6 +31,23 @@ struct HomeScannerTests {
         #expect(derived.allowedRoot == home.url.appending(path: "Library/Developer/Xcode"))
     }
 
+    @Test func upperBoundSizeIsCarried() throws {
+        let home = try TempHome()
+        try home.make("Library/Developer/Xcode/DerivedData/App-abc/Build/a.o")
+        let entry = BulkEntry(
+            name: "a.o", type: fsobj_type_t(VREG.rawValue), fileID: 7, linkCount: 1, allocated: 8192,
+            cloneID: nil, cloneRefcount: nil)
+        let sizer = SizeCalculator(
+            volumeSupportsCloning: { _ in true }, readEntries: { _ in (device: 1, entries: [entry]) })
+        let result = HomeScanner(home: home.url, sizer: sizer, now: { Self.now }).scan(usage: UsageSnapshot(paths: []))
+        let derived = try #require(item(result, .xcodeDerivedData, "DerivedData"))
+        #expect(derived.size == 8192)
+        #expect(derived.sizeIsUpperBound)
+        // An exact size stays exact.
+        let exact = try #require(item(scan(home), .xcodeDerivedData, "DerivedData"))
+        #expect(!exact.sizeIsUpperBound)
+    }
+
     @Test func archivesShownNotPreselected() throws {
         let home = try TempHome()
         try home.make("Library/Developer/Xcode/Archives/2026-01-01/App.xcarchive/x")
@@ -231,6 +248,28 @@ struct HomeScannerTests {
         #expect(caches.first?.allowedRoot == home.url.appending(path: "Library/Containers/org.example.sandboxed/Data/Library"))
         #expect(caches.first?.preselected == true)
         #expect(result.skipped.isEmpty)
+    }
+
+    /// While macOS asks about other apps' data, `Containers` is not opened at all: no item, no gap, no access note.
+    @Test func pendingAppDataSkipsContainerCaches() throws {
+        try #require(getuid() != 0)
+        let home = try TempHome()
+        try home.make("Library/Containers/x.y.z/Data/Library/Caches/blob", size: 64 * 1024)
+        try home.make("Library/Caches/org.example.app/a")
+        let scanner = HomeScanner(home: home.url, now: { Self.now })
+        #expect(scanner.scan(usage: UsageSnapshot(paths: [])).items.contains { $0.group == .containerCaches })
+
+        let pending = scanner.scan(usage: UsageSnapshot(paths: []), appDataPending: true)
+        #expect(!pending.items.contains { $0.group == .containerCaches })
+        #expect(pending.items.contains { $0.group == .appCaches }, "the other rules still run")
+        #expect(pending.skipped.isEmpty)
+        #expect(!pending.needsFullDiskAccess)
+
+        // Not even listed: an unreadable Containers would otherwise be a gap.
+        home.makeUnreadable("Library/Containers")
+        let locked = scanner.scan(usage: UsageSnapshot(paths: []), appDataPending: true)
+        #expect(locked.skipped.isEmpty)
+        #expect(!locked.needsFullDiskAccess)
     }
 
     @Test func unreadableLibraryFolderAsksForAccess() throws {

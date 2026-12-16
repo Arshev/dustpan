@@ -62,7 +62,7 @@ struct AppRowView: View {
                 Spacer(minLength: 12)
 
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text(verbatim: formattedBytes(app.bundleSize))
+                    sizeText(app.bundleSize, upperBound: app.bundleSizeIsUpperBound)
                         .monospacedDigit()
                     if !app.leftovers.isEmpty {
                         Text("+ \(app.leftovers.count) leftovers", bundle: .module)
@@ -188,7 +188,7 @@ private struct LeftoverRowView: View {
 
             Spacer(minLength: 12)
 
-            Text(verbatim: formattedBytes(item.size))
+            sizeText(item.size, upperBound: item.sizeIsUpperBound)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
         }

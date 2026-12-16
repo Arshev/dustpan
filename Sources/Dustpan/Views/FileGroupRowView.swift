@@ -111,7 +111,7 @@ private struct FileItemRowView: View {
 
             Spacer(minLength: 12)
 
-            Text(verbatim: formattedBytes(item.size))
+            sizeText(item.size, upperBound: item.sizeIsUpperBound)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
         }

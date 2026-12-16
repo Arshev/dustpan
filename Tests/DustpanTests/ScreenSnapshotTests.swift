@@ -15,7 +15,9 @@ import Testing
             scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(),
             databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(), fileCleaner: FakeFileCleaner(),
             appScanner: FakeAppScanner(), appCleaner: FakeAppCleaner(), appQuitter: FakeAppQuitter(),
-            freeSpace: { 50_000_000_000 }, environment: [:],
+            openURL: { _ in }, freeSpace: { 50_000_000_000 },
+            trashLocator: FakeTrashLocator.nowhere, trashPurger: FakeTrashPurger(), snapshots: FakeSnapshots(),
+            environment: [:],
             home: URL(filePath: Fixture.root))
         await check("empty-start", look: look, size: Self.window) { ContentView(model: model) }
     }
@@ -135,7 +137,9 @@ import Testing
             scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(),
             databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(report), fileCleaner: FakeFileCleaner(),
             appScanner: FakeAppScanner(), appCleaner: FakeAppCleaner(), appQuitter: FakeAppQuitter(),
-            openURL: { _ in }, freeSpace: { 50_000_000_000 }, environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev"],
+            openURL: { _ in }, freeSpace: { 50_000_000_000 },
+            trashLocator: FakeTrashLocator.nowhere, trashPurger: FakeTrashPurger(), snapshots: FakeSnapshots(),
+            environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev"],
             home: URL(filePath: Fixture.root))
         await model.scan()
         await check("results-junk-dev", look: look, size: CGSize(width: 640, height: 770)) {
@@ -145,6 +149,51 @@ import Testing
             }
             .padding(32)
             .frame(maxHeight: .infinity, alignment: .top)
+        }
+    }
+
+    /// A Junk row whose size is only an upper bound reads "up to N", and so does the Clean button.
+    @Test(arguments: Snapshot.Look.allCases)
+    func upperBoundRow(_ look: Snapshot.Look) async {
+        let guessed = FileFixture.item(
+            "\(FileFixture.home)/Library/Caches/org.example.app", group: .appCaches, size: 220_000_000,
+            preselected: true, sizeIsUpperBound: true)
+        let model = AppModel(
+            scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(),
+            databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(FileFixture.report([guessed])),
+            fileCleaner: FakeFileCleaner(), appScanner: FakeAppScanner(), appCleaner: FakeAppCleaner(),
+            appQuitter: FakeAppQuitter(), openURL: { _ in }, freeSpace: { 50_000_000_000 },
+            trashLocator: FakeTrashLocator.nowhere, trashPurger: FakeTrashPurger(), snapshots: FakeSnapshots(),
+            environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev"], home: URL(filePath: Fixture.root))
+        await model.scan()
+        await check("upper-bound-row", look: look, size: CGSize(width: 640, height: 300)) {
+            VStack(spacing: 0) {
+                FileCardView(model: model, section: .junk, expandedGroups: [.appCaches])
+                    .padding(32)
+                CleanBarView(bytes: model.selectedBytes, isUpperBound: model.selectedBytesIsUpperBound, isCleaning: false, action: {})
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
+        }
+    }
+
+    /// macOS is still asking whether dustpan may read other apps' data: the header says so under the free space.
+    @Test(arguments: Snapshot.Look.allCases)
+    func appDataPendingHeader(_ look: Snapshot.Look) async {
+        var files = FileFixture.report()
+        files.appDataPending = true
+        let model = AppModel(
+            scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(),
+            databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(files), fileCleaner: FakeFileCleaner(),
+            appScanner: FakeAppScanner(), appCleaner: FakeAppCleaner(), appQuitter: FakeAppQuitter(),
+            openURL: { _ in }, freeSpace: { 50_000_000_000 },
+            trashLocator: FakeTrashLocator.nowhere, trashPurger: FakeTrashPurger(), snapshots: FakeSnapshots(),
+            environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev"],
+            home: URL(filePath: Fixture.root))
+        await model.scan()
+        await check("app-data-pending-header", look: look, size: CGSize(width: 640, height: 360)) {
+            HeaderView(model: model)
+                .padding(32)
+                .frame(maxHeight: .infinity, alignment: .top)
         }
     }
 
@@ -189,6 +238,75 @@ import Testing
             files: Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) }))
     }
 
+    /// Items in the Trash and the offer to remove dustpan's own: the button, one object not found there and a dump
+    /// that stays. The offer weighs what the cache recorded in the Trash weighs; the installer is the object not
+    /// found. No model: nothing here can reach the real Trash.
+    @Test(arguments: Snapshot.Look.allCases)
+    func resultWithPurgeButton(_ look: Snapshot.Look) async {
+        var summary = Self.trashedSummary()
+        summary.untrackedTrashCount = 1
+        summary.dumpsInTrash = 1
+        let records = Self.records(for: [FileFixture.appCache])
+        await checkResult(
+            "result-purge-button", summary, look: look, height: 300,
+            purgeableBytes: records.reduce(0) { $0 + $1.bytes }, askToPurge: {})
+    }
+
+    /// After the removal: what left the Trash, one object no longer there, one that could not be removed (the
+    /// button stays for another try, and weighs only that one). The records are the cleanup's own trashed items.
+    @Test(arguments: Snapshot.Look.allCases)
+    func resultAfterPurge(_ look: Snapshot.Look) async {
+        let cleaned = [FileFixture.appCache, FileFixture.uvCache, FileFixture.installer]
+        var summary = CleanupSummary(
+            databases: nil, files: FileFixture.cleanedAll(cleaned, freeBefore: 50_000_000_000), worktrees: nil)
+        let records = Self.records(for: cleaned)
+        let purge = TrashPurgeReport(
+            results: [
+                PurgeResult(record: records[0]), PurgeResult(record: records[1], error: .gone),
+                PurgeResult(record: records[2], error: .removeFailed("Operation not permitted")),
+            ], freeBefore: summary.freeAfter, freeAfter: summary.freeAfter + records[0].bytes)
+        summary.purge = purge
+        summary.freeAfter = purge.freeAfter
+        // What stays for another try, as the model keeps it: the records whose removal failed.
+        let retry = purge.results.filter { if case .removeFailed = $0.error { true } else { false } }
+        await checkResult(
+            "result-after-purge", summary, look: look, height: 300,
+            purgeableBytes: retry.reduce(0) { $0 + $1.record.bytes }, askToPurge: {})
+    }
+
+    /// Little came back though much was expected: the snapshot explanation and its command.
+    @Test(arguments: Snapshot.Look.allCases)
+    func resultWithSnapshotLine(_ look: Snapshot.Look) async {
+        var summary = Self.trashedSummary()
+        summary.expectedImmediateBytes = 2_000_000_000
+        summary.snapshotsHoldSpace = true
+        await checkResult("result-snapshot-line", summary, look: look, height: 300)
+    }
+
+    /// The "for good" question before dustpan's own objects leave the Trash.
+    @Test(arguments: Snapshot.Look.allCases)
+    func confirmationSheetPurge(_ look: Snapshot.Look) async {
+        let records = Self.records(for: [FileFixture.appCache, FileFixture.uvCache, FileFixture.installer])
+        await check("confirm-sheet-purge", look: look, size: CGSize(width: 420, height: 300)) {
+            ConfirmPurgeSheet(records: records, confirm: {}, cancel: {})
+        }
+    }
+
+    /// The records a cleanup of these file items leaves: in the fixture's Trash, with the scanned size and title.
+    private static func records(for items: [FileItem]) -> [TrashRecord] {
+        items.enumerated().map { index, item in
+            TrashRecord(
+                path: Fixture.url(".Trash/\(item.id.lastPathComponent)"), device: 1, inode: UInt64(index + 1),
+                bytes: item.size, title: item.title)
+        }
+    }
+
+    private static func trashedSummary() -> CleanupSummary {
+        let cleaned = [FileFixture.appCache, FileFixture.installer]
+        let files = FileFixture.cleanedAll(cleaned, freeBefore: 50_000_000_000)
+        return CleanupSummary(databases: nil, files: files, worktrees: nil)
+    }
+
     /// The Apps card: rows closed, Sample open and selected with a leftover of every kind, a running application
     /// with a long name, both its badges and its Quit button (the name must stay visible), one that asks for a
     /// password, and an unreadable folder. Icons are a symbol, never a real
@@ -200,7 +318,9 @@ import Testing
             databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(), fileCleaner: FakeFileCleaner(),
             appScanner: FakeAppScanner(AppFixture.report(skipped: [Fixture.url("Applications/Broken.app")])),
             appCleaner: FakeAppCleaner(), appQuitter: FakeAppQuitter(), openURL: { _ in },
-            freeSpace: { 50_000_000_000 }, environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev"],
+            freeSpace: { 50_000_000_000 },
+            trashLocator: FakeTrashLocator.nowhere, trashPurger: FakeTrashPurger(), snapshots: FakeSnapshots(),
+            environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev"],
             home: URL(filePath: Fixture.root))
         await model.scan()
         model.toggleApp(AppFixture.sample.id)
@@ -338,7 +458,9 @@ import Testing
             scanner: FakeScanner(report), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(databases),
             databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(), fileCleaner: FakeFileCleaner(),
             appScanner: FakeAppScanner(), appCleaner: FakeAppCleaner(), appQuitter: FakeAppQuitter(),
-            freeSpace: { 50_000_000_000 }, environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev:\(Fixture.root)/Projects"],
+            openURL: { _ in }, freeSpace: { 50_000_000_000 },
+            trashLocator: FakeTrashLocator.nowhere, trashPurger: FakeTrashPurger(), snapshots: FakeSnapshots(),
+            environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev:\(Fixture.root)/Projects"],
             home: URL(filePath: Fixture.root))
         await model.scan()
         return model
@@ -352,12 +474,13 @@ import Testing
 
     private func checkResult(
         _ name: String, _ summary: CleanupSummary, look: Snapshot.Look, height: CGFloat = 230,
-        files: [URL: FileItem] = [:]
+        files: [URL: FileItem] = [:], purgeableBytes: Int64 = 0, askToPurge: (() -> Void)? = nil
     ) async {
         let items = Dictionary(uniqueKeysWithValues: Fixture.representative.map { ($0.id, $0) })
         // The freed amount counts up (14 steps of 55 ms, then a 0.2 s animation): wait for the final figure.
         await check("\(name)", look: look, size: CGSize(width: 640, height: height), settle: .milliseconds(1_000)) {
-            CleanupResultView(summary: summary, items: items, files: files, home: URL(filePath: Fixture.root))
+            CleanupResultView(summary: summary, items: items, files: files, home: URL(filePath: Fixture.root),
+                purgeableBytes: purgeableBytes, askToPurge: askToPurge)
                 .padding(32)
         }
     }

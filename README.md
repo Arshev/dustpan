@@ -51,6 +51,21 @@ digits; `latest` does not count) is dumped with `pg_dump` into the Trash first; 
 Only repositories under your project folders (`~/dev`, `~/Developer`, `~/Projects`, `~/code`, `~/src`) are read; the
 card names the ones it used.
 
+## Honest numbers
+
+dustpan shows what a cleanup will free, and then what it really freed: the free space is measured before and after.
+
+- **Clones.** A cloned APFS file shares its blocks with the original, so removing one of the pair frees little. dustpan
+  tells clones apart by their clone ID and counts a group of clones once when the whole group is inside what it
+  measures; a file whose clone lies outside counts as 0. Where it cannot tell, the figure reads "up to N GB". Partial
+  clones (shared blocks after an edit) are not recognized, so their size can be overstated.
+- **The Trash.** Moving to the Trash frees nothing until it is emptied. After a cleanup, dustpan offers to delete
+  from the Trash **only what it moved there itself** in that session, behind a "for good" question; the rest of your
+  Trash is never read or touched. Database dumps stay in the Trash: they are the way back to a dropped database.
+- **Snapshots.** If little came back though much was expected and local Time Machine snapshots exist, dustpan says the
+  space returns when macOS deletes the snapshot, and shows `tmutil deletelocalsnapshots /` to run yourself. dustpan
+  never deletes snapshots.
+
 **Status:** early design, nothing to install yet.
 
 ## Development

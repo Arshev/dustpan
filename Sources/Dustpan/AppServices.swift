@@ -189,7 +189,8 @@ struct LiveFileScanner: FileScanning {
                 tools: tools, runner: runner, staleAfterDays: currentPolicy().staleAfterDays, now: now),
             simulators: SimulatorScanner(
                 client: SimulatorClient(runner: runner, xcrun: tools.find("xcrun")),
-                devicesRoot: simulatorDevicesRoot(home: home)))
+                devicesRoot: simulatorDevicesRoot(home: home)),
+            appData: AppDataProbe())
         return await service.scan(roots: roots)
     }
 }
@@ -218,6 +219,18 @@ func simulatorDevicesRoot(home: URL) -> URL {
 /// A missing lsof or ps makes the snapshot "everything in use": nothing is preselected or cleaned.
 private func inUseProbe(runner: ProcessRunner, tools: ToolLocator) -> InUseProbe {
     InUseProbe(runner: runner, lsof: tools.find("lsof"), ps: tools.find("ps"))
+}
+
+// MARK: - Time Machine snapshots
+
+/// `tmutil listlocalsnapshots /` when tmutil is found; otherwise a listing that never answers, so no snapshot line.
+func liveSnapshotListing(tools: ToolLocator = ToolLocator()) -> any SnapshotListing {
+    guard let tmutil = tools.find("tmutil") else { return UnavailableSnapshots() }
+    return TmutilSnapshots(runner: ProcessRunner(), tmutil: tmutil)
+}
+
+private struct UnavailableSnapshots: SnapshotListing {
+    func timeMachineSnapshots() async -> [String]? { nil }
 }
 
 /// System Settings, Privacy & Security, Full Disk Access.
@@ -267,7 +280,7 @@ struct LiveAppScanner: AppScanning {
             roots: roots, otherAppRoots: roots + [URL(filePath: "/System/Applications", directoryHint: .isDirectory)],
             library: home.appending(path: "Library", directoryHint: .isDirectory), excludedBundleIDs: excludedIDs,
             excludedPaths: [Bundle.main.bundleURL], isReadOnlyVolume: isOnReadOnlyVolume,
-            running: WorkspaceRunningApps(), lastUsed: SpotlightLastUsed())
+            running: WorkspaceRunningApps(), lastUsed: SpotlightLastUsed(), appData: AppDataProbe())
         let usage = await inUseProbe(runner: ProcessRunner(), tools: tools).snapshot()
         return await scanner.scan(usage: usage)
     }

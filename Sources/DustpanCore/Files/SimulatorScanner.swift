@@ -184,7 +184,7 @@ public struct SimulatorScanner: Sendable {
         var items: [FileItem] = []
         for device in unavailable {
             guard let id = Self.offeredPath(of: device.dataPath, inside: root),
-                let size = try? sizer.allocatedSize(of: id)
+                let measured = try? sizer.measure(id)
             else { continue }
             let busy = usage.isInUse(id)
             var badges: Set<FileBadge> = [.irreversible]
@@ -194,9 +194,9 @@ public struct SimulatorScanner: Sendable {
             if runtimeGone == false { badges.insert(.runtimeNotMounted) }
             items.append(
                 FileItem(
-                    id: id, group: .simulators, title: "\(device.name) · \(device.runtime)", size: size,
+                    id: id, group: .simulators, title: "\(device.name) · \(device.runtime)", size: measured.bytes,
                     action: .simctlDelete(udid: device.udid), allowedRoot: root, badges: badges, selectable: !busy,
-                    preselected: !busy && runtimeGone == true))
+                    preselected: !busy && runtimeGone == true, sizeIsUpperBound: measured.isUpperBound))
         }
         return (items, false)
     }

@@ -2,6 +2,7 @@ import AppKit
 import DustpanCore
 import Foundation
 import Observation
+import SwiftUI
 
 /// `@AppStorage` keys shared by the settings scene and the scan.
 enum SettingsKey {
@@ -62,6 +63,19 @@ enum SettingsKey {
     private let appQuitter: any AppQuitting
     private let openURL: @MainActor (URL) -> Void
     private let freeSpace: @MainActor () -> Int64?
+    private let trashLocator: any TrashLocating
+    private let trashPurger: any TrashPurging
+    private let snapshots: any SnapshotListing
+
+    /// What the cleanup on screen moved to the Trash and could record (ruling 6): only these may be removed from it.
+    /// Kept in memory until the next cleanup, which replaces them, a manual scan, or quit (ruling 8, amended by F1):
+    /// the offer, the sheet and the result line then speak of the same cleanup. A purge drops all but the records
+    /// whose removal failed (ruling T6b).
+    private(set) var trashRecords: [TrashRecord] = []
+    /// The "remove for good" window is open.
+    private(set) var isConfirmingPurge = false
+    /// The bytes the recorded objects took when scanned.
+    var purgeableBytes: Int64 { trashRecords.reduce(0) { $0 + $1.bytes } }
 
     /// The defaults are the real services; tests inject fakes. The default database services read the process
     /// environment (`DUSTPAN_PG_SOCKET_DIRS`), not `environment`, which only sets the roots: a test that leaves them
@@ -78,6 +92,9 @@ enum SettingsKey {
         appQuitter: any AppQuitting = WorkspaceQuitter(),
         openURL: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) },
         freeSpace: @escaping @MainActor () -> Int64? = { try? FreeSpace.available(at: .homeDirectory) },
+        trashLocator: any TrashLocating = SystemTrashLocator(),
+        trashPurger: any TrashPurging = TrashPurger(trash: SystemTrashLocator(), freeSpaceAt: .homeDirectory),
+        snapshots: any SnapshotListing = liveSnapshotListing(),
         environment: [String: String] = ProcessInfo.processInfo.environment,
         home: URL = .homeDirectory
     ) {
@@ -92,6 +109,9 @@ enum SettingsKey {
         self.appQuitter = appQuitter
         self.openURL = openURL
         self.freeSpace = freeSpace
+        self.trashLocator = trashLocator
+        self.trashPurger = trashPurger
+        self.snapshots = snapshots
         self.environment = environment
         self.home = home
         refreshFreeSpace()
@@ -104,6 +124,10 @@ enum SettingsKey {
     var hasSelection: Bool {
         !selection.isEmpty || !selectedDatabases.isEmpty || !selectedFiles.isEmpty || !selectedApps.isEmpty
     }
+
+    /// macOS was still asking whether dustpan may read other apps' data when the files or the apps were scanned:
+    /// what lives there was left out until the user answers and scans again.
+    var appDataPending: Bool { fileReport?.appDataPending == true || appReport?.appDataPending == true }
 
     private var items: [WorktreeItem] { report?.items ?? [] }
     private var databases: [DatabaseItem] { databaseReport?.items ?? [] }
@@ -141,6 +165,14 @@ enum SettingsKey {
             items.filter { selection.contains($0.id) }.map { ($0.id, $0.size) }
                 + selectedFiles.map { ($0.id, $0.size) } + selectedAppPaths)
             + Self.total(selectedDatabases)
+    }
+
+    /// True when any selected worktree, file, package or leftover has a size that is only an upper bound: the
+    /// Clean button then says "up to". Group and card totals are not marked (ruling 2).
+    var selectedBytesIsUpperBound: Bool {
+        items.contains { selection.contains($0.id) && $0.sizeIsUpperBound }
+            || selectedFiles.contains(where: \.sizeIsUpperBound)
+            || selectedApps.contains { $0.bundleSizeIsUpperBound || selectedLeftovers(of: $0).contains { $0.item.sizeIsUpperBound } }
     }
 
     /// The selected packages with their chosen leftovers: what the Apps card shows. Ruling 14: applications count
@@ -233,8 +265,9 @@ enum SettingsKey {
 
     /// A manual scan: clears the last cleanup result and preselects anew.
     func scan() async {
-        guard phase != .scanning, phase != .cleaning, !isConfirming else { return }
+        guard phase != .scanning, phase != .cleaning, !isConfirming, !isConfirmingPurge else { return }
         cleanupSummary = nil
+        trashRecords = []
         await runScan(keepSelection: false)
     }
 
@@ -293,7 +326,7 @@ enum SettingsKey {
     /// place) or when a selected worktree has unsaved work or is unknown to git. Files bound for the Trash alone
     /// clean at once: the Trash is reversible.
     func clean() async {
-        guard phase == .results, !isConfirming else { return }
+        guard phase == .results, !isConfirming, !isConfirmingPurge else { return }
         let chosen = items.filter { selection.contains($0.id) }
         let databases = selectedDatabases
         let files = selectedFiles
@@ -375,9 +408,28 @@ enum SettingsKey {
                 freeBytes: appResult?.freeAfter ?? fileResult?.freeAfter ?? databaseResult?.freeAfter ?? freeBytes)
         cleanedItems = Dictionary(chosen.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         cleanedFiles = Dictionary(files.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        cleanupSummary = CleanupSummary(
+        // Recorded now, before the rescan: what went to the Trash is still exactly where the Trash put it.
+        let ledger = CleanupTrashLedger(
+            trash: trashLocator, databases: databases, databaseResult: databaseResult, files: files,
+            fileResult: fileResult, apps: apps, leftovers: leftovers, appResult: appResult, worktrees: chosen,
+            worktreeResult: worktreeResult)
+        // The summary below replaces the last one: so do the records, or the offer would name objects it does not show.
+        trashRecords = ledger.records
+        var summary = CleanupSummary(
             databases: databaseResult, files: fileResult, apps: appResult, worktrees: worktreeResult)
+        summary.untrackedTrashCount = ledger.untracked
+        summary.expectedImmediateBytes = ledger.expectedImmediateBytes
+        summary.snapshotsHoldSpace = await snapshotsHoldSpace(in: summary)
+        cleanupSummary = summary
         await runScan(keepSelection: true)
+    }
+
+    /// Ruling 9. The snapshots are read only when at least 1 MiB was expected back at once.
+    private func snapshotsHoldSpace(in summary: CleanupSummary) async -> Bool {
+        guard summary.expectedImmediateBytes >= 1_048_576 else { return false }
+        return snapshotsMayHoldSpace(
+            freed: summary.freedBytes, expected: summary.expectedImmediateBytes,
+            snapshots: await snapshots.timeMachineSnapshots())
     }
 
     /// An item the rules give no action (in use, locked) cannot be selected.
@@ -467,6 +519,60 @@ enum SettingsKey {
         phase = .results
     }
 
+    // MARK: Removing dustpan's own objects from the Trash
+
+    /// Opens the "remove for good" window, when there is something of dustpan's own to remove.
+    func askToPurgeTrash() {
+        guard phase == .results, !isConfirming, !trashRecords.isEmpty else { return }
+        isConfirmingPurge = true
+    }
+
+    /// Nothing is removed.
+    func cancelPurge() { isConfirmingPurge = false }
+
+    /// The user agreed in the "remove for good" window: removes the recorded objects from the Trash, each checked
+    /// again by the purger (ruling 7). Nothing happens unless the window is open (`askToPurgeTrash()`); it closes
+    /// here, at once, as `confirmClean()` closes its sheet. The report joins the cleanup summary (ruling 10).
+    ///
+    /// Afterwards only records whose removal failed (`.removeFailed`) stay: another try may succeed. Records that
+    /// are gone, changed or no longer in the Trash are dropped (ruling T6b): no try could remove them, and they are
+    /// no longer dustpan's own.
+    func purgeTrash() async {
+        guard isConfirmingPurge else { return }
+        isConfirmingPurge = false
+        guard phase == .results, !isConfirming, !trashRecords.isEmpty else { return }
+        phase = .cleaning
+        let records = trashRecords
+        let report = await trashPurger.purge(records)
+        let retry = report.results.filter { if case .removeFailed = $0.error { true } else { false } }.map(\.record)
+        trashRecords = trashRecords.filter { retry.contains($0) }
+        if var summary = cleanupSummary {
+            summary.purge = Self.joined(summary.purge, report)
+            // A purge that could not measure says 0 and 0: the cleanup's own readings stay.
+            if report.freeBefore != 0 || report.freeAfter != 0 {
+                if summary.freeBefore == 0 && summary.freeAfter == 0 { summary.freeBefore = report.freeBefore }
+                summary.freeAfter = report.freeAfter
+            }
+            summary.expectedImmediateBytes += report.purgedBytes
+            summary.snapshotsHoldSpace = await snapshotsHoldSpace(in: summary)
+            cleanupSummary = summary
+        }
+        refreshFreeSpace()
+        phase = .results
+    }
+
+    /// A second purge retries what failed the first time: its results replace those records' earlier ones. A
+    /// reading of 0 and 0 means "not measured": the other purge's reading is used.
+    private static func joined(_ earlier: TrashPurgeReport?, _ report: TrashPurgeReport) -> TrashPurgeReport {
+        guard let earlier else { return report }
+        func measured(_ report: TrashPurgeReport) -> Bool { report.freeBefore != 0 || report.freeAfter != 0 }
+        let retried = report.results.map(\.record)
+        return TrashPurgeReport(
+            results: earlier.results.filter { !retried.contains($0.record) } + report.results,
+            freeBefore: measured(earlier) ? earlier.freeBefore : report.freeBefore,
+            freeAfter: measured(report) ? report.freeAfter : earlier.freeAfter)
+    }
+
     /// System Settings at Full Disk Access: without it some caches cannot be read.
     func openFullDiskAccessSettings() { openURL(fullDiskAccessSettingsURL) }
 
@@ -487,6 +593,20 @@ struct CleanupSummary: Equatable {
     /// Worktrees, file items, applications with their leftovers, and dumps: they take space until the Trash is
     /// emptied.
     var trashedBytes: Int64
+    /// What of `trashedBytes` is still in the Trash: what a purge removed is not.
+    var stillInTrashBytes: Int64 { max(0, trashedBytes - (purge?.purgedBytes ?? 0)) }
+    /// The removal of dustpan's own objects from the Trash after this cleanup, once the user asked for it.
+    var purge: TrashPurgeReport? = nil
+    /// What should have come back at once (ruling 9): emptied logs, deleted simulators, dropped databases, and what
+    /// was removed from the Trash. The Trash itself is not in it.
+    var expectedImmediateBytes: Int64 = 0
+    /// Little came back though much was expected, and local Time Machine snapshots exist that may hold the blocks.
+    var snapshotsHoldSpace = false
+    /// Objects that went to the Trash without a known place there, or whose place could not be recorded: they are
+    /// not offered for removal from the Trash.
+    var untrackedTrashCount = 0
+    /// Database dumps in the Trash: never offered for removal, they are the only way back to a dropped database.
+    var dumpsInTrash = 0
 }
 
 extension CleanupSummary {
@@ -511,7 +631,8 @@ extension CleanupSummary {
             databases: databases, files: files, apps: apps, worktrees: worktrees, freeBefore: before,
             freeAfter: readings.last?.after ?? before,
             trashedBytes: (worktrees?.trashedBytes ?? 0) + (files?.trashedBytes ?? 0) + (apps?.trashedBytes ?? 0)
-                + (databases?.dumpsTrashedBytes ?? 0))
+                + (databases?.dumpsTrashedBytes ?? 0),
+            dumpsInTrash: databases?.results.count { $0.outcome?.wasDumped == true } ?? 0)
     }
 }
 
@@ -522,4 +643,11 @@ func formattedBytes(_ bytes: Int64) -> String {
     formatter.allowsNonnumericFormatting = false
     formatter.allowedUnits = [.useKB, .useMB, .useGB, .useTB, .usePB]
     return formatter.string(fromByteCount: bytes)
+}
+
+/// The size of a row or of the Clean button: "up to N" when it is only an upper bound. A `Text`, so "up to" follows
+/// the view's locale environment.
+func sizeText(_ bytes: Int64, upperBound: Bool) -> Text {
+    upperBound
+        ? Text("up to \(formattedBytes(bytes))", bundle: .module) : Text(verbatim: formattedBytes(bytes))
 }

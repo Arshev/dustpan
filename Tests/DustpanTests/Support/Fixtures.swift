@@ -182,13 +182,14 @@ enum FileFixture {
 
     static func item(
         _ path: String, group: FileGroup, title: String? = nil, size: Int64, action: FileAction = .trash,
-        badges: Set<FileBadge> = [], selectable: Bool = true, preselected: Bool = false, root: String? = nil
+        badges: Set<FileBadge> = [], selectable: Bool = true, preselected: Bool = false, root: String? = nil,
+        sizeIsUpperBound: Bool = false
     ) -> FileItem {
         let id = URL(filePath: path, directoryHint: .notDirectory)
         return FileItem(
             id: id, group: group, title: title ?? id.lastPathComponent, size: size, action: action,
             allowedRoot: URL(filePath: root ?? id.deletingLastPathComponent().path(percentEncoded: false)),
-            badges: badges, selectable: selectable, preselected: preselected)
+            badges: badges, selectable: selectable, preselected: preselected, sizeIsUpperBound: sizeIsUpperBound)
     }
 
     // MARK: Junk

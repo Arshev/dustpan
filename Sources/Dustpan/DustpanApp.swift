@@ -27,7 +27,8 @@ struct ContentView: View {
                 HeaderView(model: model)
                 if let summary = model.cleanupSummary {
                     CleanupResultView(
-                        summary: summary, items: model.cleanedItems, files: model.cleanedFiles, home: model.home)
+                        summary: summary, items: model.cleanedItems, files: model.cleanedFiles, home: model.home,
+                        purgeableBytes: model.purgeableBytes, askToPurge: { model.askToPurgeTrash() })
                         .transition(.opacity)
                 }
                 FileCardView(model: model, section: .junk)
@@ -47,7 +48,8 @@ struct ContentView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             CleanBarView(
-                bytes: model.selectedBytes, isCleaning: model.phase == .cleaning,
+                bytes: model.selectedBytes, isUpperBound: model.selectedBytesIsUpperBound,
+                isCleaning: model.phase == .cleaning,
                 action: model.phase == .results && model.hasSelection
                     ? { Task { await model.clean() } } : nil)
         }
@@ -60,6 +62,16 @@ struct ContentView: View {
                 items: model.pendingConfirmation, databases: model.pendingDatabases, files: model.pendingFiles,
                 confirm: { Task { await model.confirmClean() } },
                 cancel: { model.cancelClean() })
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { model.isConfirmingPurge },
+                set: { if !$0 { model.cancelPurge() } })
+        ) {
+            ConfirmPurgeSheet(
+                records: model.trashRecords,
+                confirm: { Task { await model.purgeTrash() } },
+                cancel: { model.cancelPurge() })
         }
         .frame(minWidth: 520, minHeight: 560)
     }

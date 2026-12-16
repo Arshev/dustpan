@@ -30,13 +30,15 @@ public struct HomeScanner: Sendable {
         self.now = now
     }
 
-    public func scan(usage: UsageSnapshot) -> HomeScanResult {
+    /// - Parameter appDataPending: macOS is asking whether other apps' data may be read: `~/Library/Containers` is
+    ///   not opened at all (every read there would wait for the answer), and that is no gap.
+    public func scan(usage: UsageSnapshot, appDataPending: Bool = false) -> HomeScanResult {
         var run = Run(usage: usage, now: now(), exactPaths: exactPaths())
         for rule in rules {
             switch rule.kind {
             case .exact(let relative): scanExact(rule, relative, &run)
             case .children(let relative): scanChildren(rule, relative, &run)
-            case .containerCaches: scanContainers(rule, &run)
+            case .containerCaches: if !appDataPending { scanContainers(rule, &run) }
             case .installers: scanInstallers(rule, &run)
             }
         }
@@ -142,11 +144,12 @@ public struct HomeScanner: Sendable {
         if claimed, run.exactPaths.contains(where: { idPath == $0 || idPath.hasPrefix($0 + "/") }) { return }
         guard !run.seen.contains(id) else { return }
 
-        let size: Int64
-        do { size = try sizer.allocatedSize(of: id) } catch {
+        let measured: TreeSize
+        do { measured = try sizer.measure(id) } catch {
             if !isMissing(error) { noteDenied(path, &run) }
             return
         }
+        let size = measured.bytes
         guard size > 0 else { return }
         run.seen.insert(id)
 
@@ -176,7 +179,8 @@ public struct HomeScanner: Sendable {
         run.items.append(
             FileItem(
                 id: id, group: rule.group, title: name, size: size, action: .trash, allowedRoot: folder,
-                badges: badges, selectable: !busy, preselected: preselect && !busy))
+                badges: badges, selectable: !busy, preselected: preselect && !busy,
+                sizeIsUpperBound: measured.isUpperBound))
     }
 
     // MARK: - Ages

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct CleanBarView: View {
     let bytes: Int64
+    var isUpperBound = false
     let isCleaning: Bool
     /// nil when cleaning is not possible now (nothing selected, or not on the results): the button stays inactive.
     let action: (() -> Void)?
@@ -15,7 +16,11 @@ struct CleanBarView: View {
                 if isCleaning {
                     Text("Cleaning…", bundle: .module)
                 } else {
-                    Text("Clean \(formattedBytes(bytes))", bundle: .module)
+                    if isUpperBound {
+                        Text("Clean up to \(formattedBytes(bytes))", bundle: .module)
+                    } else {
+                        Text("Clean \(formattedBytes(bytes))", bundle: .module)
+                    }
                 }
             }
             .monospacedDigit()

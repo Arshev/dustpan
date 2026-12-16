@@ -49,10 +49,13 @@ public struct FileItem: Identifiable, Equatable, Sendable {
     public var badges: Set<FileBadge>
     public var selectable: Bool
     public var preselected: Bool
+    /// The size may be too high (APFS clones that could not be told apart): shown as "up to N".
+    public var sizeIsUpperBound: Bool
 
     public init(
         id: URL, group: FileGroup, title: String, size: Int64, action: FileAction, allowedRoot: URL,
-        badges: Set<FileBadge> = [], selectable: Bool = true, preselected: Bool = false
+        badges: Set<FileBadge> = [], selectable: Bool = true, preselected: Bool = false,
+        sizeIsUpperBound: Bool = false
     ) {
         self.id = id
         self.group = group
@@ -63,6 +66,7 @@ public struct FileItem: Identifiable, Equatable, Sendable {
         self.badges = badges
         self.selectable = selectable
         self.preselected = preselected
+        self.sizeIsUpperBound = sizeIsUpperBound
     }
 }
 
@@ -84,15 +88,18 @@ public struct FileScanReport: Equatable, Sendable {
     public var docker: DockerInfo?
     /// Tools that were not found: "lsof", "xcrun"…
     public var missingTools: [String]
+    /// macOS was still asking whether other apps' data may be read: the container caches and Docker were left out.
+    public var appDataPending: Bool
 
     public init(
         items: [FileItem] = [], needsFullDiskAccess: Bool = false, skipped: [URL] = [], docker: DockerInfo? = nil,
-        missingTools: [String] = []
+        missingTools: [String] = [], appDataPending: Bool = false
     ) {
         self.items = items
         self.needsFullDiskAccess = needsFullDiskAccess
         self.skipped = skipped
         self.docker = docker
         self.missingTools = missingTools
+        self.appDataPending = appDataPending
     }
 }
