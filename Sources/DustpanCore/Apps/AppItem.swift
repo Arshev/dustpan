@@ -38,8 +38,11 @@ public struct AppLeftover: Identifiable, Equatable, Sendable {
     /// `preselected` below.
     public var item: FileItem
     public var badges: Set<LeftoverBadge>
-    /// Chosen together with the application. Authoritative; `item.preselected` mirrors it.
-    public var preselected: Bool
+    /// Chosen together with the application. Forwards to `item.preselected`, so the two cannot drift.
+    public var preselected: Bool {
+        get { item.preselected }
+        set { item.preselected = newValue }
+    }
     public var id: URL { item.id }
 
     public init(item: FileItem, badges: Set<LeftoverBadge> = [], preselected: Bool = false) {
@@ -47,7 +50,6 @@ public struct AppLeftover: Identifiable, Equatable, Sendable {
         item.preselected = preselected
         self.item = item
         self.badges = badges
-        self.preselected = preselected
     }
 }
 
@@ -63,8 +65,8 @@ public struct AppItem: Identifiable, Equatable, Sendable {
     public var badges: Set<AppBadge>
     /// False when it is running, in use, or the in-use snapshot failed.
     public var selectable: Bool
-    /// The package plus the leftovers chosen with it.
-    public var totalSize: Int64
+    /// The package plus the leftovers chosen with it (a leftover that is not preselected is not counted).
+    public var totalSize: Int64 { bundleSize + leftovers.filter(\.preselected).reduce(0) { $0 + $1.item.size } }
 
     public init(
         id: URL, root: URL, info: AppBundleInfo, bundleSize: Int64, leftovers: [AppLeftover] = [],
@@ -78,7 +80,6 @@ public struct AppItem: Identifiable, Equatable, Sendable {
         self.lastUsed = lastUsed
         self.badges = badges
         self.selectable = selectable
-        self.totalSize = bundleSize + leftovers.filter(\.preselected).reduce(0) { $0 + $1.item.size }
     }
 }
 
