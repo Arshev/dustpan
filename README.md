@@ -35,10 +35,10 @@ app is always your decision. Everything goes to the Trash, so it can be put back
   on the read-only system volume (`/System/Applications`, so `Safari` too), and leftovers outside `~/Library`
   (`~/.config`, `~/.vscode` and the like). Folders that other apps may share (group containers, login agents) or that
   another installed app may own are shown but not preselected.
-- **Running apps** cannot be selected; the row has a Close button that asks the app politely to quit (never a force
+- **Running apps** cannot be selected; the row has a Quit button that asks the app politely to quit (never a force
   quit) and rescans.
-- If the app's folder is not writable by you, the row says it will ask for a password and Finder asks for it. If you
-  cancel, the app and its leftovers stay as they were.
+- If the app or its folder is not writable by you, the row says it will ask for a password and Finder asks for it. If
+  you cancel, the app and its leftovers stay as they were.
 - Apps are not counted in "found" or "can free up", only in "Clean N" for what you selected.
 
 **Full Disk Access.** dustpan asks for it (a note with a button that opens the setting) when it cannot read a folder under `~/Library`:
