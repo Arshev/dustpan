@@ -220,6 +220,19 @@ struct AppScannerTests {
         #expect(report.items.first?.leftovers.first?.preselected == false)
     }
 
+    @Test func unreadableOtherAppStillClaimsItsName() async throws {
+        let env = try Env()
+        try AppFixture.makeApp(in: env.apps, fileName: "Sample", bundleID: id, name: "Writer", version: nil)
+        try FileManager.default.createDirectory(
+            at: env.apps.appending(path: "Writer.app", directoryHint: .isDirectory), withIntermediateDirectories: true)
+        try env.leftover("Caches/Writer/data")
+        let report = await env.scanner().scan(usage: env.quiet())
+        let item = try #require(report.items.first { $0.info.fileName == "Sample" })
+        let leftover = try #require(item.leftovers.first { $0.item.title == "Caches/Writer" })
+        #expect(leftover.preselected == false)
+        #expect(leftover.badges == [.mayBelongToAnotherApp])
+    }
+
     @Test func symlinkedLibraryGivesNoLeftovers() async throws {
         let env = try Env()
         try AppFixture.makeApp(in: env.apps, fileName: "Sample", bundleID: id, name: "Sample", version: nil)

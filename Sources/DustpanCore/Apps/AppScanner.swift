@@ -105,6 +105,8 @@ public struct AppScanner: Sendable {
             // "Other" is decided by path, never by identifier: a second copy of one application claims its names.
             var names = Set<String>(), ids = Set<String>()
             for other in found where other.id != app.id {
+                // The folder name is known from the path even when the Info.plist cannot be read.
+                names.insert(String(other.lexical.lastPathComponent.dropLast(".app".count)))
                 guard let otherInfo = other.info else { continue }
                 names.insert(otherInfo.fileName)
                 if let bundleName = otherInfo.bundleName { names.insert(bundleName) }
