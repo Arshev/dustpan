@@ -158,11 +158,15 @@ struct SizeCalculatorTests {
         #expect(info.st_flags & UInt32(UF_COMPRESSED) != 0, "ditto did not compress the fixture")
 
         let measured = try SizeCalculator().measure(root)
-        #expect(measured.bytes == (try FoundationSizeOracle.allocatedSize(of: root)))
+        let oracle = try FoundationSizeOracle.allocatedSize(of: root)
+        #expect(measured.bytes == oracle, "tree: bulk \(measured.bytes) vs oracle \(oracle)")
         #expect(measured.isUpperBound == false)
         #expect(try SizeCalculator().allocatedSize(of: root) == measured.bytes)
         for file in [linked, sparse, forked, compressed] {
-            #expect(try SizeCalculator().measure(file).bytes == (try FoundationSizeOracle.allocatedSize(of: file)))
+            let bulk = try SizeCalculator().measure(file).bytes
+            let expected = try FoundationSizeOracle.allocatedSize(of: file)
+            let entry = try BulkDirectoryReader.readItem(atPath: file.path(percentEncoded: false))
+            #expect(bulk == expected, "\(file.lastPathComponent): bulk \(bulk) vs oracle \(expected); \(entry)")
         }
     }
 
