@@ -19,18 +19,18 @@ struct BulkEntry: Equatable, Sendable {
 enum BulkDirectoryReader {
     private static let bufferSize = 256 * 1024
 
-    // Values from <sys/attr.h>; the imported constants have mixed integer types.
-    private static let cmnName: attrgroup_t = 0x0000_0001
-    private static let cmnObjType: attrgroup_t = 0x0000_0008
-    private static let cmnFileID: attrgroup_t = 0x0200_0000
-    private static let cmnReturnedAttrs: attrgroup_t = 0x8000_0000
-    private static let fileLinkCount: attrgroup_t = 0x0000_0001
-    private static let fileAllocSize: attrgroup_t = 0x0000_0004
-    private static let cmnExtCloneID: attrgroup_t = 0x0000_0100
-    private static let cmnExtCloneRefcount: attrgroup_t = 0x0000_1000
-    /// `FSOPT_ATTR_CMN_EXTENDED | FSOPT_PACK_INVAL_ATTRS`.
-    private static let options: UInt32 = 0x20 | 0x08
-    private static let noFollow: UInt32 = 0x01
+    // The constants from <sys/attr.h> import with mixed integer types.
+    static let cmnName = attrgroup_t(truncatingIfNeeded: ATTR_CMN_NAME)
+    static let cmnObjType = attrgroup_t(truncatingIfNeeded: ATTR_CMN_OBJTYPE)
+    static let cmnFileID = attrgroup_t(truncatingIfNeeded: ATTR_CMN_FILEID)
+    static let cmnReturnedAttrs = attrgroup_t(truncatingIfNeeded: ATTR_CMN_RETURNED_ATTRS)
+    static let fileLinkCount = attrgroup_t(truncatingIfNeeded: ATTR_FILE_LINKCOUNT)
+    static let fileAllocSize = attrgroup_t(truncatingIfNeeded: ATTR_FILE_ALLOCSIZE)
+    static let cmnExtCloneID = attrgroup_t(truncatingIfNeeded: ATTR_CMNEXT_CLONEID)
+    static let cmnExtCloneRefcount = attrgroup_t(truncatingIfNeeded: ATTR_CMNEXT_CLONE_REFCNT)
+    /// Without `FSOPT_PACK_INVAL_ATTRS`: only returned attributes are packed, so `returned_attrs` is the exact layout.
+    private static let options = UInt32(truncatingIfNeeded: FSOPT_ATTR_CMN_EXTENDED)
+    private static let noFollow = UInt32(truncatingIfNeeded: FSOPT_NOFOLLOW)
 
     private static func request() -> attrlist {
         var list = attrlist()
@@ -70,10 +70,8 @@ enum BulkDirectoryReader {
             for _ in 0..<count {
                 guard offset + 4 <= bufferSize else { throw POSIXError(.EBADMSG) }
                 let length = Int(buffer.loadUnaligned(fromByteOffset: offset, as: UInt32.self))
-                guard length > 0, offset + length <= bufferSize,
-                    let entry = parse(UnsafeRawBufferPointer(start: buffer + offset, count: length))
-                else { throw POSIXError(.EBADMSG) }
-                entries.append(entry)
+                guard length > 0, offset + length <= bufferSize else { throw POSIXError(.EBADMSG) }
+                entries.append(try parse(UnsafeRawBufferPointer(start: buffer + offset, count: length)))
                 offset += length
             }
         }
@@ -88,60 +86,41 @@ enum BulkDirectoryReader {
             if errno != EINTR { throw posixError() }
         }
         let length = min(Int(buffer.loadUnaligned(as: UInt32.self)), 4096)
-        guard let entry = parse(UnsafeRawBufferPointer(start: buffer, count: length)) else {
-            throw POSIXError(.EBADMSG)
-        }
-        return entry
+        return try parse(UnsafeRawBufferPointer(start: buffer, count: length))
     }
 
     /// Decodes one record: u_int32 length, the returned `attribute_set_t`, then each returned attribute in bit order
     /// within its group (common, file, then extended common). Only returned attributes are packed: a directory gets
-    /// no file attributes at all. Nil when the record is shorter than its attributes.
-    static func parse(_ record: UnsafeRawBufferPointer) -> BulkEntry? {
+    /// no file attributes at all. Throws `EBADMSG` when the record is shorter than its attributes or its name.
+    static func parse(_ record: UnsafeRawBufferPointer) throws -> BulkEntry {
         var cursor = MemoryLayout<UInt32>.size
-        func take<T>(_: T.Type) -> T? {
-            guard cursor + MemoryLayout<T>.size <= record.count else { return nil }
+        func take<T>(_: T.Type) throws -> T {
+            guard cursor + MemoryLayout<T>.size <= record.count else { throw POSIXError(.EBADMSG) }
             defer { cursor += MemoryLayout<T>.size }
             return record.loadUnaligned(fromByteOffset: cursor, as: T.self)
         }
-        guard let returned = take(attribute_set_t.self) else { return nil }
+        let returned = try take(attribute_set_t.self)
         var entry = BulkEntry(
             name: "", type: fsobj_type_t(VNON.rawValue), fileID: 0, linkCount: 1, allocated: 0, cloneID: nil,
             cloneRefcount: nil)
 
         if returned.commonattr & cmnName != 0 {
             let start = cursor
-            guard let reference = take(attrreference_t.self) else { return nil }
+            let reference = try take(attrreference_t.self)
             let nameStart = start + Int(reference.attr_dataoffset)
             let nameLength = Int(reference.attr_length)
-            guard nameLength > 0, nameStart >= 0, nameStart + nameLength <= record.count else { return nil }
+            guard nameLength > 0, nameStart >= 0, nameStart + nameLength <= record.count else {
+                throw POSIXError(.EBADMSG)
+            }
             // The length counts the terminating NUL.
             entry.name = String(decoding: record[nameStart..<(nameStart + nameLength - 1)], as: UTF8.self)
         }
-        if returned.commonattr & cmnObjType != 0 {
-            guard let type = take(fsobj_type_t.self) else { return nil }
-            entry.type = type
-        }
-        if returned.commonattr & cmnFileID != 0 {
-            guard let id = take(UInt64.self) else { return nil }
-            entry.fileID = id
-        }
-        if returned.fileattr & fileLinkCount != 0 {
-            guard let links = take(UInt32.self) else { return nil }
-            entry.linkCount = links
-        }
-        if returned.fileattr & fileAllocSize != 0 {
-            guard let allocated = take(Int64.self) else { return nil }
-            entry.allocated = allocated
-        }
-        if returned.forkattr & cmnExtCloneID != 0 {
-            guard let id = take(UInt64.self) else { return nil }
-            entry.cloneID = id
-        }
-        if returned.forkattr & cmnExtCloneRefcount != 0 {
-            guard let refcount = take(UInt32.self) else { return nil }
-            entry.cloneRefcount = refcount
-        }
+        if returned.commonattr & cmnObjType != 0 { entry.type = try take(fsobj_type_t.self) }
+        if returned.commonattr & cmnFileID != 0 { entry.fileID = try take(UInt64.self) }
+        if returned.fileattr & fileLinkCount != 0 { entry.linkCount = try take(UInt32.self) }
+        if returned.fileattr & fileAllocSize != 0 { entry.allocated = try take(Int64.self) }
+        if returned.forkattr & cmnExtCloneID != 0 { entry.cloneID = try take(UInt64.self) }
+        if returned.forkattr & cmnExtCloneRefcount != 0 { entry.cloneRefcount = try take(UInt32.self) }
         return entry
     }
 

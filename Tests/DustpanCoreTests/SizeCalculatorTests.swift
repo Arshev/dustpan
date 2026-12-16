@@ -106,7 +106,7 @@ struct SizeCalculatorTests {
     /// A full APFS clone of `source`, made the way `cp -c` does.
     private func clone(_ source: URL, to target: URL) throws {
         let result = clonefile(source.path(percentEncoded: false), target.path(percentEncoded: false), 0)
-        #expect(result == 0, "clonefile failed: errno \(errno)")
+        try #require(result == 0, "clonefile failed: errno \(errno)")
     }
 
     @Test func matchesOracleWithoutClones() throws {
