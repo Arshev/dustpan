@@ -226,7 +226,10 @@ public struct AppScanner: Sendable {
         var badges = Set<AppBadge>()
         if isRunning { badges.insert(.running) }
         if isBusy { badges.insert(.inUse) }
-        if access(job.root.path(percentEncoded: false), W_OK) != 0 { badges.insert(.needsAdmin) }
+        // Moving the package needs write access to its folder and to the package itself (its own name entry).
+        if access(job.root.path(percentEncoded: false), W_OK) != 0 || access(job.id.path(percentEncoded: false), W_OK) != 0 {
+            badges.insert(.needsAdmin)
+        }
         return AppItem(
             id: job.id, root: job.root, info: job.info, bundleSize: size, leftovers: leftovers(for: job, context),
             lastUsed: lastUsed.lastUsed(job.id), badges: badges,

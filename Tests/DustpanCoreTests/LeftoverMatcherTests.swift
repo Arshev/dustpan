@@ -43,6 +43,35 @@ struct LeftoverMatcherTests {
         #expect(result[0].preselected)
     }
 
+    /// An embedded identifier outside the app's namespace (a vendor's shared helper) may be another app's: shown,
+    /// not chosen. Without a bundle identifier no embedded match is chosen. The namespace check is folded.
+    @Test func embeddedIdOutsideAppNamespaceIsNotPreselected() {
+        let l = listing(["Containers": ["com.vendor.helper", "COM.Example.Sample.Widget"], "Caches": [id + "helper"]])
+        let info = app(embedded: ["com.vendor.helper", "com.example.sample.widget", id + "helper"])
+        let result = LeftoverMatcher.candidates(for: info, in: l, otherNames: [], otherIDs: [])
+        #expect(
+            paths(result) == ["Caches/" + id + "helper", "Containers/COM.Example.Sample.Widget", "Containers/com.vendor.helper"])
+        // `com.example.samplehelper` only looks like the namespace: the dot is part of it.
+        #expect(!result[0].preselected && result[0].badges == [.mayBelongToAnotherApp])
+        #expect(result[1].preselected && result[1].badges.isEmpty)
+        #expect(!result[2].preselected && result[2].badges == [.mayBelongToAnotherApp])
+
+        let anonymous = LeftoverMatcher.candidates(
+            for: app(bundleID: nil, embedded: [id + ".share"]), in: listing(["Containers": [id + ".share"]]),
+            otherNames: [], otherIDs: [])
+        #expect(paths(anonymous) == ["Containers/" + id + ".share"])
+        #expect(!anonymous[0].preselected && anonymous[0].badges == [.mayBelongToAnotherApp])
+    }
+
+    /// A mixed-case bundle identifier still matches its lowercase folder.
+    @Test func mixedCaseIdentifierMatchesLowercaseEntry() {
+        let l = listing(["Caches": [id]])
+        let result = LeftoverMatcher.candidates(
+            for: app(bundleID: "com.Example.Sample"), in: l, otherNames: [], otherIDs: [])
+        #expect(paths(result) == ["Caches/" + id])
+        #expect(result[0].preselected && result[0].badges.isEmpty)
+    }
+
     @Test func prefixOfAnotherIdentifierDoesNotMatch() {
         let l = listing(["Caches": [id + ".pro"], "Preferences": [id + ".pro.plist"],
             "Preferences/ByHost": [id + ".pro.0A1B2C3D.plist"]])
@@ -79,6 +108,14 @@ struct LeftoverMatcherTests {
         #expect(paths(result) == ["Caches/Sample"])
         #expect(!result[0].preselected)
         #expect(result[0].badges == [.mayBelongToAnotherApp])
+    }
+
+    /// The other names are folded too: an app named "SAMPLE" still claims `Caches/Sample`.
+    @Test func otherNameInAnotherCaseStillClaims() {
+        let l = listing(["Caches": ["Sample"]])
+        let result = LeftoverMatcher.candidates(for: app(bundleID: nil), in: l, otherNames: ["SAMPLE"], otherIDs: [])
+        #expect(paths(result) == ["Caches/Sample"])
+        #expect(!result[0].preselected && result[0].badges == [.mayBelongToAnotherApp])
     }
 
     @Test func shortNameIsIgnored() {

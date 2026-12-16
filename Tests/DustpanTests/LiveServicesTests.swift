@@ -17,6 +17,35 @@ import Testing
     private static let noTools = ToolLocator(
         searchPaths: [URL(filePath: "/nonexistent/dustpan-no-tools", directoryHint: .isDirectory)])
 
+    /// Quit picks processes by the scanner's "running" rule: the same canonical package (through a symlink too) or the
+    /// same bundle identifier. Only the predicate runs: no process is asked to quit.
+    @Test func quitterMatchesByCanonicalPackageOrIdentifier() throws {
+        let dir = try Self.tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = dir.appending(path: "Sample.app", directoryHint: .isDirectory)
+        let other = dir.appending(path: "Other.app", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let link = dir.appending(path: "Link.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: app)
+        let target = realpath(app.path(percentEncoded: false), nil).map { defer { free($0) }; return String(cString: $0) }
+        let id = "com.example.sample"
+        func matches(_ url: URL?, _ bundleID: String?, target: String? = target, appID: String? = id) -> Bool {
+            WorkspaceQuitter.isProcess(bundleURL: url, bundleID: bundleID, ofPackage: target, identifiedAs: appID)
+        }
+        #expect(matches(app, nil))
+        #expect(matches(link, "com.example.other"))
+        // Another copy at another path, launched under the same identifier: the scanner calls the app running too.
+        #expect(matches(other, id))
+        #expect(matches(nil, id))
+        #expect(!matches(other, "com.example.other"))
+        #expect(!matches(nil, nil))
+        #expect(!matches(other, nil, appID: nil))
+        // The package is gone: only the identifier can match.
+        #expect(!matches(app, nil, target: nil))
+        #expect(matches(app, id, target: nil))
+    }
+
     @Test func scannerWithoutGitReportsTheMissingTool() async {
         let report = await LiveWorktreeScanner(tools: Self.noTools).scan(roots: [URL(filePath: "/nonexistent")])
         #expect(report.missingTool == "git")

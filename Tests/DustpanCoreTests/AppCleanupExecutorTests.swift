@@ -173,4 +173,51 @@ struct AppCleanupExecutorTests {
         #expect(bench.trash.trashedOriginals == [mine.id])
         #expect(exists(stray.id) && exists(locked.id))
     }
+
+    /// Finder left the bundle in place without an error: the application is reported not moved and its leftovers
+    /// are not touched.
+    @Test func bundleLeftInPlaceKeepsLeftovers() async throws {
+        let bench = try bench(recycler: FakeRecycler(moves: false))
+        let cache = try leftover(bench, "Caches/\(bundleID)/data")
+        let item = try app(bench, "Sample", id: bundleID, leftovers: [cache])
+        let report = await executor(bench).clean([item], leftovers: [item.id: [cache]], alsoRemoved: [])
+        #expect(report.results[0].error == .notMoved)
+        #expect(report.results[0].trashedTo == nil)
+        #expect(report.results[0].leftovers == [FileCleanupResult(id: cache.id, title: cache.item.title)])
+        #expect(bench.trash.trashedOriginals.isEmpty)
+        #expect(exists(cache.id) && exists(item.id))
+        #expect(report.trashedBytes == 0)
+    }
+
+    /// The caller names a leftover by id only: its own copy (here emptying a log under another root) is not what
+    /// runs; the scan's item goes to the Trash.
+    @Test func callerLeftoverItemIsReplacedByTheScans() async throws {
+        let bench = try bench()
+        let cache = try leftover(bench, "Caches/\(bundleID)/data")
+        let item = try app(bench, "Sample", id: bundleID, leftovers: [cache])
+        var forged = cache
+        forged.item.action = .truncate
+        forged.item.allowedRoot = bench.home.url
+        forged.item.title = "forged"
+        let report = await executor(bench).clean([item], leftovers: [item.id: [forged]], alsoRemoved: [])
+        #expect(report.results[0].leftovers.map(\.title) == [cache.item.title])
+        #expect(report.results[0].leftovers[0].outcome?.trashedTo != nil)
+        #expect(bench.trash.trashedOriginals == [cache.id])
+        #expect(!exists(cache.id))
+    }
+
+    /// A leftover of the scan that does not go to the Trash from the Leftovers group is never acted on.
+    @Test func scanLeftoverThatIsNotATrashLeftoverIsIgnored() async throws {
+        let bench = try bench()
+        var log = try leftover(bench, "Logs/Sample/log")
+        log.item.action = .truncate
+        var cache = try leftover(bench, "Caches/\(bundleID)/data")
+        cache.item.group = .appCaches
+        let item = try app(bench, "Sample", id: bundleID, leftovers: [log, cache])
+        let report = await executor(bench).clean([item], leftovers: [item.id: [log, cache]], alsoRemoved: [])
+        #expect(report.results[0].error == nil)
+        #expect(report.results[0].leftovers.isEmpty)
+        #expect(bench.trash.trashedOriginals.isEmpty)
+        #expect(exists(log.id) && exists(cache.id))
+    }
 }

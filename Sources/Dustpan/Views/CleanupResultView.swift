@@ -314,6 +314,7 @@ struct CleanupResultView: View {
         case .notAllowed: Text("not allowed", bundle: .module)
         // Finder's own words: a cancelled password prompt, a locked file.
         case .recycleFailed(let detail): Text("Finder: \(detail)", bundle: .module)
+        case .notMoved: Text("Finder did not move it", bundle: .module)
         }
     }
 

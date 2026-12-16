@@ -36,11 +36,19 @@ public enum LeftoverMatcher {
 
     /// `otherNames`: names (file without `.app`, and `CFBundleName`) of all OTHER applications, including
     /// the ones left out of the list. `otherIDs`: bundle identifiers and embedded identifiers of all OTHER
-    /// applications (an identifier shared with one is not preselected). Ordered by `relativePath`, without repeats.
+    /// applications (an identifier shared with one is not preselected). An embedded identifier outside the app's own
+    /// namespace is never preselected either. Ordered by `relativePath`, without repeats.
     public static func candidates(
         for app: AppBundleInfo, in listing: LibraryListing, otherNames: Set<String>, otherIDs: Set<String>
     ) -> [LeftoverCandidate] {
         let identifiers = Set(([app.bundleID].compactMap { $0 } + app.embeddedIDs).filter(usableIdentifier).map(apfsFolded))
+        // Owned: the bundle identifier and embedded identifiers in its namespace (`I.share` of `I`). Another embedded
+        // identifier (a vendor's shared helper, a framework) may be anyone's: shown, never chosen by itself.
+        var owned = Set<String>()
+        if let bundleID = app.bundleID, usableIdentifier(bundleID) {
+            let own = apfsFolded(bundleID)
+            owned = identifiers.filter { $0 == own || $0.hasPrefix(own + ".") }
+        }
         let names = Set([app.fileName, app.bundleName].compactMap { $0 }
             .filter { usable($0) && $0.count >= minimumNameLength }.map(apfsFolded))
         let others = Set(otherNames.map(apfsFolded))
@@ -58,14 +66,14 @@ public enum LeftoverMatcher {
                 let matched = identifiers.filter { matches(folder: folder, entry: entry, key: key, identifier: $0) }
                 guard !matched.isEmpty else { continue }
                 let shared = folder == "Group Containers" || folder == "LaunchAgents"
-                // Claimed only when every identifier that matched it is also an identifier of another app.
-                let claimed = matched.isSubset(of: otherIdentifiers)
+                // Ours only through an owned identifier that no other app also claims.
+                let foreign = matched.subtracting(otherIdentifiers).isDisjoint(with: owned)
                 var badges = Set<LeftoverBadge>()
                 if shared { badges.insert(.mayBeShared) }
-                if claimed { badges.insert(.mayBelongToAnotherApp) }
+                if foreign { badges.insert(.mayBelongToAnotherApp) }
                 add(
                     LeftoverCandidate(
-                        relativePath: folder + "/" + entry, preselected: !shared && !claimed, badges: badges))
+                        relativePath: folder + "/" + entry, preselected: !shared && !foreign, badges: badges))
             }
         }
         for folder in nameFolders {

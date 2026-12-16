@@ -271,6 +271,19 @@ struct AppScannerTests {
         #expect(item.selectable)
     }
 
+    /// A package that is not writable itself (installed by another user or by a pkg) also makes Finder ask.
+    @Test func needsAdminWhenBundleNotWritable() async throws {
+        let env = try Env()
+        let app = try AppFixture.makeApp(in: env.apps, fileName: "Sample", bundleID: id, name: "Sample", version: nil)
+        let path = app.path(percentEncoded: false)
+        chmod(path, 0o555)
+        defer { chmod(path, 0o755) }
+        let report = await env.scanner().scan(usage: env.quiet())
+        let item = try #require(report.items.first)
+        #expect(item.badges.contains(.needsAdmin))
+        #expect(item.selectable)
+    }
+
     @Test func orderedBySizeThenName() async throws {
         let env = try Env()
         try AppFixture.makeApp(in: env.apps, fileName: "Beta", bundleID: "com.example.beta", name: "Beta", version: nil, payloadBytes: 4096)

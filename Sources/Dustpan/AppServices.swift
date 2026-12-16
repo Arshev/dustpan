@@ -313,17 +313,10 @@ struct SpotlightLastUsed: LastUsedReading {
     }
 }
 
-/// Moves a package to the Trash through Finder. The executor takes "did not throw" for "the package is gone" and
-/// only then touches the leftovers (ruling 11), so a package still in place after Finder answered is an error.
+/// Moves a package to the Trash through Finder. Whether it really left its place is `AppRemover`'s check.
 struct WorkspaceRecycler: AppRecycling {
-    struct StillInPlace: LocalizedError {
-        var errorDescription: String? { "the application is still in place" }
-    }
-
     func recycle(_ app: URL) async throws -> URL? {
         let moved = try await NSWorkspace.shared.recycle([app])
-        var info = stat()
-        if lstat(app.path(percentEncoded: false), &info) == 0 { throw StillInPlace() }
         // One package in, at most one place out, whatever spelling of the URL Finder keys it by.
         return moved[app] ?? moved.values.first
     }
@@ -335,13 +328,24 @@ struct WorkspaceQuitter: AppQuitting {
     static let patience: Duration = .seconds(5)
     static let pollInterval: Duration = .milliseconds(200)
 
+    /// The scanner's "running" rule: a process of the same canonical package, or with the same bundle identifier.
+    /// - Parameter target: the `realpath` of the package (nil when it is gone).
+    static func isProcess(
+        bundleURL: URL?, bundleID: String?, ofPackage target: String?, identifiedAs appID: String?
+    ) -> Bool {
+        if let bundleURL, let target, realPath(bundleURL) == target { return true }
+        if let appID, bundleID == appID { return true }
+        return false
+    }
+
     func quit(_ app: AppItem) async {
         let target = realPath(app.id)
         let bundleID = app.info.bundleID
         let pids: [pid_t] = await MainActor.run {
             let matching = NSWorkspace.shared.runningApplications.filter { running in
-                if let url = running.bundleURL { return target != nil && realPath(url) == target }
-                return bundleID != nil && running.bundleIdentifier == bundleID
+                Self.isProcess(
+                    bundleURL: running.bundleURL, bundleID: running.bundleIdentifier, ofPackage: target,
+                    identifiedAs: bundleID)
             }
             for running in matching { running.terminate() }
             return matching.map(\.processIdentifier)

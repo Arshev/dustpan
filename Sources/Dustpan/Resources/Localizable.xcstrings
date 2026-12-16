@@ -1355,6 +1355,16 @@
         }
       }
     },
+    "Finder did not move it": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finder не переместил его"
+          }
+        }
+      }
+    },
     "Finder: %@": {
       "localizations": {
         "ru": {

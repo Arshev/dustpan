@@ -6,7 +6,7 @@ public struct AppCleanupResult: Equatable, Sendable {
     /// Where the package went in the Trash, when known; set only with no `error`.
     public var trashedTo: URL?
     public var error: AppFailure?
-    /// One entry per selected leftover, in the given order. When the package stayed, each has no outcome, no error and
+    /// One entry per selected leftover, in the scan's order. When the package stayed, each has no outcome, no error and
     /// is not nested: its files were left.
     public var leftovers: [FileCleanupResult]
 
@@ -86,12 +86,14 @@ public struct AppCleanupExecutor: Sendable {
             results: results, freeBefore: freeBefore, freeAfter: after ?? freeBefore, trashedBytes: outermostTotal(trashed))
     }
 
-    /// Only the app's own selectable leftovers (by id, once each): stray input is ignored.
+    /// The caller names leftovers only by id: what is removed is the scan's own item for that id, selectable, going
+    /// to the Trash from the Leftovers group, once each and in the scan's order. Stray ids are ignored.
     private static func selected(for app: AppItem, in leftovers: [URL: [AppLeftover]]) -> [AppLeftover] {
-        let own = Set(app.leftovers.map(\.id))
+        let requested = Set((leftovers[app.id] ?? []).map(\.id))
         var seen = Set<URL>()
-        return (leftovers[app.id] ?? []).filter {
-            own.contains($0.id) && $0.item.selectable && seen.insert($0.id).inserted
+        return app.leftovers.filter {
+            requested.contains($0.id) && $0.item.selectable && $0.item.action == .trash
+                && $0.item.group == .appLeftovers && seen.insert($0.id).inserted
         }
     }
 

@@ -129,4 +129,30 @@ struct AppRemoverTests {
         #expect(bench.recycler.calls == [bench.item.id])
         #expect(FileManager.default.fileExists(atPath: bench.item.id.path(percentEncoded: false)))
     }
+
+    /// Finder answered without an error, yet the bundle is still there: not removed, and said so.
+    @Test func bundleLeftInPlaceIsNotMoved() async throws {
+        let bench = try bench(recycler: FakeRecycler(moves: false))
+        do {
+            _ = try await remover(bench).removeBundle(bench.item, usage: quiet)
+            Issue.record("expected notMoved")
+        } catch {
+            #expect(error as? AppFailure == .notMoved)
+        }
+        #expect(bench.recycler.calls == [bench.item.id])
+        #expect(FileManager.default.fileExists(atPath: bench.item.id.path(percentEncoded: false)))
+    }
+
+    /// The running list is read before the filesystem checks, but a bundle that fails them is still reported for
+    /// that, not as running: the order of the refusals is unchanged.
+    @Test func filesystemRefusalStillComesBeforeRunning() async throws {
+        let bench = try bench()
+        try FileManager.default.removeItem(at: bench.app)
+        await expectRefused(
+            bench, .gone, running: [RunningApp(bundleURL: nil, bundleID: bundleID, processID: 44)])
+        let busy = try self.bench()
+        await expectRefused(
+            busy, .inUse, usage: .everythingInUse,
+            running: [RunningApp(bundleURL: nil, bundleID: bundleID, processID: 45)])
+    }
 }
