@@ -60,6 +60,8 @@ public struct AppItem: Identifiable, Equatable, Sendable {
     public var root: URL
     public var info: AppBundleInfo
     public var bundleSize: Int64
+    /// `bundleSize` may be too high: shown as "up to N".
+    public var bundleSizeIsUpperBound: Bool
     public var leftovers: [AppLeftover]
     public var lastUsed: Date?
     public var badges: Set<AppBadge>
@@ -70,12 +72,14 @@ public struct AppItem: Identifiable, Equatable, Sendable {
 
     public init(
         id: URL, root: URL, info: AppBundleInfo, bundleSize: Int64, leftovers: [AppLeftover] = [],
-        lastUsed: Date? = nil, badges: Set<AppBadge> = [], selectable: Bool = true
+        lastUsed: Date? = nil, badges: Set<AppBadge> = [], selectable: Bool = true,
+        bundleSizeIsUpperBound: Bool = false
     ) {
         self.id = id
         self.root = root
         self.info = info
         self.bundleSize = bundleSize
+        self.bundleSizeIsUpperBound = bundleSizeIsUpperBound
         self.leftovers = leftovers
         self.lastUsed = lastUsed
         self.badges = badges

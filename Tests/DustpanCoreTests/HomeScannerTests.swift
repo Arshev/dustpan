@@ -31,6 +31,23 @@ struct HomeScannerTests {
         #expect(derived.allowedRoot == home.url.appending(path: "Library/Developer/Xcode"))
     }
 
+    @Test func upperBoundSizeIsCarried() throws {
+        let home = try TempHome()
+        try home.make("Library/Developer/Xcode/DerivedData/App-abc/Build/a.o")
+        let entry = BulkEntry(
+            name: "a.o", type: fsobj_type_t(VREG.rawValue), fileID: 7, linkCount: 1, allocated: 8192,
+            cloneID: nil, cloneRefcount: nil)
+        let sizer = SizeCalculator(
+            volumeSupportsCloning: { _ in true }, readEntries: { _ in (device: 1, entries: [entry]) })
+        let result = HomeScanner(home: home.url, sizer: sizer, now: { Self.now }).scan(usage: UsageSnapshot(paths: []))
+        let derived = try #require(item(result, .xcodeDerivedData, "DerivedData"))
+        #expect(derived.size == 8192)
+        #expect(derived.sizeIsUpperBound)
+        // An exact size stays exact.
+        let exact = try #require(item(scan(home), .xcodeDerivedData, "DerivedData"))
+        #expect(!exact.sizeIsUpperBound)
+    }
+
     @Test func archivesShownNotPreselected() throws {
         let home = try TempHome()
         try home.make("Library/Developer/Xcode/Archives/2026-01-01/App.xcarchive/x")

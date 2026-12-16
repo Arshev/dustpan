@@ -28,14 +28,14 @@ private final class Env: @unchecked Sendable {
     }
 
     func scanner(
-        roots: [URL]? = nil, library: URL? = nil, excludedIDs: Set<String> = [], excludedPaths: Set<URL> = [],
+        sizer: SizeCalculator = SizeCalculator(), roots: [URL]? = nil, library: URL? = nil, excludedIDs: Set<String> = [], excludedPaths: Set<URL> = [],
         readOnly: @escaping @Sendable (URL) -> Bool = { _ in false }, running: [RunningApp] = [],
         lastUsed: [String: Date] = [:]
     ) -> AppScanner {
         AppScanner(
             roots: roots ?? [apps], otherAppRoots: [other], library: library ?? self.library,
             excludedBundleIDs: excludedIDs, excludedPaths: excludedPaths, isReadOnlyVolume: readOnly,
-            running: FakeRunning(apps: running), lastUsed: FakeLastUsed(dates: lastUsed))
+            running: FakeRunning(apps: running), lastUsed: FakeLastUsed(dates: lastUsed), sizer: sizer)
     }
 
     @discardableResult
@@ -77,6 +77,25 @@ struct AppScannerTests {
         #expect(leftover.item.size >= 8192)
         #expect(leftover.preselected && leftover.item.preselected && leftover.item.selectable)
         #expect(item.totalSize == item.bundleSize + leftover.item.size)
+    }
+
+    @Test func upperBoundBundleIsCarried() async throws {
+        let env = try Env()
+        try AppFixture.makeApp(
+            in: env.apps, fileName: "Sample", bundleID: id, name: "Sample", version: "1", payloadBytes: 20_000)
+        try env.leftover("Caches/\(id)/data", size: 8192)
+        let entry = BulkEntry(
+            name: "f", type: fsobj_type_t(VREG.rawValue), fileID: 7, linkCount: 1, allocated: 4096,
+            cloneID: nil, cloneRefcount: nil)
+        let guessing = SizeCalculator(
+            volumeSupportsCloning: { _ in true }, readEntries: { _ in (device: 1, entries: [entry]) })
+        let item = try #require(await env.scanner(sizer: guessing).scan(usage: env.quiet()).items.first)
+        #expect(item.bundleSize == 4096)
+        #expect(item.bundleSizeIsUpperBound)
+        #expect(item.leftovers.first?.item.sizeIsUpperBound == true)
+        let exact = try #require(await env.scanner().scan(usage: env.quiet()).items.first)
+        #expect(!exact.bundleSizeIsUpperBound)
+        #expect(exact.leftovers.allSatisfy { !$0.item.sizeIsUpperBound })
     }
 
     @Test func skipsNestedFoldersSymlinksAndNonApps() async throws {

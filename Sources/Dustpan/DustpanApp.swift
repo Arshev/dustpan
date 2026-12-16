@@ -47,7 +47,8 @@ struct ContentView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             CleanBarView(
-                bytes: model.selectedBytes, isCleaning: model.phase == .cleaning,
+                bytes: model.selectedBytes, isUpperBound: model.selectedBytesIsUpperBound,
+                isCleaning: model.phase == .cleaning,
                 action: model.phase == .results && model.hasSelection
                     ? { Task { await model.clean() } } : nil)
         }

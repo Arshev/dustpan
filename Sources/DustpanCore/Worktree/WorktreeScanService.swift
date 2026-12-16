@@ -16,6 +16,8 @@ public struct WorktreeItem: Identifiable, Equatable, Sendable {
     /// The pull request matched to this worktree's branch and tip; nil when none matched.
     public var pr: MatchedPR?
     public var verdict: WorktreeVerdict
+    /// `size` may be too high (APFS clones that could not be told apart): shown as "up to N".
+    public var sizeIsUpperBound: Bool = false
 }
 
 public struct WorktreeScanReport: Equatable, Sendable {
@@ -126,11 +128,13 @@ public struct WorktreeScanService: Sendable {
             if let date = outcome.fetchedAt { fetchedAt = min(fetchedAt ?? date, date) }
         }
         for dir in found.unknownToGitDirs {
+            let measured = await size(of: dir)
             items.append(
                 WorktreeItem(
                     id: dir, repoName: dir.lastPathComponent, kind: .unknownToGit,
-                    size: await size(of: dir), pr: nil,
-                    verdict: evaluateUnknownToGit(inUse: inUse.map { isInUse(dir, inUse: $0) } ?? true)))
+                    size: measured.bytes, pr: nil,
+                    verdict: evaluateUnknownToGit(inUse: inUse.map { isInUse(dir, inUse: $0) } ?? true),
+                    sizeIsUpperBound: measured.isUpperBound))
         }
         items.sort {
             $0.repoName != $1.repoName
@@ -184,13 +188,15 @@ public struct WorktreeScanService: Sendable {
                 let busy = inUse.map { isInUse(id, inUse: $0) } ?? true
                 let moved =
                     entry.isPrunable && Self.isMovedOrOffline(entry, commonDir: commonDir, liveRecords: liveRecords)
+                let measured = entry.isPrunable ? TreeSize(bytes: 0, isUpperBound: false) : await size(of: id)
                 outcome.items.append(
                     WorktreeItem(
                         id: id, repoName: repoName,
                         kind: .registered(facts, baseRef: baseRef, localBaseBranch: localBase),
-                        size: entry.isPrunable ? 0 : await size(of: id), pr: pr,
+                        size: measured.bytes, pr: pr,
                         verdict: evaluate(
-                            facts, pr: pr?.state, inUse: busy, now: at, policy: policy, movedOrOffline: moved)))
+                            facts, pr: pr?.state, inUse: busy, now: at, policy: policy, movedOrOffline: moved),
+                        sizeIsUpperBound: measured.isUpperBound))
             }
             return outcome
         } catch {
@@ -220,9 +226,9 @@ public struct WorktreeScanService: Sendable {
     }
 
     /// Runs the slow synchronous walk off the cooperative pool. A failure gives 0, not a dropped item.
-    private func size(of url: URL) async -> Int64 {
+    private func size(of url: URL) async -> TreeSize {
         let sizer = sizer
-        return await offPool { (try? sizer.allocatedSize(of: url)) ?? 0 }
+        return await offPool { (try? sizer.measure(url)) ?? TreeSize(bytes: 0, isUpperBound: false) }
     }
 
     /// Runs blocking synchronous work on a dispatch queue, bridged with a continuation.

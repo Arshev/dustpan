@@ -2,6 +2,7 @@ import AppKit
 import DustpanCore
 import Foundation
 import Observation
+import SwiftUI
 
 /// `@AppStorage` keys shared by the settings scene and the scan.
 enum SettingsKey {
@@ -141,6 +142,14 @@ enum SettingsKey {
             items.filter { selection.contains($0.id) }.map { ($0.id, $0.size) }
                 + selectedFiles.map { ($0.id, $0.size) } + selectedAppPaths)
             + Self.total(selectedDatabases)
+    }
+
+    /// True when any selected worktree, file, package or leftover has a size that is only an upper bound: the
+    /// Clean button then says "up to". Group and card totals are not marked (ruling 2).
+    var selectedBytesIsUpperBound: Bool {
+        items.contains { selection.contains($0.id) && $0.sizeIsUpperBound }
+            || selectedFiles.contains(where: \.sizeIsUpperBound)
+            || selectedApps.contains { $0.bundleSizeIsUpperBound || selectedLeftovers(of: $0).contains { $0.item.sizeIsUpperBound } }
     }
 
     /// The selected packages with their chosen leftovers: what the Apps card shows. Ruling 14: applications count
@@ -522,4 +531,16 @@ func formattedBytes(_ bytes: Int64) -> String {
     formatter.allowsNonnumericFormatting = false
     formatter.allowedUnits = [.useKB, .useMB, .useGB, .useTB, .usePB]
     return formatter.string(fromByteCount: bytes)
+}
+
+/// The size of a row or of the Clean button: "up to N" when it is only an upper bound.
+func formattedBytes(_ bytes: Int64, upperBound: Bool) -> String {
+    let text = formattedBytes(bytes)
+    return upperBound ? String(localized: "up to \(text)", bundle: .module) : text
+}
+
+/// As `formattedBytes(_:upperBound:)`, but a `Text`, so "up to" follows the view's locale environment.
+func sizeText(_ bytes: Int64, upperBound: Bool) -> Text {
+    upperBound
+        ? Text("up to \(formattedBytes(bytes))", bundle: .module) : Text(verbatim: formattedBytes(bytes))
 }

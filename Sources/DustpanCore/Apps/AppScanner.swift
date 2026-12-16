@@ -218,7 +218,7 @@ public struct AppScanner: Sendable {
 
     private func item(for job: Job, _ context: Context) -> AppItem {
         let usage = context.usage
-        let size = (try? sizer.allocatedSize(of: job.id)) ?? 0
+        let size = (try? sizer.measure(job.id)) ?? TreeSize(bytes: 0, isUpperBound: false)
         let isRunning =
             context.runningURLs.contains(job.id) || job.info.bundleID.map(context.runningIDs.contains) == true
         // `isInUse` treats a used path inside the package as use of the package.
@@ -231,9 +231,9 @@ public struct AppScanner: Sendable {
             badges.insert(.needsAdmin)
         }
         return AppItem(
-            id: job.id, root: job.root, info: job.info, bundleSize: size, leftovers: leftovers(for: job, context),
+            id: job.id, root: job.root, info: job.info, bundleSize: size.bytes, leftovers: leftovers(for: job, context),
             lastUsed: lastUsed.lastUsed(job.id), badges: badges,
-            selectable: !isRunning && !isBusy && !usage.probeFailed)
+            selectable: !isRunning && !isBusy && !usage.probeFailed, bundleSizeIsUpperBound: size.isUpperBound)
     }
 
     private func leftovers(for job: Job, _ context: Context) -> [AppLeftover] {
@@ -250,13 +250,14 @@ public struct AppScanner: Sendable {
             else { continue }
             let busy = !usage.probeFailed && usage.isInUse(real)
             let selectable = !busy && !usage.probeFailed
+            let size = (try? sizer.measure(real)) ?? TreeSize(bytes: 0, isUpperBound: false)
             result.append(
                 AppLeftover(
                     item: FileItem(
                         id: real, group: .appLeftovers, title: candidate.relativePath,
-                        size: (try? sizer.allocatedSize(of: real)) ?? 0, action: .trash, allowedRoot: library,
+                        size: size.bytes, action: .trash, allowedRoot: library,
                         badges: busy ? [.inUse] : [], selectable: selectable,
-                        preselected: candidate.preselected && selectable),
+                        preselected: candidate.preselected && selectable, sizeIsUpperBound: size.isUpperBound),
                     badges: candidate.badges, preselected: candidate.preselected && selectable))
         }
         return result

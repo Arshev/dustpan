@@ -53,6 +53,23 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         #expect(await scanner.callCount == 0)
     }
 
+    @Test func cleanButtonSaysUpToWhenAnySelectedIsUpperBound() async {
+        let exact = FileFixture.item(
+            "\(FileFixture.home)/Library/Caches/org.example.exact", group: .appCaches, size: 100_000_000,
+            preselected: true)
+        let guessed = FileFixture.item(
+            "\(FileFixture.home)/Library/Caches/org.example.guessed", group: .appCaches, size: 200_000_000,
+            preselected: true, sizeIsUpperBound: true)
+        let model = makeModel(
+            FakeScanner(Fixture.report([])), files: FakeFileScanner(FileFixture.report([exact, guessed])))
+        await model.scan()
+        #expect(model.selectedBytes == 300_000_000)
+        #expect(model.selectedBytesIsUpperBound)
+        model.toggleFile(guessed.id)
+        #expect(model.selectedBytes == 100_000_000)
+        #expect(!model.selectedBytesIsUpperBound)
+    }
+
     @Test func unmeasurableFreeSpaceKeepsTheLastValue() async {
         let model = makeModel(FakeScanner(Fixture.report([])), free: FakeFreeSpace(nil, 7_000, nil))
         #expect(model.freeBytes == 0)

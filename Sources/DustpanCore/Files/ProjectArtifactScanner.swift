@@ -144,7 +144,7 @@ public struct ProjectArtifactScanner: Sendable {
             let lexical = root.appending(path: candidate.relative, directoryHint: .notDirectory)
             // R3: no symlink between the checkout and the item, so the realpath is the lexical path.
             guard let id = canonicalURL(lexical), id == normalizedPath(lexical.path(percentEncoded: false)) else { continue }
-            guard let size = try? sizer.allocatedSize(of: id), size > 0 else { continue }
+            guard let measured = try? sizer.measure(id), measured.bytes > 0 else { continue }
             // Defence in depth: a used path inside the checkout already skipped the whole checkout above.
             let busy = usage.isInUse(id)
             var badges = Set<FileBadge>()
@@ -158,9 +158,9 @@ public struct ProjectArtifactScanner: Sendable {
                 }
             items.append(
                 FileItem(
-                    id: id, group: group, title: "\(repo) / \(candidate.relative)", size: size,
+                    id: id, group: group, title: "\(repo) / \(candidate.relative)", size: measured.bytes,
                     action: candidate.kind == .log ? .truncate : .trash, allowedRoot: root, badges: badges,
-                    selectable: !busy, preselected: !busy))
+                    selectable: !busy, preselected: !busy, sizeIsUpperBound: measured.isUpperBound))
         }
         return items
     }

@@ -49,10 +49,13 @@ public struct FileItem: Identifiable, Equatable, Sendable {
     public var badges: Set<FileBadge>
     public var selectable: Bool
     public var preselected: Bool
+    /// The size may be too high (APFS clones that could not be told apart): shown as "up to N".
+    public var sizeIsUpperBound: Bool
 
     public init(
         id: URL, group: FileGroup, title: String, size: Int64, action: FileAction, allowedRoot: URL,
-        badges: Set<FileBadge> = [], selectable: Bool = true, preselected: Bool = false
+        badges: Set<FileBadge> = [], selectable: Bool = true, preselected: Bool = false,
+        sizeIsUpperBound: Bool = false
     ) {
         self.id = id
         self.group = group
@@ -63,6 +66,7 @@ public struct FileItem: Identifiable, Equatable, Sendable {
         self.badges = badges
         self.selectable = selectable
         self.preselected = preselected
+        self.sizeIsUpperBound = sizeIsUpperBound
     }
 }
 

@@ -142,11 +142,12 @@ public struct HomeScanner: Sendable {
         if claimed, run.exactPaths.contains(where: { idPath == $0 || idPath.hasPrefix($0 + "/") }) { return }
         guard !run.seen.contains(id) else { return }
 
-        let size: Int64
-        do { size = try sizer.allocatedSize(of: id) } catch {
+        let measured: TreeSize
+        do { measured = try sizer.measure(id) } catch {
             if !isMissing(error) { noteDenied(path, &run) }
             return
         }
+        let size = measured.bytes
         guard size > 0 else { return }
         run.seen.insert(id)
 
@@ -176,7 +177,8 @@ public struct HomeScanner: Sendable {
         run.items.append(
             FileItem(
                 id: id, group: rule.group, title: name, size: size, action: .trash, allowedRoot: folder,
-                badges: badges, selectable: !busy, preselected: preselect && !busy))
+                badges: badges, selectable: !busy, preselected: preselect && !busy,
+                sizeIsUpperBound: measured.isUpperBound))
     }
 
     // MARK: - Ages

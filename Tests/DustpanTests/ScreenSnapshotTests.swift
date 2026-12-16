@@ -148,6 +148,29 @@ import Testing
         }
     }
 
+    /// A Junk row whose size is only an upper bound reads "up to N", and so does the Clean button.
+    @Test(arguments: Snapshot.Look.allCases)
+    func upperBoundRow(_ look: Snapshot.Look) async {
+        let guessed = FileFixture.item(
+            "\(FileFixture.home)/Library/Caches/org.example.app", group: .appCaches, size: 220_000_000,
+            preselected: true, sizeIsUpperBound: true)
+        let model = AppModel(
+            scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(),
+            databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(FileFixture.report([guessed])),
+            fileCleaner: FakeFileCleaner(), appScanner: FakeAppScanner(), appCleaner: FakeAppCleaner(),
+            appQuitter: FakeAppQuitter(), openURL: { _ in }, freeSpace: { 50_000_000_000 },
+            environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev"], home: URL(filePath: Fixture.root))
+        await model.scan()
+        await check("upper-bound-row", look: look, size: CGSize(width: 640, height: 300)) {
+            VStack(spacing: 0) {
+                FileCardView(model: model, section: .junk, expandedGroups: [.appCaches])
+                    .padding(32)
+                CleanBarView(bytes: model.selectedBytes, isUpperBound: model.selectedBytesIsUpperBound, isCleaning: false, action: {})
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
+        }
+    }
+
     /// Simulators and the logs to empty are listed with their sizes and totals; both are counted above the list.
     @Test(arguments: Snapshot.Look.allCases)
     func confirmationSheetWithSimulators(_ look: Snapshot.Look) async {
