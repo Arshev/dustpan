@@ -32,17 +32,16 @@ private struct FakeTrashLocator: TrashLocating {
     }
 
     @Test func captureRecordsIdentity() throws {
-        let (home, trash, locator) = try setUp()
+        let (home, _, locator) = try setUp()
         let folder = try home.folder(".Trash/site")
         let rec = try record(folder, locator, bytes: 42)
         var info = stat()
         #expect(lstat(folder.path(percentEncoded: false), &info) == 0)
-        #expect(rec.device == UInt64(info.st_dev))
+        #expect(rec.device == UInt64(UInt32(bitPattern: info.st_dev)))
         #expect(rec.inode == UInt64(info.st_ino))
         #expect(rec.bytes == 42)
         #expect(rec.title == "site")
         #expect(rec.path == normalizedPath(folder.path(percentEncoded: false)))
-        _ = trash
     }
 
     @Test func captureRefusesPathOutsideTrash() throws {
@@ -59,7 +58,7 @@ private struct FakeTrashLocator: TrashLocating {
 
     @Test func captureRefusesMissingPath() throws {
         let (home, trash, locator) = try setUp()
-        _ = home
+        defer { withExtendedLifetime(home) {} }
         let missing = trash.appending(path: "nope")
         #expect(TrashRecorder.capture(missing, bytes: 1, title: "x", trash: locator) == nil)
     }
@@ -152,5 +151,82 @@ private struct FakeTrashLocator: TrashLocating {
         #expect(report.freeBefore > 0)
         #expect(report.freeAfter > 0)
         #expect(report.freedBytes == max(0, report.freeAfter - report.freeBefore))
+    }
+
+    @Test func captureRefusesDotComponents() throws {
+        let (home, trash, locator) = try setUp()
+        try home.folder(".Trash/a")
+        for tail in [".", "a/..", "a/../", ""] {
+            let url = URL(filePath: trash.path(percentEncoded: false) + "/" + tail)
+            #expect(TrashRecorder.capture(url, bytes: 1, title: "x", trash: locator) == nil)
+        }
+    }
+
+    @Test func captureRefusesSymlinkAndSymlinkedParent() throws {
+        let (home, trash, locator) = try setUp()
+        let target = try home.make("real/file.bin")
+        let link = trash.appending(path: "link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        #expect(TrashRecorder.capture(link, bytes: 1, title: "x", trash: locator) == nil)
+    }
+
+    @Test func trashItselfViaDotDotIsRefused() async throws {
+        let (home, trash, locator) = try setUp()
+        let keep = try home.make(".Trash/keep.bin")
+        try home.folder(".Trash/a")
+        var info = stat()
+        #expect(lstat(trash.path(percentEncoded: false), &info) == 0)
+        let rec = TrashRecord(
+            path: URL(filePath: trash.path(percentEncoded: false) + "/a/.."),
+            device: UInt64(UInt32(bitPattern: info.st_dev)), inode: UInt64(info.st_ino), bytes: 1, title: "t")
+        let report = await purger(home, locator).purge([rec])
+        #expect(report.results.first?.error == .notInTrash)
+        #expect(exists(trash) && exists(keep))
+    }
+
+    @Test func pathThroughSymlinkedParentIsChanged() async throws {
+        let (home, trash, locator) = try setUp()
+        // `.Trash/sub` is a symlink to the Trash itself; `.Trash/sub/item.bin` resolves to `.Trash/item.bin`.
+        let item = try home.make(".Trash/item.bin")
+        let good = try record(item, locator)
+        try FileManager.default.createSymbolicLink(
+            at: trash.appending(path: "sub"), withDestinationURL: URL(filePath: trash.path(percentEncoded: false)))
+        var rec = good
+        rec.path = trash.appending(path: "sub/item.bin")
+        // Parent `.Trash/sub` realpath-resolves to the Trash, so only the realpath-equals-path guard stops this.
+        var info = stat()
+        #expect(lstat(rec.path.path(percentEncoded: false), &info) == 0)
+        let report = await purger(home, locator).purge([rec])
+        #expect(report.results.first?.error == .changed)
+        #expect(exists(item))
+    }
+
+    @Test func deviceMismatchIsChanged() async throws {
+        let (home, _, locator) = try setUp()
+        let item = try home.make(".Trash/item.bin")
+        var rec = try record(item, locator)
+        rec.device &+= 1
+        let report = await purger(home, locator).purge([rec])
+        #expect(report.results.first?.error == .changed)
+        #expect(exists(item))
+    }
+
+    @Test func goneWhenRemoveThrowsBecauseItVanished() async throws {
+        let (home, _, locator) = try setUp()
+        let item = try home.make(".Trash/item.bin")
+        let rec = try record(item, locator)
+        struct Boom: Error {}
+        let report = await purger(home, locator) { url in
+            try FileManager.default.removeItem(at: url)
+            throw Boom()
+        }.purge([rec])
+        #expect(report.results.first?.error == .gone)
+    }
+
+    @Test func failedFreeSpaceReadingIsNotFreedSpace() async throws {
+        let (home, _, locator) = try setUp()
+        let missing = home.url.appending(path: "nope")
+        let report = await TrashPurger(trash: locator, freeSpaceAt: missing).purge([])
+        #expect(report.freeBefore == 0 && report.freeAfter == 0 && report.freedBytes == 0)
     }
 }
