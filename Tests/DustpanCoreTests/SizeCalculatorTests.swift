@@ -95,6 +95,168 @@ struct SizeCalculatorTests {
         #expect(size >= 100_000)
     }
 
+    // MARK: getattrlistbulk walk
+
+    private let fourMB = 4 * 1024 * 1024
+
+    private func makeDir(_ url: URL) throws {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    }
+
+    /// A full APFS clone of `source`, made the way `cp -c` does.
+    private func clone(_ source: URL, to target: URL) throws {
+        let result = clonefile(source.path(percentEncoded: false), target.path(percentEncoded: false), 0)
+        #expect(result == 0, "clonefile failed: errno \(errno)")
+    }
+
+    @Test func matchesOracleWithoutClones() throws {
+        let tmp = try makeTemp()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let root = tmp.appending(path: "root", directoryHint: .isDirectory)
+        let deep = root.appending(path: "a/b/c", directoryHint: .isDirectory)
+        try makeDir(deep)
+        try writeFile(root.appending(path: "top.bin"), bytes: 300_000)
+        try writeFile(deep.appending(path: "deep.bin"), bytes: 1_234_567)
+        try writeFile(root.appending(path: "a/empty.bin"), bytes: 0)
+
+        let linked = root.appending(path: "a/linked.bin")
+        try writeFile(linked, bytes: 700_000)
+        try FileManager.default.linkItem(at: linked, to: deep.appending(path: "linked-again.bin"))
+
+        let outside = tmp.appending(path: "outside", directoryHint: .isDirectory)
+        try makeDir(outside)
+        try writeFile(outside.appending(path: "big.bin"), bytes: fiveMB)
+        try FileManager.default.createSymbolicLink(
+            at: root.appending(path: "file-link"), withDestinationURL: outside.appending(path: "big.bin"))
+        try FileManager.default.createSymbolicLink(at: root.appending(path: "dir-link"), withDestinationURL: outside)
+
+        let sparse = root.appending(path: "a/sparse.bin")
+        #expect(FileManager.default.createFile(atPath: sparse.path(percentEncoded: false), contents: nil))
+        let handle = try FileHandle(forWritingTo: sparse)
+        try handle.truncate(atOffset: 50 * 1024 * 1024)
+        try handle.write(contentsOf: Data(repeating: 0xCD, count: 10_000))
+        try handle.close()
+
+        let forked = root.appending(path: "a/b/forked.bin")
+        try writeFile(forked, bytes: 20_000)
+        let fork = [UInt8](repeating: 0x5A, count: 200_000)
+        #expect(setxattr(forked.path(percentEncoded: false), "com.apple.ResourceFork", fork, fork.count, 0, 0) == 0)
+
+        let plain = tmp.appending(path: "plain.txt")
+        try Data(String(repeating: "compress me, dustpan; ", count: 50_000).utf8).write(to: plain)
+        let compressed = deep.appending(path: "compressed.txt")
+        let ditto = Process()
+        ditto.executableURL = URL(filePath: "/usr/bin/ditto")
+        ditto.arguments = [
+            "--hfsCompression", plain.path(percentEncoded: false), compressed.path(percentEncoded: false),
+        ]
+        try ditto.run()
+        ditto.waitUntilExit()
+        #expect(ditto.terminationStatus == 0)
+        var info = stat()
+        #expect(lstat(compressed.path(percentEncoded: false), &info) == 0)
+        #expect(info.st_flags & UInt32(UF_COMPRESSED) != 0, "ditto did not compress the fixture")
+
+        let measured = try SizeCalculator().measure(root)
+        #expect(measured.bytes == (try FoundationSizeOracle.allocatedSize(of: root)))
+        #expect(measured.isUpperBound == false)
+        #expect(try SizeCalculator().allocatedSize(of: root) == measured.bytes)
+        for file in [linked, sparse, forked, compressed] {
+            #expect(try SizeCalculator().measure(file).bytes == (try FoundationSizeOracle.allocatedSize(of: file)))
+        }
+    }
+
+    @Test func clonePairInsideCountedOnce() throws {
+        let tmp = try makeTemp()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let original = tmp.appending(path: "original.bin")
+        try writeFile(original, bytes: fourMB)
+        try clone(original, to: tmp.appending(path: "clone.bin"))
+
+        let one = try FoundationSizeOracle.allocatedSize(of: original)
+        #expect(one >= Int64(fourMB))
+        #expect(SizeCalculator.liveCloningSupport(tmp))
+        #expect(try SizeCalculator().measure(tmp) == TreeSize(bytes: one, isUpperBound: false))
+    }
+
+    @Test func cloneWithPartnerOutsideCountsZero() throws {
+        let tmp = try makeTemp()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let root = tmp.appending(path: "root", directoryHint: .isDirectory)
+        let sibling = tmp.appending(path: "sibling", directoryHint: .isDirectory)
+        try makeDir(root.appending(path: "a", directoryHint: .isDirectory))
+        try makeDir(sibling)
+        let original = root.appending(path: "a/original.bin")
+        try writeFile(original, bytes: fourMB)
+        try clone(original, to: sibling.appending(path: "clone.bin"))
+        let one = try FoundationSizeOracle.allocatedSize(of: original)
+
+        #expect(try SizeCalculator().measure(root) == TreeSize(bytes: 0, isUpperBound: false))
+        #expect(try SizeCalculator().measure(original).bytes == 0)
+        #expect(try SizeCalculator().measure(tmp) == TreeSize(bytes: one, isUpperBound: false))
+    }
+
+    private func fakeFileWithoutCloneAttributes(cloning: Bool) throws -> (TreeSize, URL) {
+        let tmp = try makeTemp()
+        let entry = BulkEntry(
+            name: "file.bin", type: fsobj_type_t(VREG.rawValue), fileID: 42, linkCount: 1, allocated: 8192,
+            cloneID: nil, cloneRefcount: nil)
+        let sizer = SizeCalculator(
+            volumeSupportsCloning: { _ in cloning }, readEntries: { _ in (device: 1, entries: [entry]) })
+        return (try sizer.measure(tmp), tmp)
+    }
+
+    @Test func missingCloneAttributesOnCloningVolumeIsUpperBound() throws {
+        let (size, tmp) = try fakeFileWithoutCloneAttributes(cloning: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        #expect(size == TreeSize(bytes: 8192, isUpperBound: true))
+    }
+
+    @Test func missingCloneAttributesOnPlainVolumeIsExact() throws {
+        let (size, tmp) = try fakeFileWithoutCloneAttributes(cloning: false)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        #expect(size == TreeSize(bytes: 8192, isUpperBound: false))
+    }
+
+    @Test func subdirectoryOnAnotherDeviceIsSkipped() throws {
+        let tmp = try makeTemp()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let root = try #require(canonicalURL(tmp)).path(percentEncoded: false)
+        func file(_ id: UInt64, _ bytes: Int64) -> BulkEntry {
+            BulkEntry(
+                name: "f\(id)", type: fsobj_type_t(VREG.rawValue), fileID: id, linkCount: 1, allocated: bytes,
+                cloneID: id, cloneRefcount: 1)
+        }
+        func dir(_ name: String) -> BulkEntry {
+            BulkEntry(
+                name: name, type: fsobj_type_t(VDIR.rawValue), fileID: 0, linkCount: 1, allocated: 0, cloneID: nil,
+                cloneRefcount: nil)
+        }
+        let tree: [String: (device: UInt64, entries: [BulkEntry])] = [
+            root: (1, [file(1, 100), dir("mounted"), dir("same")]),
+            root + "/mounted": (2, [file(2, 5000)]),
+            root + "/same": (1, [file(3, 7)]),
+        ]
+        let sizer = SizeCalculator(readEntries: { path in
+            guard let read = tree[path] else { throw POSIXError(.ENOENT) }
+            return read
+        })
+        #expect(try sizer.measure(tmp) == TreeSize(bytes: 107, isUpperBound: false))
+    }
+
+    @Test func deepTreeKeepsOneDescriptorOpen() throws {
+        let tmp = try makeTemp()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        var bottom = tmp
+        for _ in 0..<300 { bottom = bottom.appending(path: "d", directoryHint: .isDirectory) }
+        try makeDir(bottom)
+        try writeFile(bottom.appending(path: "leaf.bin"), bytes: 100_000)
+
+        let size = try SizeCalculator().measure(tmp)
+        #expect(size.bytes == (try FoundationSizeOracle.allocatedSize(of: tmp)))
+        #expect(size.bytes >= 100_000)
+    }
+
     @Test func freeSpaceIsPositive() throws {
         let tmp = try makeTemp()
         defer { try? FileManager.default.removeItem(at: tmp) }
