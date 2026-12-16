@@ -2003,11 +2003,39 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         #expect(model.purgeableBytes == 0)
     }
 
-    /// A later cleanup before any manual scan adds to the records: they all are still dustpan's own.
-    @Test func recordsAccumulateUntilManualScan() async throws {
+    /// The records of a cleanup stay through its automatic rescan; a manual scan clears them (ruling 8).
+    @Test func recordsLiveUntilManualScan() async throws {
         let trash = try TempTrash()
         // The temp Trash and its files must outlive every use of the model, not just the last use of `trash`.
         defer { withExtendedLifetime(trash) {} }
+        let model = try twoCleanupModel(trash)
+        await model.scan()
+        await model.clean()
+        #expect(model.trashRecords.map(\.path.lastPathComponent) == ["org.example.app"])
+        #expect(model.purgeableBytes == FileFixture.appCache.size)
+        await model.scan()
+        #expect(model.trashRecords.isEmpty)
+    }
+
+    /// A later cleanup replaces the records, as it replaces the summary (ruling F1): the offer, the sheet and the
+    /// result line speak of the cleanup on screen, so the offer never weighs more than what that cleanup left in the
+    /// Trash.
+    @Test func secondCleanupReplacesRecords() async throws {
+        let trash = try TempTrash()
+        defer { withExtendedLifetime(trash) {} }
+        let model = try twoCleanupModel(trash)
+        await model.scan()
+        await model.clean()
+        model.toggleFile(FileFixture.installer.id)
+        await model.clean()
+        #expect(model.trashRecords.map(\.path.lastPathComponent) == ["Example-2.1.dmg"])
+        #expect(model.purgeableBytes == FileFixture.installer.size)
+        let summary = try #require(model.cleanupSummary)
+        #expect(model.purgeableBytes <= summary.stillInTrashBytes)
+    }
+
+    /// The first scan offers the app cache (preselected), the rescan after it the installer: both go to `trash`.
+    private func twoCleanupModel(_ trash: TempTrash) throws -> AppModel {
         let places = [
             FileFixture.appCache.id: try trash.put("org.example.app"),
             FileFixture.installer.id: try trash.put("Example-2.1.dmg"),
@@ -2018,20 +2046,11 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
                     FileCleanupResult(id: $0.id, title: $0.title, outcome: FileOutcome(trashedTo: places[$0.id]))
                 }, freeBefore: 1_000, freeAfter: 1_000, trashedBytes: items.reduce(0) { $0 + $1.size })
         })
-        let model = makeModel(
+        return makeModel(
             FakeScanner(Fixture.report([])),
             files: FakeFileScanner(
                 FileFixture.report([FileFixture.appCache]), FileFixture.report([FileFixture.installer])),
             fileCleaner: fileCleaner, trash: trash.locator)
-        await model.scan()
-        await model.clean()
-        #expect(model.trashRecords.map(\.path.lastPathComponent) == ["org.example.app"])
-        model.toggleFile(FileFixture.installer.id)
-        await model.clean()
-        #expect(model.trashRecords.map(\.path.lastPathComponent) == ["org.example.app", "Example-2.1.dmg"])
-        #expect(model.purgeableBytes == FileFixture.appCache.size + FileFixture.installer.size)
-        await model.scan()
-        #expect(model.trashRecords.isEmpty)
     }
 
     /// The log was emptied, 4 MiB expected back at once, nothing came back: the snapshot line, only when snapshots

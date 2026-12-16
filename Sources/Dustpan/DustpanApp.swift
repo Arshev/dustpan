@@ -69,7 +69,7 @@ struct ContentView: View {
                 set: { if !$0 { model.cancelPurge() } })
         ) {
             ConfirmPurgeSheet(
-                count: model.trashRecords.count,
+                records: model.trashRecords,
                 confirm: { Task { await model.purgeTrash() } },
                 cancel: { model.cancelPurge() })
         }

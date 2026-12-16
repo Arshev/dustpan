@@ -1,20 +1,24 @@
+import DustpanCore
 import SwiftUI
 
-/// The "for good" question before dustpan's own objects are removed from the Trash. "Cancel" removes nothing.
+/// The "for good" question before dustpan's own objects are removed from the Trash: it names every one of them with
+/// its size, as `ConfirmCleanSheet` names what cannot be undone. "Cancel" removes nothing.
 /// A sheet, not a `.confirmationDialog`: a dialog's buttons set the model-driven flag to false before the confirm
 /// action's `Task` runs, and the model refuses to purge unless its window is still open. A sheet's buttons do not
 /// dismiss it; the model closes it.
 struct ConfirmPurgeSheet: View {
-    /// Taken when the sheet opens: the model's own count shrinks once the purge ran, while the sheet still fades out.
-    @State private var count: Int
+    /// Taken when the sheet opens: the model's own records shrink once the purge ran, while the sheet still fades out.
+    @State private var records: [TrashRecord]
     let confirm: () -> Void
     let cancel: () -> Void
 
-    init(count: Int, confirm: @escaping () -> Void, cancel: @escaping () -> Void) {
-        _count = State(initialValue: count)
+    init(records: [TrashRecord], confirm: @escaping () -> Void, cancel: @escaping () -> Void) {
+        _records = State(initialValue: records)
         self.confirm = confirm
         self.cancel = cancel
     }
+
+    private var total: Int64 { records.reduce(0) { $0 + $1.bytes } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -26,12 +30,17 @@ struct ConfirmPurgeSheet: View {
                     Text("Delete from the Trash for good?", bundle: .module)
                         .font(.title3.weight(.semibold))
                 }
-                Text("\(count) items dustpan moved to the Trash will be deleted. Nothing else in the Trash is touched.", bundle: .module)
+                Text("\(records.count) items dustpan moved to the Trash will be deleted. Nothing else in the Trash is touched.", bundle: .module)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(22)
+            .padding([.horizontal, .top], 22)
+            .padding(.bottom, 14)
+
+            Divider()
+
+            details
 
             Divider()
 
@@ -52,5 +61,42 @@ struct ConfirmPurgeSheet: View {
             .padding(.vertical, 16)
         }
         .frame(width: 420)
+    }
+
+    /// Every object with its size, scrolling when long; then the total.
+    private var details: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(records.enumerated()), id: \.offset) { _, record in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(verbatim: record.title)
+                                .font(.callout)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .help(Text(verbatim: record.path.path(percentEncoded: false)))
+                            Spacer(minLength: 8)
+                            Text(verbatim: formattedBytes(record.bytes))
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                                .frame(minWidth: 56, alignment: .trailing)
+                        }
+                    }
+                }
+                .padding(.leading, 2)
+                Divider()
+                HStack {
+                    Spacer()
+                    Text("Total \(formattedBytes(total))", bundle: .module)
+                        .font(.callout.weight(.semibold))
+                        .monospacedDigit()
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(22)
+        }
+        .frame(maxHeight: 320)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }

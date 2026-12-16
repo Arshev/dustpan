@@ -67,9 +67,10 @@ enum SettingsKey {
     private let trashPurger: any TrashPurging
     private let snapshots: any SnapshotListing
 
-    /// What the cleanups since the last manual scan moved to the Trash and could record (ruling 6): only these may
-    /// be removed from it. Kept in memory until the next manual scan or quit (ruling 8); a purge drops all but the
-    /// records whose removal failed (ruling T6b).
+    /// What the cleanup on screen moved to the Trash and could record (ruling 6): only these may be removed from it.
+    /// Kept in memory until the next cleanup, which replaces them, a manual scan, or quit (ruling 8, amended by F1):
+    /// the offer, the sheet and the result line then speak of the same cleanup. A purge drops all but the records
+    /// whose removal failed (ruling T6b).
     private(set) var trashRecords: [TrashRecord] = []
     /// The "remove for good" window is open.
     private(set) var isConfirmingPurge = false
@@ -412,7 +413,8 @@ enum SettingsKey {
             trash: trashLocator, databases: databases, databaseResult: databaseResult, files: files,
             fileResult: fileResult, apps: apps, leftovers: leftovers, appResult: appResult, worktrees: chosen,
             worktreeResult: worktreeResult)
-        trashRecords += ledger.records
+        // The summary below replaces the last one: so do the records, or the offer would name objects it does not show.
+        trashRecords = ledger.records
         var summary = CleanupSummary(
             databases: databaseResult, files: fileResult, apps: appResult, worktrees: worktreeResult)
         summary.untrackedTrashCount = ledger.untracked

@@ -232,34 +232,39 @@ import Testing
     }
 
     /// Items in the Trash and the offer to remove dustpan's own: the button, one object not found there and a dump
-    /// that stays. No model: nothing here can reach the real Trash.
+    /// that stays. The offer weighs what the cache recorded in the Trash weighs; the installer is the object not
+    /// found. No model: nothing here can reach the real Trash.
     @Test(arguments: Snapshot.Look.allCases)
     func resultWithPurgeButton(_ look: Snapshot.Look) async {
         var summary = Self.trashedSummary()
         summary.untrackedTrashCount = 1
         summary.dumpsInTrash = 1
+        let records = Self.records(for: [FileFixture.appCache])
         await checkResult(
-            "result-purge-button", summary, look: look, height: 300, purgeableBytes: 490_000_000, askToPurge: {})
+            "result-purge-button", summary, look: look, height: 300,
+            purgeableBytes: records.reduce(0) { $0 + $1.bytes }, askToPurge: {})
     }
 
     /// After the removal: what left the Trash, one object no longer there, one that could not be removed (the
-    /// button stays for another try).
+    /// button stays for another try, and weighs only that one). The records are the cleanup's own trashed items.
     @Test(arguments: Snapshot.Look.allCases)
     func resultAfterPurge(_ look: Snapshot.Look) async {
-        var summary = Self.trashedSummary()
-        let records = ["old-cache", "gone-tree", "locked-dir"].enumerated().map { index, name in
-            TrashRecord(
-                path: URL(filePath: "\(Fixture.root)/.Trash/\(name)"), device: 1, inode: UInt64(index + 1),
-                bytes: 100_000_000 * Int64(index + 1), title: name)
-        }
-        summary.purge = TrashPurgeReport(
+        let cleaned = [FileFixture.appCache, FileFixture.uvCache, FileFixture.installer]
+        var summary = CleanupSummary(
+            databases: nil, files: FileFixture.cleanedAll(cleaned, freeBefore: 50_000_000_000), worktrees: nil)
+        let records = Self.records(for: cleaned)
+        let purge = TrashPurgeReport(
             results: [
                 PurgeResult(record: records[0]), PurgeResult(record: records[1], error: .gone),
                 PurgeResult(record: records[2], error: .removeFailed("Operation not permitted")),
-            ], freeBefore: 50_000_000_000, freeAfter: 50_100_000_000)
-        summary.freeAfter = 50_100_000_000
+            ], freeBefore: summary.freeAfter, freeAfter: summary.freeAfter + records[0].bytes)
+        summary.purge = purge
+        summary.freeAfter = purge.freeAfter
+        // What stays for another try, as the model keeps it: the records whose removal failed.
+        let retry = purge.results.filter { if case .removeFailed = $0.error { true } else { false } }
         await checkResult(
-            "result-after-purge", summary, look: look, height: 300, purgeableBytes: 300_000_000, askToPurge: {})
+            "result-after-purge", summary, look: look, height: 300,
+            purgeableBytes: retry.reduce(0) { $0 + $1.record.bytes }, askToPurge: {})
     }
 
     /// Little came back though much was expected: the snapshot explanation and its command.
@@ -274,8 +279,18 @@ import Testing
     /// The "for good" question before dustpan's own objects leave the Trash.
     @Test(arguments: Snapshot.Look.allCases)
     func confirmationSheetPurge(_ look: Snapshot.Look) async {
-        await check("confirm-sheet-purge", look: look, size: CGSize(width: 420, height: 170)) {
-            ConfirmPurgeSheet(count: 3, confirm: {}, cancel: {})
+        let records = Self.records(for: [FileFixture.appCache, FileFixture.uvCache, FileFixture.installer])
+        await check("confirm-sheet-purge", look: look, size: CGSize(width: 420, height: 300)) {
+            ConfirmPurgeSheet(records: records, confirm: {}, cancel: {})
+        }
+    }
+
+    /// The records a cleanup of these file items leaves: in the fixture's Trash, with the scanned size and title.
+    private static func records(for items: [FileItem]) -> [TrashRecord] {
+        items.enumerated().map { index, item in
+            TrashRecord(
+                path: Fixture.url(".Trash/\(item.id.lastPathComponent)"), device: 1, inode: UInt64(index + 1),
+                bytes: item.size, title: item.title)
         }
     }
 
