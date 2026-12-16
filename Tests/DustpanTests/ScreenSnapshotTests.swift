@@ -15,7 +15,9 @@ import Testing
             scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(),
             databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(), fileCleaner: FakeFileCleaner(),
             appScanner: FakeAppScanner(), appCleaner: FakeAppCleaner(), appQuitter: FakeAppQuitter(),
-            freeSpace: { 50_000_000_000 }, environment: [:],
+            openURL: { _ in }, freeSpace: { 50_000_000_000 },
+            trashLocator: FakeTrashLocator.nowhere, trashPurger: FakeTrashPurger(), snapshots: FakeSnapshots(),
+            environment: [:],
             home: URL(filePath: Fixture.root))
         await check("empty-start", look: look, size: Self.window) { ContentView(model: model) }
     }
@@ -135,7 +137,9 @@ import Testing
             scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(),
             databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(report), fileCleaner: FakeFileCleaner(),
             appScanner: FakeAppScanner(), appCleaner: FakeAppCleaner(), appQuitter: FakeAppQuitter(),
-            openURL: { _ in }, freeSpace: { 50_000_000_000 }, environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev"],
+            openURL: { _ in }, freeSpace: { 50_000_000_000 },
+            trashLocator: FakeTrashLocator.nowhere, trashPurger: FakeTrashPurger(), snapshots: FakeSnapshots(),
+            environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev"],
             home: URL(filePath: Fixture.root))
         await model.scan()
         await check("results-junk-dev", look: look, size: CGSize(width: 640, height: 770)) {
@@ -159,6 +163,7 @@ import Testing
             databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(FileFixture.report([guessed])),
             fileCleaner: FakeFileCleaner(), appScanner: FakeAppScanner(), appCleaner: FakeAppCleaner(),
             appQuitter: FakeAppQuitter(), openURL: { _ in }, freeSpace: { 50_000_000_000 },
+            trashLocator: FakeTrashLocator.nowhere, trashPurger: FakeTrashPurger(), snapshots: FakeSnapshots(),
             environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev"], home: URL(filePath: Fixture.root))
         await model.scan()
         await check("upper-bound-row", look: look, size: CGSize(width: 640, height: 300)) {
@@ -180,7 +185,9 @@ import Testing
             scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(),
             databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(files), fileCleaner: FakeFileCleaner(),
             appScanner: FakeAppScanner(), appCleaner: FakeAppCleaner(), appQuitter: FakeAppQuitter(),
-            openURL: { _ in }, freeSpace: { 50_000_000_000 }, environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev"],
+            openURL: { _ in }, freeSpace: { 50_000_000_000 },
+            trashLocator: FakeTrashLocator.nowhere, trashPurger: FakeTrashPurger(), snapshots: FakeSnapshots(),
+            environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev"],
             home: URL(filePath: Fixture.root))
         await model.scan()
         await check("app-data-pending-header", look: look, size: CGSize(width: 640, height: 360)) {
@@ -311,7 +318,9 @@ import Testing
             databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(), fileCleaner: FakeFileCleaner(),
             appScanner: FakeAppScanner(AppFixture.report(skipped: [Fixture.url("Applications/Broken.app")])),
             appCleaner: FakeAppCleaner(), appQuitter: FakeAppQuitter(), openURL: { _ in },
-            freeSpace: { 50_000_000_000 }, environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev"],
+            freeSpace: { 50_000_000_000 },
+            trashLocator: FakeTrashLocator.nowhere, trashPurger: FakeTrashPurger(), snapshots: FakeSnapshots(),
+            environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev"],
             home: URL(filePath: Fixture.root))
         await model.scan()
         model.toggleApp(AppFixture.sample.id)
@@ -449,7 +458,9 @@ import Testing
             scanner: FakeScanner(report), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(databases),
             databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(), fileCleaner: FakeFileCleaner(),
             appScanner: FakeAppScanner(), appCleaner: FakeAppCleaner(), appQuitter: FakeAppQuitter(),
-            freeSpace: { 50_000_000_000 }, environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev:\(Fixture.root)/Projects"],
+            openURL: { _ in }, freeSpace: { 50_000_000_000 },
+            trashLocator: FakeTrashLocator.nowhere, trashPurger: FakeTrashPurger(), snapshots: FakeSnapshots(),
+            environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev:\(Fixture.root)/Projects"],
             home: URL(filePath: Fixture.root))
         await model.scan()
         return model

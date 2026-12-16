@@ -645,13 +645,8 @@ func formattedBytes(_ bytes: Int64) -> String {
     return formatter.string(fromByteCount: bytes)
 }
 
-/// The size of a row or of the Clean button: "up to N" when it is only an upper bound.
-func formattedBytes(_ bytes: Int64, upperBound: Bool) -> String {
-    let text = formattedBytes(bytes)
-    return upperBound ? String(localized: "up to \(text)", bundle: .module) : text
-}
-
-/// As `formattedBytes(_:upperBound:)`, but a `Text`, so "up to" follows the view's locale environment.
+/// The size of a row or of the Clean button: "up to N" when it is only an upper bound. A `Text`, so "up to" follows
+/// the view's locale environment.
 func sizeText(_ bytes: Int64, upperBound: Bool) -> Text {
     upperBound
         ? Text("up to \(formattedBytes(bytes))", bundle: .module) : Text(verbatim: formattedBytes(bytes))
