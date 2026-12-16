@@ -125,10 +125,10 @@ public struct ProjectArtifactScanner: Sendable {
         // Tracked paths (R4): compared here with Unicode case folding, because git's `icase` folds ASCII only and a
         // case-insensitive volume treats `über/` and `Über/` as one folder. Any match drops the candidate.
         if !offered.isEmpty {
-            let tracked = try await git.trackedPaths(in: root).map(Self.folded)
+            let tracked = try await git.trackedPaths(in: root).map(apfsFolded)
             let trackedSet = Set(tracked)
             offered.removeAll { candidate in
-                let name = Self.folded(candidate.relative)
+                let name = apfsFolded(candidate.relative)
                 if candidate.kind == .log { return trackedSet.contains(name) }
                 // The folder itself tracked (a file under another spelling), or anything inside it.
                 let prefix = name + "/"
@@ -163,14 +163,6 @@ public struct ProjectArtifactScanner: Sendable {
                     selectable: !busy, preselected: !busy))
         }
         return items
-    }
-
-    /// The key under which a case-insensitive APFS volume sees one name: NFD, case folding, NFD again, then
-    /// upper- and lower-casing (folding alone leaves apart a few letters APFS joins, e.g. U+1C80 and "В").
-    /// It may join more than APFS does (dotless "ı" and "I"): that only drops a candidate, the safe direction.
-    static func folded(_ path: String) -> String {
-        path.decomposedStringWithCanonicalMapping.folding(options: .caseInsensitive, locale: nil)
-            .decomposedStringWithCanonicalMapping.uppercased().lowercased()
     }
 
     /// True when a `.git` (file or folder) lies anywhere inside `folder`. The entry type comes from `readdir`

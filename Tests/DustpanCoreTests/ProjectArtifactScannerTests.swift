@@ -306,7 +306,7 @@ struct ProjectArtifactScannerTests {
     }
 
     @Test func foldJoinsWhatApfsJoins() {
-        let fold = ProjectArtifactScanner.folded
+        let fold = apfsFolded
         #expect(fold("caf\u{E9}") == fold("CAFE\u{301}"))
         #expect(fold("\u{1C80}") == fold("\u{412}"))
         #expect(fold("\u{1C84}") == fold("\u{422}"))
