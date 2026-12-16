@@ -17,6 +17,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin_dir/Dustpan" "$app/Contents/MacOS/Dustpan"
 cp -R "$bin_dir/dustpan_Dustpan.bundle" "$app/Contents/Resources/"
+cp Sources/Dustpan/Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 
 write_info_plist "$app" "$version" "$build"
 

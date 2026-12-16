@@ -26,6 +26,7 @@ check "plist lints" "$plist: OK" "$(plutil -lint "$plist")"
 check "short version" 0.1.0 "$(plutil -extract CFBundleShortVersionString raw "$plist")"
 check "build number" 42 "$(plutil -extract CFBundleVersion raw "$plist")"
 check "identifier" io.github.arshev.dustpan "$(plutil -extract CFBundleIdentifier raw "$plist")"
+check "icon file" AppIcon "$(plutil -extract CFBundleIconFile raw "$plist" 2>&1)"
 
 # read_version: valid inputs (trailing space or newline is fine).
 printf '0.1.0\n' > "$tmp/v"

@@ -27,6 +27,8 @@ write_info_plist() {
     <string>io.github.arshev.dustpan</string>
     <key>CFBundleName</key>
     <string>dustpan</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleShortVersionString</key>
     <string>$version</string>
     <key>CFBundleVersion</key>
