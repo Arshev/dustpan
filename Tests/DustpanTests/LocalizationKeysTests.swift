@@ -14,6 +14,8 @@ import Testing
     /// A localized literal in the code: its text split at the interpolations.
     struct SourceKey: Hashable, CustomStringConvertible {
         var segments: [String]
+        /// The source text of each interpolation, in order.
+        var arguments: [String] = []
         var location: String
         var description: String { "\(segments.joined(separator: "\\(…)")) at \(location)" }
     }
@@ -35,20 +37,22 @@ import Testing
                 let quote = text.utf16.index(text.utf16.startIndex, offsetBy: match.range.upperBound)
                 let line = text[..<quote].count(where: \.isNewline) + 1
                 let location = "\(file.lastPathComponent):\(line)"
-                guard let segments = parseLiteral(text[quote...])?.segments else {
+                guard let literal = parseLiteral(text[quote...]) else {
                     Issue.record("cannot read the literal at \(location)")
                     continue
                 }
-                keys.append(SourceKey(segments: segments, location: location))
+                keys.append(SourceKey(segments: literal.segments, arguments: literal.arguments, location: location))
             }
         }
         return keys
     }
 
     /// Reads a Swift string literal that starts right after its opening quote: its text split at each `\(…)`
-    /// interpolation, and where it ends. nil for a multi-line or unterminated literal.
-    static func parseLiteral(_ text: Substring) -> (segments: [String], end: Substring.Index)? {
+    /// interpolation, the source text of each interpolation, and where it ends. nil for a multi-line or unterminated
+    /// literal.
+    static func parseLiteral(_ text: Substring) -> (segments: [String], arguments: [String], end: Substring.Index)? {
         var segments = [""]
+        var arguments: [String] = []
         var index = text.startIndex
         func next() -> Character? {
             guard index < text.endIndex else { return nil }
@@ -74,12 +78,14 @@ import Testing
         }
         while let char = next() {
             switch char {
-            case "\"": return (segments, index)
+            case "\"": return (segments, arguments, index)
             case "\n": return nil
             case "\\":
                 switch next() {
                 case "(":
+                    let start = index
                     guard skipInterpolation() else { return nil }
+                    arguments.append(String(text[start..<text.index(before: index)]))
                     segments.append("")
                 case "n": segments[segments.count - 1].append("\n")
                 case "t": segments[segments.count - 1].append("\t")
@@ -145,6 +151,8 @@ import Testing
         #expect(
             Self.parseLiteral(#"\(a) and \(f("x)\("y")", g(1))) \"q\"" + rest"#[...])?.segments
                 == ["", " and ", " \"q\""])
+        #expect(
+            Self.parseLiteral(#"\(formattedBytes(n)) of \(count)""#[...])?.arguments == ["formattedBytes(n)", "count"])
         #expect(Self.parseLiteral("multi\nline\""[...]) == nil)
         #expect(Self.parseLiteral("unterminated"[...]) == nil)
         #expect(Self.format("Could not remove %@: %@").types == ["@", "@"])
@@ -159,12 +167,34 @@ import Testing
 
         var matched = Set<String>()
         for literal in used {
-            let candidates = keys.filter { Self.format($0).segments == literal.segments }
+            let candidates = Self.disambiguated(keys.filter { Self.format($0).segments == literal.segments }, literal)
             #expect(candidates.count == 1, "\(literal): \(candidates.isEmpty ? "not in the catalog" : "ambiguous: \(candidates)")")
             matched.formUnion(candidates)
         }
         let unused = Set(keys).subtracting(matched).sorted()
         #expect(unused.isEmpty, "keys no code uses: \(unused)")
+    }
+
+    /// Keys that read the same and differ only in their specifiers ("%lld selected", "%@ selected"): SwiftUI picks one
+    /// by the argument's type, which the source text does not tell in general. A size is always text, through
+    /// `formattedBytes(…)`, so such a key is told by where its `%@` stand. Unambiguous candidates pass unchanged.
+    static func disambiguated(_ candidates: [String], _ literal: SourceKey) -> [String] {
+        guard candidates.count > 1 else { return candidates }
+        let text = literal.arguments.map { $0.hasPrefix("formattedBytes(") }
+        return candidates.filter { key in
+            let types = format(key).types
+            return types.count == text.count && zip(types, text).allSatisfy { ($0 == "@") == $1 }
+        }
+    }
+
+    @Test func keysThatDifferOnlyBySpecifierAreToldBySizes() {
+        let keys = ["%lld selected", "%@ selected"]
+        func literal(_ argument: String) -> SourceKey {
+            SourceKey(segments: ["", " selected"], arguments: [argument], location: "here")
+        }
+        #expect(Self.disambiguated(keys, literal("formattedBytes(bytes)")) == ["%@ selected"])
+        #expect(Self.disambiguated(keys, literal("model.selection.count")) == ["%lld selected"])
+        #expect(Self.disambiguated(["%@ not found"], literal("tool")) == ["%@ not found"])
     }
 
     @Test func everyLineWithTheModuleBundleIsSeenByTheParser() throws {

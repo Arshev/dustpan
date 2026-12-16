@@ -21,6 +21,26 @@
         }
       }
     },
+    "%@ selected": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отмечено: %@"
+          }
+        }
+      }
+    },
+    "%@ was not removed — its files were kept": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приложение «%@» не удалено — его файлы оставлены"
+          }
+        }
+      }
+    },
     "%@: password required — dustpan does not guess passwords": {
       "localizations": {
         "ru": {
@@ -37,6 +57,110 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@: сервер не ответил"
+          }
+        }
+      }
+    },
+    "%lld apps": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld app"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld apps"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld приложение"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld приложения"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld приложений"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld приложения"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld apps moved to the Trash": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld app moved to the Trash"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld apps moved to the Trash"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld приложение перемещено в Корзину"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld приложения перемещены в Корзину"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld приложений перемещено в Корзину"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld приложения перемещено в Корзину"
+                }
+              }
+            }
           }
         }
       }
@@ -717,6 +841,58 @@
         }
       }
     },
+    "+ %lld leftovers": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "+ %lld leftover"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "+ %lld leftovers"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "+ %lld файл"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "+ %lld файла"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "+ %lld файлов"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "+ %lld файла"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "a folder inside could not be read": {
       "localizations": {
         "ru": {
@@ -799,12 +975,42 @@
         }
       }
     },
+    "App leftovers": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Файлы приложений"
+          }
+        }
+      }
+    },
+    "Apps": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приложения"
+          }
+        }
+      }
+    },
     "apps need it": {
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
             "value": "нужно приложениям"
+          }
+        }
+      }
+    },
+    "asks for a password": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "попросит пароль"
           }
         }
       }
@@ -855,6 +1061,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Изменённые файлы"
+          }
+        }
+      }
+    },
+    "changed since the scan": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "изменилось после сканирования"
           }
         }
       }
@@ -1139,6 +1355,26 @@
         }
       }
     },
+    "Finder did not move it": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finder не переместил его"
+          }
+        }
+      }
+    },
+    "Finder: %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finder: %@"
+          }
+        }
+      }
+    },
     "Free: %@": {
       "localizations": {
         "ru": {
@@ -1205,6 +1441,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "git сообщил об ошибке"
+          }
+        }
+      }
+    },
+    "gone": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "его больше нет"
           }
         }
       }
@@ -1561,6 +1807,26 @@
         }
       }
     },
+    "may be shared": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "может быть общим"
+          }
+        }
+      }
+    },
+    "may belong to another app": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "может принадлежать другому приложению"
+          }
+        }
+      }
+    },
     "merged": {
       "localizations": {
         "ru": {
@@ -1577,6 +1843,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "перемещено или на неподключённом диске"
+          }
+        }
+      }
+    },
+    "Never opened": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не открывалось"
           }
         }
       }
@@ -1631,6 +1907,16 @@
         }
       }
     },
+    "not allowed": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "не разрешено"
+          }
+        }
+      }
+    },
     "not enough free space for the dump": {
       "localizations": {
         "ru": {
@@ -1657,6 +1943,68 @@
           "stringUnit": {
             "state": "translated",
             "value": "Открыть настройки"
+          }
+        }
+      }
+    },
+    "Opened %lld days ago": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Opened %lld day ago"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Opened %lld days ago"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Открывалось %lld дн. назад"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Открывалось %lld дн. назад"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Открывалось %lld дн. назад"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Открывалось %lld дн. назад"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Opened today": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открывалось сегодня"
           }
         }
       }
@@ -1707,6 +2055,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Внутри другие репозитории — уйдут в Корзину вместе с ним"
+          }
+        }
+      }
+    },
+    "outside its folder": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "вне своей папки"
           }
         }
       }
@@ -1913,6 +2271,16 @@
         }
       }
     },
+    "Quit": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Закрыть"
+          }
+        }
+      }
+    },
     "recent": {
       "localizations": {
         "ru": {
@@ -1991,6 +2359,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Данные с сервера ни разу не загружались"
+          }
+        }
+      }
+    },
+    "running": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "запущено"
           }
         }
       }
@@ -2241,6 +2619,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Кэши пользователя"
+          }
+        }
+      }
+    },
+    "Version %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Версия %@"
           }
         }
       }

@@ -19,12 +19,27 @@ What it covers:
   runtime is installed nowhere), and `node_modules`, `target`, coverage and big logs that git ignores in idle git
   checkouts. Xcode Archives and DeviceSupport are shown but never preselected; `Docker.raw` is only shown, with a hint
   to run `docker system prune`.
-- **Worktrees** and **Postgres databases**, described below.
+- **Apps**, **Worktrees** and **Postgres databases**, described below.
 
 Files go to the Trash; only what programs recreate on their own is preselected, and a group's checkbox never selects
 what apps need or what macOS owns: those take their own click. Big project logs are emptied in place and simulators
 are deleted with `xcrun simctl`; both ask first, by name. Anything a running program uses is left alone, and nothing
 in a checkout is touched while a program works in it.
+
+**Apps.** Lists the `.app` bundles directly inside `/Applications` and `~/Applications` and removes the ones you pick,
+together with the files they leave in `~/Library` (Application Support, Caches, Preferences, Containers, Saved
+Application State and the like), found by the app's bundle identifier and its name. Nothing is preselected: removing an
+app is always your decision. Everything goes to the Trash, so it can be put back.
+
+- **Not touched:** apps in subfolders of `/Applications` (their suite has its own uninstaller), dustpan itself, anything
+  on the read-only system volume (`/System/Applications`, so `Safari` too), and leftovers outside `~/Library`
+  (`~/.config`, `~/.vscode` and the like). Folders that other apps may share (group containers, login agents) or that
+  another installed app may own are shown but not preselected.
+- **Running apps** cannot be selected; the row has a Quit button that asks the app politely to quit (never a force
+  quit) and rescans.
+- If the app or its folder is not writable by you, the row says it will ask for a password and Finder asks for it. If
+  you cancel, the app and its leftovers stay as they were.
+- Apps are not counted in "found" or "can free up", only in "Clean N" for what you selected.
 
 **Full Disk Access.** dustpan asks for it (a note with a button that opens the setting) when it cannot read a folder under `~/Library`:
 macOS hides the caches inside app containers from programs that lack it. Without it, dustpan still works with what it can see and shows how many folders it skipped.

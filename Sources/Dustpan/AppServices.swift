@@ -1,3 +1,4 @@
+import AppKit
 import DustpanCore
 import Foundation
 
@@ -222,3 +223,148 @@ private func inUseProbe(runner: ProcessRunner, tools: ToolLocator) -> InUseProbe
 /// System Settings, Privacy & Security, Full Disk Access.
 let fullDiskAccessSettingsURL = URL(
     string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!
+
+// MARK: - Apps
+
+/// Lists the installed applications with their leftovers. The app uses `LiveAppScanner`; tests pass a fake.
+protocol AppScanning: Sendable {
+    func scan() async -> AppScanReport
+}
+
+/// Moves the chosen applications and their chosen leftovers to the Trash. The app uses `LiveAppCleaner`; tests pass
+/// a fake.
+protocol AppCleaning: Sendable {
+    /// - Parameters:
+    ///   - leftovers: the chosen leftovers of each application, by its id.
+    ///   - alsoRemoved: paths the same cleanup already moved, or will move, to the Trash: leftovers inside them go
+    ///     with them.
+    func clean(_ apps: [AppItem], leftovers: [URL: [AppLeftover]], alsoRemoved: [URL]) async -> AppCleanupReport
+}
+
+/// Asks a running application to quit. The app uses `WorkspaceQuitter`; tests pass a fake.
+protocol AppQuitting: Sendable {
+    /// A polite `terminate()`, never a forced one; returns when it quit or after a while.
+    func quit(_ app: AppItem) async
+}
+
+/// dustpan's own identifier: never listed, whatever the running build says.
+private let dustpanBundleID = "io.github.arshev.dustpan"
+
+/// The real application scan: the top level of `/Applications` and `~/Applications`, leftovers in `~/Library`, one
+/// lsof and ps snapshot, the running applications and Spotlight's last-used dates.
+struct LiveAppScanner: AppScanning {
+    var home: URL = FileManager.default.homeDirectoryForCurrentUser
+    var tools = ToolLocator()
+
+    func scan() async -> AppScanReport {
+        let roots = [
+            URL(filePath: "/Applications", directoryHint: .isDirectory),
+            home.appending(path: "Applications", directoryHint: .isDirectory),
+        ]
+        var excludedIDs: Set<String> = [dustpanBundleID]
+        if let own = Bundle.main.bundleIdentifier { excludedIDs.insert(own) }
+        let scanner = AppScanner(
+            roots: roots, otherAppRoots: roots + [URL(filePath: "/System/Applications", directoryHint: .isDirectory)],
+            library: home.appending(path: "Library", directoryHint: .isDirectory), excludedBundleIDs: excludedIDs,
+            excludedPaths: [Bundle.main.bundleURL], isReadOnlyVolume: isOnReadOnlyVolume,
+            running: WorkspaceRunningApps(), lastUsed: SpotlightLastUsed())
+        let usage = await inUseProbe(runner: ProcessRunner(), tools: tools).snapshot()
+        return await scanner.scan(usage: usage)
+    }
+}
+
+/// Unknown counts as read-only: such a package is not listed, the safe direction.
+@Sendable private func isOnReadOnlyVolume(_ url: URL) -> Bool {
+    (try? url.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly) ?? true
+}
+
+/// The real cleanup: packages through Finder (`NSWorkspace.recycle`, which asks for a password when needed),
+/// leftovers through the Trash, each after a fresh lsof and ps snapshot; free space is measured at `home`.
+struct LiveAppCleaner: AppCleaning {
+    let home: URL
+    var tools = ToolLocator()
+
+    func clean(_ apps: [AppItem], leftovers: [URL: [AppLeftover]], alsoRemoved: [URL]) async -> AppCleanupReport {
+        let runner = ProcessRunner()
+        // Leftovers only ever go to the Trash: no simulator is deleted here.
+        let files = FileRemover(trash: FileManagerTrash(), simulators: SimulatorClient(runner: runner, xcrun: nil))
+        return await AppCleanupExecutor(
+            remover: AppRemover(recycler: WorkspaceRecycler(), running: WorkspaceRunningApps()), files: files,
+            usage: inUseProbe(runner: runner, tools: tools), freeSpaceAt: home
+        ).clean(apps, leftovers: leftovers, alsoRemoved: alsoRemoved)
+    }
+}
+
+/// The applications running now, as Launch Services knows them.
+struct WorkspaceRunningApps: RunningAppsListing {
+    func running() async -> [RunningApp] {
+        await MainActor.run {
+            NSWorkspace.shared.runningApplications.map {
+                RunningApp(bundleURL: $0.bundleURL, bundleID: $0.bundleIdentifier, processID: $0.processIdentifier)
+            }
+        }
+    }
+}
+
+/// Spotlight's `kMDItemLastUsedDate`; nil when Spotlight is off or never saw it opened.
+struct SpotlightLastUsed: LastUsedReading {
+    func lastUsed(_ app: URL) -> Date? {
+        NSMetadataItem(url: app)?.value(forAttribute: kMDItemLastUsedDate as String) as? Date
+    }
+}
+
+/// Moves a package to the Trash through Finder. Whether it really left its place is `AppRemover`'s check.
+struct WorkspaceRecycler: AppRecycling {
+    func recycle(_ app: URL) async throws -> URL? {
+        let moved = try await NSWorkspace.shared.recycle([app])
+        // One package in, at most one place out, whatever spelling of the URL Finder keys it by.
+        return moved[app] ?? moved.values.first
+    }
+}
+
+/// Asks the application's processes to quit with `terminate()` (never `forceTerminate()`: unsaved work stays the
+/// user's call), then waits up to five seconds for them to go.
+struct WorkspaceQuitter: AppQuitting {
+    static let patience: Duration = .seconds(5)
+    static let pollInterval: Duration = .milliseconds(200)
+
+    /// The scanner's "running" rule: a process of the same canonical package, or with the same bundle identifier.
+    /// - Parameter target: the `realpath` of the package (nil when it is gone).
+    static func isProcess(
+        bundleURL: URL?, bundleID: String?, ofPackage target: String?, identifiedAs appID: String?
+    ) -> Bool {
+        if let bundleURL, let target, realPath(bundleURL) == target { return true }
+        if let appID, bundleID == appID { return true }
+        return false
+    }
+
+    func quit(_ app: AppItem) async {
+        let target = realPath(app.id)
+        let bundleID = app.info.bundleID
+        let pids: [pid_t] = await MainActor.run {
+            let matching = NSWorkspace.shared.runningApplications.filter { running in
+                Self.isProcess(
+                    bundleURL: running.bundleURL, bundleID: running.bundleIdentifier, ofPackage: target,
+                    identifiedAs: bundleID)
+            }
+            for running in matching { running.terminate() }
+            return matching.map(\.processIdentifier)
+        }
+        guard !pids.isEmpty else { return }
+        let deadline = ContinuousClock.now + Self.patience
+        while ContinuousClock.now < deadline {
+            let gone = await MainActor.run {
+                pids.allSatisfy { NSRunningApplication(processIdentifier: $0)?.isTerminated ?? true }
+            }
+            if gone { return }
+            try? await Task.sleep(for: Self.pollInterval)
+        }
+    }
+}
+
+/// The `realpath(3)` of a path without a trailing slash; nil when it does not exist.
+private func realPath(_ url: URL) -> String? {
+    guard let real = realpath(url.path(percentEncoded: false), nil) else { return nil }
+    defer { free(real) }
+    return String(cString: real)
+}

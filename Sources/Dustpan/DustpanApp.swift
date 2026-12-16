@@ -32,6 +32,7 @@ struct ContentView: View {
                 }
                 FileCardView(model: model, section: .junk)
                 FileCardView(model: model, section: .developer)
+                AppsCardView(model: model)
                 WorktreeCardView(model: model)
                 DatabaseCardView(model: model)
             }

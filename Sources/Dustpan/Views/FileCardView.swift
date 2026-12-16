@@ -141,6 +141,9 @@ struct FileCardView: View {
             return report.missingTools
                 .filter { $0 != "lsof" && !(gitShownElsewhere && $0 == "git") }
                 .map(Note.notFound)
+        // The Apps section has its own card; `FileCardView` is never shown for it.
+        case .apps:
+            return []
         }
     }
 

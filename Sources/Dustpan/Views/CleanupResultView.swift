@@ -2,7 +2,7 @@ import DustpanCore
 import SwiftUI
 
 /// What the last cleanup really did, across all sections: space freed on the disk, what waits in the Trash
-/// (worktrees, files and dumps), how many items went where, branches and commits kept, and every failure by item.
+/// (worktrees, files, applications and dumps), how many items went where, branches and commits kept, and every failure by item.
 struct CleanupResultView: View {
     let summary: CleanupSummary
     /// Items as they were when cleaned, to name them after the rescan dropped them.
@@ -20,17 +20,22 @@ struct CleanupResultView: View {
 
     /// All sections together. Partly removed worktrees (problems after the move) count as failures, not as success;
     /// a database counts as removed only without an error (its dump may be in the Trash while the `DROP` failed); a
-    /// file item that went with a selected folder around it is not counted at all.
+    /// file item or leftover that went with a selected folder around it is not counted at all. An application counts
+    /// once; the leftovers of a removed one count as file items, those of one that stayed were only kept.
     static func headline(of summary: CleanupSummary) -> Headline {
         let worktrees = summary.worktrees?.results ?? []
         let databases = summary.databases?.results ?? []
-        let files = (summary.files?.results ?? []).filter { !$0.skippedAsNested }
+        let apps = summary.apps?.results ?? []
+        let leftovers = apps.filter { $0.error == nil }.flatMap(\.leftovers)
+        let files = ((summary.files?.results ?? []) + leftovers).filter { !$0.skippedAsNested }
         let dropped = databases.filter { $0.error == nil }.count
         let cleanedFiles = files.filter { $0.outcome != nil }.count
-        let removed = worktrees.filter { $0.outcome != nil }.count + dropped + cleanedFiles
-        let total = worktrees.count + databases.count + files.count
+        let removedApps = apps.filter { $0.error == nil }.count
+        let removed = worktrees.filter { $0.outcome != nil }.count + dropped + cleanedFiles + removedApps
+        let total = worktrees.count + databases.count + files.count + apps.count
         if removed == 0 && total > 0 { return .nothingRemoved }
-        let clean = worktrees.filter { $0.outcome?.problems.isEmpty == true }.count + dropped + cleanedFiles
+        let clean =
+            worktrees.filter { $0.outcome?.problems.isEmpty == true }.count + dropped + cleanedFiles + removedApps
         return clean == total ? .allRemoved : .someFailed
     }
 
@@ -69,11 +74,14 @@ struct CleanupResultView: View {
                 line("trash", Text("\(formattedBytes(summary.trashedBytes)) in Trash — space returns after you empty it", bundle: .module))
             }
             fileCountLines
-            // In the order they were cleaned: databases, files, worktrees.
+            // In the order they were cleaned: databases, files, applications, worktrees.
             ForEach(summary.databases?.results ?? [], id: \.id) { result in
                 details(result)
             }
             ForEach(Array((summary.files?.results ?? []).enumerated()), id: \.offset) { _, result in
+                details(result)
+            }
+            ForEach(Array((summary.apps?.results ?? []).enumerated()), id: \.offset) { _, result in
                 details(result)
             }
             ForEach(summary.worktrees?.results ?? [], id: \.id) { result in
@@ -151,15 +159,38 @@ struct CleanupResultView: View {
     }
 
     @ViewBuilder private var fileCountLines: some View {
+        let apps = summary.apps?.results ?? []
+        let removedApps = apps.filter { $0.error == nil }
+        if !removedApps.isEmpty {
+            line("square.grid.2x2", Text("\(removedApps.count) apps moved to the Trash", bundle: .module), slot: "trash")
+        }
         let counts = Self.fileCounts(summary.files?.results ?? [], items: files)
-        if counts.trashed > 0 {
-            line("trash", Text("\(counts.trashed) items moved to the Trash", bundle: .module))
+        // Leftovers only ever go to the Trash: they count with the file items there.
+        let trashed = counts.trashed + removedApps.flatMap(\.leftovers).count { $0.outcome != nil }
+        if trashed > 0 {
+            line("trash", Text("\(trashed) items moved to the Trash", bundle: .module))
         }
         if counts.emptied > 0 {
             line("scissors", Text("\(counts.emptied) logs emptied", bundle: .module), slot: "trash")
         }
         if counts.simulators > 0 {
             line("ipad.and.iphone", Text("\(counts.simulators) simulators deleted", bundle: .module), slot: "trash")
+        }
+    }
+
+    /// Why an application was not removed, and that its files were kept with it; why a leftover was not removed.
+    @ViewBuilder private func details(_ result: AppCleanupResult) -> some View {
+        if let error = result.error {
+            line(
+                "exclamationmark.triangle", Text("Could not remove \(result.name): \(reason(error))", bundle: .module),
+                tint: .orange)
+            if !result.leftovers.isEmpty {
+                line("doc.on.doc", Text("\(result.name) was not removed — its files were kept", bundle: .module))
+            }
+        } else {
+            ForEach(Array(result.leftovers.enumerated()), id: \.offset) { _, leftover in
+                details(leftover)
+            }
         }
     }
 
@@ -270,6 +301,20 @@ struct CleanupResultView: View {
             Text("simctl could not delete it: \(detail)", bundle: .module)
         case .simulatorFailed: Text("simctl could not delete it", bundle: .module)
         case .simulatorNotFreed: Text("simctl finished, but its data is still on the disk", bundle: .module)
+        }
+    }
+
+    private func reason(_ failure: AppFailure) -> Text {
+        switch failure {
+        case .running: Text("running", bundle: .module)
+        case .inUse: Text("in use", bundle: .module)
+        case .gone: Text("gone", bundle: .module)
+        case .changed: Text("changed since the scan", bundle: .module)
+        case .outsideRoot: Text("outside its folder", bundle: .module)
+        case .notAllowed: Text("not allowed", bundle: .module)
+        // Finder's own words: a cancelled password prompt, a locked file.
+        case .recycleFailed(let detail): Text("Finder: \(detail)", bundle: .module)
+        case .notMoved: Text("Finder did not move it", bundle: .module)
         }
     }
 

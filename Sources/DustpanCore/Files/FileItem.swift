@@ -1,7 +1,7 @@
 import Foundation
 
 public enum FileSection: String, Sendable, CaseIterable {
-    case junk, developer
+    case junk, developer, apps
 }
 
 public enum FileGroup: String, Sendable, CaseIterable {
@@ -10,6 +10,8 @@ public enum FileGroup: String, Sendable, CaseIterable {
     // developer
     case xcodeDerivedData, xcodeArchives, xcodeDeviceSupport, simulators, packageCaches, projectDependencies
     case projectJunk, projectLogs, docker
+    // apps: never produced by `FileScanService`
+    case appLeftovers
 
     public var section: FileSection {
         switch self {
@@ -17,6 +19,7 @@ public enum FileGroup: String, Sendable, CaseIterable {
         case .xcodeDerivedData, .xcodeArchives, .xcodeDeviceSupport, .simulators, .packageCaches,
             .projectDependencies, .projectJunk, .projectLogs, .docker:
             .developer
+        case .appLeftovers: .apps
         }
     }
 }
