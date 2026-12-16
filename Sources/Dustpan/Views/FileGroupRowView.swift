@@ -196,6 +196,7 @@ extension FileGroup {
         case .projectLogs: Text("Project logs", bundle: .module)
         // Docker is a line of its own, never a group with items.
         case .docker: Text(verbatim: "Docker")
+        case .appLeftovers: Text("App leftovers", bundle: .module)
         }
     }
 
@@ -215,6 +216,7 @@ extension FileGroup {
         case .projectJunk: "trash"
         case .projectLogs: "doc.plaintext"
         case .docker: "shippingbox"
+        case .appLeftovers: "doc.on.doc"
         }
     }
 }

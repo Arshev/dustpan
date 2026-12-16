@@ -96,10 +96,11 @@ private func exactPaths() -> [String] {
 
     @Test func everyGroupHasASection() {
         let junk: Set<FileGroup> = [.appCaches, .containerCaches, .userCaches, .logs, .installers]
-        for group in FileGroup.allCases {
+        for group in FileGroup.allCases where group != .appLeftovers {
             #expect(group.section == (junk.contains(group) ? .junk : .developer), "\(group)")
         }
-        #expect(FileGroup.allCases.count == 14)
+        #expect(FileGroup.appLeftovers.section == .apps)
+        #expect(FileGroup.allCases.count == 15)
         for group in [FileGroup.appCaches, .containerCaches, .userCaches, .logs, .installers] {
             #expect(group.section == .junk)
         }

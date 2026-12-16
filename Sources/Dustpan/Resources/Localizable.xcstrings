@@ -799,6 +799,16 @@
         }
       }
     },
+    "App leftovers": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Файлы приложений"
+          }
+        }
+      }
+    },
     "apps need it": {
       "localizations": {
         "ru": {
