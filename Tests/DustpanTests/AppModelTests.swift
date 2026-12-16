@@ -10,11 +10,14 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
 @MainActor private func makeModel(
     _ scanner: FakeScanner, cleaner: FakeCleaner = FakeCleaner(), free: FakeFreeSpace = FakeFreeSpace(50_000_000_000),
     databases: FakeDatabaseScanner = FakeDatabaseScanner(), databaseCleaner: FakeDatabaseCleaner = FakeDatabaseCleaner(),
-    files: FakeFileScanner = FakeFileScanner(), fileCleaner: FakeFileCleaner = FakeFileCleaner()
+    files: FakeFileScanner = FakeFileScanner(), fileCleaner: FakeFileCleaner = FakeFileCleaner(),
+    apps: FakeAppScanner = FakeAppScanner(), appCleaner: FakeAppCleaner = FakeAppCleaner(),
+    appQuitter: FakeAppQuitter = FakeAppQuitter()
 ) -> AppModel {
     AppModel(
         scanner: scanner, cleaner: cleaner, databaseScanner: databases, databaseCleaner: databaseCleaner,
-        fileScanner: files, fileCleaner: fileCleaner, freeSpace: { free.read() }, environment: fixtureRoots,
+        fileScanner: files, fileCleaner: fileCleaner, appScanner: apps, appCleaner: appCleaner,
+        appQuitter: appQuitter, freeSpace: { free.read() }, environment: fixtureRoots,
         home: URL(filePath: "\(Fixture.root)/home", directoryHint: .isDirectory))
 }
 
@@ -73,6 +76,7 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         let byDefault = AppModel(
             scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(),
             databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(), fileCleaner: FakeFileCleaner(),
+            appScanner: FakeAppScanner(), appCleaner: FakeAppCleaner(), appQuitter: FakeAppQuitter(),
             freeSpace: { nil }, environment: ["DUSTPAN_ROOTS": ""], home: home)
         #expect(byDefault.roots == RepoScanner.defaultRoots(home: home))
         #expect(byDefault.roots.count == 1)
@@ -1299,11 +1303,295 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         #expect(FileCardView.notes(for: FileFixture.report(), section: .developer) == [])
     }
 
+    // MARK: Apps
+
+    @Test func scanRunsFourSectionsAndPreselectsNoApps() async {
+        let scanner = FakeScanner(Fixture.report(Fixture.representative))
+        await scanner.holdNextScan()
+        let apps = FakeAppScanner(AppFixture.report())
+        let files = FakeFileScanner(FileFixture.report())
+        let databases = FakeDatabaseScanner(DatabaseFixture.report(DatabaseFixture.representative))
+        let model = makeModel(scanner, databases: databases, files: files, apps: apps)
+        let scan = Task { await model.scan() }
+        await scanner.waitUntilHeld()
+        // The worktree scan is held: the other three must not wait for it.
+        while await apps.callCount == 0, !Task.isCancelled { await Task.yield() }
+        while await files.callCount == 0 { await Task.yield() }
+        while await databases.callCount == 0 { await Task.yield() }
+        #expect(model.phase == .scanning)
+        await scanner.release()
+        await scan.value
+
+        #expect(model.phase == .results)
+        #expect(model.appReport == AppFixture.report())
+        #expect(model.appSelection.isEmpty, "removing an application is always the user's own decision")
+        #expect(model.appLeftoverSelection.isEmpty, "no leftover is chosen without its application")
+        #expect(model.selection == [Fixture.merged.id, Fixture.stale.id], "the other sections preselect as before")
+        #expect(!model.fileSelection.isEmpty)
+    }
+
+    @Test func toggleAppSelectsBundleAndPreselectedLeftovers() async {
+        let model = makeModel(FakeScanner(Fixture.report([])), apps: FakeAppScanner(AppFixture.report()))
+        await model.scan()
+        model.toggleApp(AppFixture.sample.id)
+
+        #expect(model.appSelection == [AppFixture.sample.id])
+        // Not the name another application has, not the group container, not the busy one.
+        #expect(model.appLeftoverSelection == [AppFixture.cache.id, AppFixture.preferences.id])
+        #expect(
+            model.selectedBytes
+                == AppFixture.sample.bundleSize + AppFixture.cache.item.size + AppFixture.preferences.item.size)
+        #expect(model.hasSelection)
+    }
+
+    @Test func untoggleAppClearsItsLeftovers() async {
+        let model = makeModel(FakeScanner(Fixture.report([])), apps: FakeAppScanner(AppFixture.report()))
+        await model.scan()
+        model.toggleApp(AppFixture.sample.id)
+        model.toggleApp(AppFixture.editor.id)
+        model.toggleLeftover(AppFixture.support.id)
+        #expect(model.appLeftoverSelection.contains(AppFixture.support.id))
+
+        model.toggleApp(AppFixture.sample.id)
+        #expect(model.appSelection == [AppFixture.editor.id])
+        #expect(model.appLeftoverSelection == Set(AppFixture.editor.leftovers.map(\.id)), "the other app keeps its own")
+        model.toggleApp(AppFixture.editor.id)
+        #expect(model.appSelection.isEmpty && model.appLeftoverSelection.isEmpty)
+        #expect(model.selectedBytes == 0 && !model.hasSelection)
+    }
+
+    @Test func leftoverToggleNeedsSelectedApp() async {
+        let model = makeModel(FakeScanner(Fixture.report([])), apps: FakeAppScanner(AppFixture.report()))
+        await model.scan()
+        model.toggleLeftover(AppFixture.support.id)
+        model.toggleLeftover(AppFixture.cache.id)
+        #expect(model.appLeftoverSelection.isEmpty, "leftovers are not removed without their application")
+
+        model.toggleApp(AppFixture.sample.id)
+        model.toggleLeftover(AppFixture.support.id)
+        model.toggleLeftover(AppFixture.group.id)
+        model.toggleLeftover(AppFixture.cache.id)
+        model.toggleLeftover(AppFixture.savedState.id)
+        model.toggleLeftover(Fixture.url("not-in-the-report"))
+        #expect(
+            model.appLeftoverSelection == [AppFixture.preferences.id, AppFixture.support.id, AppFixture.group.id],
+            "a busy leftover cannot be chosen; the others follow their own checkbox")
+        #expect(
+            model.selectedBytes
+                == AppFixture.sample.bundleSize + AppFixture.preferences.item.size + AppFixture.support.item.size
+                + AppFixture.group.item.size)
+    }
+
+    @Test func runningAppCannotBeSelected() async {
+        let model = makeModel(FakeScanner(Fixture.report([])), apps: FakeAppScanner(AppFixture.report()))
+        await model.scan()
+        model.toggleApp(AppFixture.player.id)
+        model.toggleLeftover(AppFixture.player.leftovers[0].id)
+        model.toggleApp(Fixture.url("Other.app"))
+        #expect(model.appSelection.isEmpty && model.appLeftoverSelection.isEmpty)
+        #expect(!model.hasSelection)
+    }
+
+    /// Ruling 14: an installed application is not junk; only what is selected counts, in "Clean N".
+    @Test func appsNotInFoundOrFreeable() async {
+        let model = makeModel(FakeScanner(Fixture.report([])), apps: FakeAppScanner(AppFixture.report()))
+        await model.scan()
+        #expect(model.foundBytes == 0 && model.freeableBytes == 0)
+        model.toggleApp(AppFixture.editor.id)
+        #expect(model.foundBytes == 0 && model.freeableBytes == 0)
+        let editor = AppFixture.editor
+        #expect(model.selectedBytes == editor.bundleSize + editor.leftovers[0].item.size)
+        #expect(model.selectedAppBytes == model.selectedBytes)
+    }
+
+    /// `~/Library/Caches/com.example.sample` is both a Junk app cache and a leftover of Sample.
+    @Test func appLeftoverAndJunkCountedOnce() async {
+        let model = makeModel(
+            FakeScanner(Fixture.report([])), files: FakeFileScanner(FileFixture.report([AppFixture.junkCache])),
+            apps: FakeAppScanner(AppFixture.report()))
+        await model.scan()
+        #expect(model.fileSelection == [AppFixture.junkCache.id])
+        model.toggleApp(AppFixture.sample.id)
+        #expect(model.appLeftoverSelection.contains(AppFixture.cache.id))
+        #expect(
+            model.selectedBytes
+                == AppFixture.sample.bundleSize + AppFixture.cache.item.size + AppFixture.preferences.item.size)
+    }
+
+    @Test func appsCleanWithoutSheet() async {
+        let apps = FakeAppScanner(AppFixture.report())
+        let appCleaner = FakeAppCleaner()
+        let model = makeModel(FakeScanner(Fixture.report([])), apps: apps, appCleaner: appCleaner)
+        await model.scan()
+        model.toggleApp(AppFixture.sample.id)
+        await model.clean()
+
+        #expect(!model.isConfirming, "everything goes to the Trash: no sheet")
+        let leftovers = [AppFixture.sample.id: [AppFixture.cache, AppFixture.preferences]]
+        #expect(
+            await appCleaner.calls
+                == [FakeAppCleaner.Call(apps: [AppFixture.sample], leftovers: leftovers, alsoRemoved: [])])
+        #expect(
+            model.cleanupSummary
+                == CleanupSummary(
+                    databases: nil, apps: AppFixture.removedAll([AppFixture.sample], leftovers: leftovers),
+                    worktrees: nil))
+        #expect(await apps.callCount == 2, "the cleanup rescans")
+        #expect(model.phase == .results)
+    }
+
+    @Test func appsGoWithTheRestWhenTheSheetIsConfirmed() async {
+        let appCleaner = FakeAppCleaner()
+        let model = makeModel(
+            FakeScanner(Fixture.report([])), databases: FakeDatabaseScanner(DatabaseFixture.report([DatabaseFixture.orphan])),
+            apps: FakeAppScanner(AppFixture.report()), appCleaner: appCleaner)
+        await model.scan()
+        model.toggleApp(AppFixture.editor.id)
+        await model.clean()
+        #expect(model.isConfirming, "the database asks")
+        // Changed while the sheet is open: what was captured is what goes.
+        model.toggleApp(AppFixture.sample.id)
+        model.cancelClean()
+        #expect(await appCleaner.calls.isEmpty)
+
+        await model.clean()
+        model.toggleApp(AppFixture.editor.id)
+        await model.confirmClean()
+        #expect(await appCleaner.calls.map(\.apps) == [[AppFixture.sample, AppFixture.editor]])
+    }
+
+    @Test func orderDatabasesFilesAppsWorktrees() async throws {
+        let journal = CallJournal()
+        let cleaner = FakeCleaner(journal: journal)
+        // The uv cache fails and stays; the log is emptied in place; the rest goes to the Trash.
+        let fileAnswer: @Sendable ([FileItem]) -> FileCleanupReport = { items in
+            var report = FileFixture.cleanedAll(items)
+            report.results = report.results.map {
+                $0.id == FileFixture.uvCache.id ? FileCleanupResult(id: $0.id, title: $0.title, error: .inUse) : $0
+            }
+            return report
+        }
+        let fileCleaner = FakeFileCleaner(answer: fileAnswer, journal: journal)
+        let appCleaner = FakeAppCleaner(journal: journal)
+        let model = makeModel(
+            FakeScanner(Fixture.report([Fixture.merged, Fixture.unknown, Fixture.fresh])), cleaner: cleaner,
+            databases: FakeDatabaseScanner(DatabaseFixture.report([DatabaseFixture.orphan])),
+            databaseCleaner: FakeDatabaseCleaner(journal: journal),
+            files: FakeFileScanner(
+                FileFixture.report([AppFixture.junkCache, FileFixture.uvCache, FileFixture.bigLog, FileFixture.nodeModules])),
+            fileCleaner: fileCleaner, apps: FakeAppScanner(AppFixture.report()), appCleaner: appCleaner)
+        await model.scan()
+        model.toggle(Fixture.unknown.id)
+        model.toggleApp(AppFixture.sample.id)
+        await model.clean()
+        #expect(model.isConfirming)
+        await model.confirmClean()
+
+        #expect(await journal.entries == ["databases", "files", "apps", "worktrees"])
+        let call = try #require(await appCleaner.calls.first)
+        #expect(call.apps == [AppFixture.sample])
+        // What went to the Trash on the file step, then the trees the worktree step moves there: not the failed
+        // cache, not the log emptied in place.
+        #expect(
+            call.alsoRemoved
+                == [AppFixture.junkCache.id, FileFixture.nodeModules.id, Fixture.merged.id, Fixture.unknown.id])
+        let apps = AppFixture.removedAll(call.apps, leftovers: call.leftovers)
+        #expect(await cleaner.calls.first?.freeBytes == apps.freeAfter, "the worktrees fall back on the last reading")
+        #expect(model.cleanupSummary?.apps == apps)
+    }
+
+    @Test func rescanKeepsAppSelection() async {
+        let apps = FakeAppScanner(
+            AppFixture.report(), AppFixture.report([AppFixture.sample, AppFixture.editor]))
+        let failed: @Sendable ([AppItem], [URL: [AppLeftover]]) -> AppCleanupReport = { apps, _ in
+            AppCleanupReport(
+                results: apps.map { AppCleanupResult(id: $0.id, name: $0.info.name, error: .inUse) }, freeBefore: 1,
+                freeAfter: 1, trashedBytes: 0)
+        }
+        let model = makeModel(
+            FakeScanner(Fixture.report([])), apps: apps, appCleaner: FakeAppCleaner(answer: failed))
+        await model.scan()
+        model.toggleApp(AppFixture.sample.id)
+        model.toggleLeftover(AppFixture.support.id)
+        await model.clean()
+        #expect(model.appSelection == [AppFixture.sample.id], "the application that stayed stays selected")
+        #expect(model.appLeftoverSelection == [AppFixture.cache.id, AppFixture.preferences.id, AppFixture.support.id])
+        await model.scan()
+        #expect(model.appSelection.isEmpty && model.appLeftoverSelection.isEmpty, "a manual scan starts over")
+    }
+
+    @Test func quitThenRescan() async {
+        let apps = FakeAppScanner(
+            AppFixture.report(), AppFixture.report([AppFixture.sample, AppFixture.playerQuit, AppFixture.editor]))
+        let quitter = FakeAppQuitter()
+        let model = makeModel(FakeScanner(Fixture.report([])), apps: apps, appQuitter: quitter)
+        await model.scan()
+        model.toggleApp(AppFixture.sample.id)
+        await model.quitApp(AppFixture.player.id)
+
+        #expect(await quitter.calls == [AppFixture.player])
+        #expect(await apps.callCount == 2, "the applications are read again")
+        #expect(model.appReport?.items[1] == AppFixture.playerQuit)
+        #expect(model.phase == .results)
+        #expect(model.appSelection == [AppFixture.sample.id], "the selection survives")
+        model.toggleApp(AppFixture.player.id)
+        #expect(model.appSelection == [AppFixture.sample.id, AppFixture.player.id])
+
+        // Only a running application is asked to quit.
+        await model.quitApp(AppFixture.sample.id)
+        #expect(await quitter.calls.count == 1)
+    }
+
+    @Test func headlineCountsApps() {
+        func summary(_ results: [AppCleanupResult]) -> CleanupSummary {
+            CleanupSummary(
+                databases: nil,
+                apps: AppCleanupReport(results: results, freeBefore: 1, freeAfter: 2, trashedBytes: 0),
+                worktrees: nil)
+        }
+        let cache = AppFixture.cache
+        let removed = AppCleanupResult(
+            id: AppFixture.sample.id, name: "Sample",
+            leftovers: [FileCleanupResult(id: cache.id, title: cache.item.title, outcome: FileOutcome())])
+        let nested = AppCleanupResult(
+            id: AppFixture.sample.id, name: "Sample",
+            leftovers: [FileCleanupResult(id: cache.id, title: cache.item.title, skippedAsNested: true)])
+        let leftoverFailed = AppCleanupResult(
+            id: AppFixture.sample.id, name: "Sample",
+            leftovers: [FileCleanupResult(id: cache.id, title: cache.item.title, error: .inUse)])
+        // Its files were kept: they are not failures of their own.
+        let kept = AppCleanupResult(
+            id: AppFixture.editor.id, name: "Sample Editor", error: .recycleFailed("cancelled"),
+            leftovers: [FileCleanupResult(id: cache.id, title: cache.item.title)])
+        #expect(CleanupResultView.headline(of: summary([removed])) == .allRemoved)
+        #expect(CleanupResultView.headline(of: summary([nested])) == .allRemoved)
+        #expect(CleanupResultView.headline(of: summary([leftoverFailed])) == .someFailed)
+        #expect(CleanupResultView.headline(of: summary([removed, kept])) == .someFailed)
+        #expect(CleanupResultView.headline(of: summary([kept])) == .nothingRemoved)
+    }
+
+    @Test func summaryMeasuresAcrossFourSections() {
+        let files = FileCleanupReport(results: [], freeBefore: 300, freeAfter: 500, trashedBytes: 30)
+        let apps = AppCleanupReport(results: [], freeBefore: 500, freeAfter: 700, trashedBytes: 40)
+        let worktrees = CleanupReport(results: [], freeBefore: 0, freeAfter: 0, trashedBytes: 50)
+        let all = CleanupSummary(databases: nil, files: files, apps: apps, worktrees: worktrees)
+        #expect(all.freeBefore == 300 && all.freeAfter == 700 && all.trashedBytes == 120)
+    }
+
+    @Test func appNotes() {
+        typealias Note = AppsCardView.Note
+        #expect(AppsCardView.notes(for: AppFixture.report()) == [])
+        #expect(
+            AppsCardView.notes(for: AppFixture.report(skipped: [Fixture.url("a")], probeFailed: true))
+                == [.probeFailed, .skipped(1)])
+    }
+
     @Test func openSettingsGoesThroughTheInjectedClosure() {
         var opened: [URL] = []
         let model = AppModel(
             scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(),
             databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(), fileCleaner: FakeFileCleaner(),
+            appScanner: FakeAppScanner(), appCleaner: FakeAppCleaner(), appQuitter: FakeAppQuitter(),
             openURL: { opened.append($0) }, freeSpace: { nil }, environment: fixtureRoots)
         model.openFullDiskAccessSettings()
         #expect(opened == [URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!])

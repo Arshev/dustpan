@@ -14,6 +14,7 @@ import Testing
         let model = AppModel(
             scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(),
             databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(), fileCleaner: FakeFileCleaner(),
+            appScanner: FakeAppScanner(), appCleaner: FakeAppCleaner(), appQuitter: FakeAppQuitter(),
             freeSpace: { 50_000_000_000 }, environment: [:],
             home: URL(filePath: Fixture.root))
         await check("empty-start", look: look, size: Self.window) { ContentView(model: model) }
@@ -22,7 +23,7 @@ import Testing
     @Test(arguments: Snapshot.Look.allCases)
     func results(_ look: Snapshot.Look) async {
         let model = await Self.scanned(Fixture.report(Fixture.representative, fetchedDaysAgo: 3))
-        await check("results", look: look, size: CGSize(width: 640, height: 1180)) { ContentView(model: model) }
+        await check("results", look: look, size: CGSize(width: 640, height: 1268)) { ContentView(model: model) }
     }
 
     /// Everything the scan could not do, under the list.
@@ -34,7 +35,7 @@ import Testing
             prCheck: .failed("HTTP 502"), remoteRefsFetchedAt: nil,
             usageCheckFailed: true, skipped: ["\(Fixture.root)/broken/.git", "\(Fixture.root)/locked-tree"])
         let model = await Self.scanned(report)
-        await check("results-scan-problems", look: look, size: CGSize(width: 640, height: 960)) {
+        await check("results-scan-problems", look: look, size: CGSize(width: 640, height: 1048)) {
             ContentView(model: model)
         }
     }
@@ -43,7 +44,7 @@ import Testing
     func noGit(_ look: Snapshot.Look) async {
         let report = WorktreeScanReport(prCheck: .disabled, missingTool: "git")
         let model = await Self.scanned(report)
-        await check("results-no-git", look: look, size: CGSize(width: 640, height: 920)) { ContentView(model: model) }
+        await check("results-no-git", look: look, size: CGSize(width: 640, height: 1008)) { ContentView(model: model) }
     }
 
     @Test(arguments: Snapshot.Look.allCases)
@@ -100,7 +101,7 @@ import Testing
             DatabaseFixture.representative,
             servers: [DatabaseFixture.server: .ok(major: 17), DatabaseFixture.otherServer: .needsPassword])
         let model = await Self.scanned(Fixture.report([Fixture.merged, Fixture.fresh]), databases: databases)
-        await check("results-databases", look: look, size: CGSize(width: 640, height: 1260)) {
+        await check("results-databases", look: look, size: CGSize(width: 640, height: 1348)) {
             ContentView(model: model)
         }
     }
@@ -115,7 +116,7 @@ import Testing
                 failedRepos: [URL(filePath: "\(Fixture.root)/dev/blog/.git", directoryHint: .isDirectory)],
                 unreadablePaths: [URL(filePath: "\(Fixture.root)/dev/infra/data", directoryHint: .isDirectory)]))
         let model = await Self.scanned(Fixture.report([Fixture.merged]), databases: databases)
-        await check("results-databases-unverified", look: look, size: CGSize(width: 640, height: 1200)) {
+        await check("results-databases-unverified", look: look, size: CGSize(width: 640, height: 1288)) {
             ContentView(model: model)
         }
     }
@@ -133,6 +134,7 @@ import Testing
         let model = AppModel(
             scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(),
             databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(report), fileCleaner: FakeFileCleaner(),
+            appScanner: FakeAppScanner(), appCleaner: FakeAppCleaner(), appQuitter: FakeAppQuitter(),
             openURL: { _ in }, freeSpace: { 50_000_000_000 }, environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev"],
             home: URL(filePath: Fixture.root))
         await model.scan()
@@ -185,6 +187,58 @@ import Testing
         await checkResult(
             "result-files", CleanupSummary(databases: nil, files: files, worktrees: nil), look: look, height: 270,
             files: Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) }))
+    }
+
+    /// The Apps card: rows closed, Sample open and selected with a leftover of every kind, a running application
+    /// with its Quit button, one that asks for a password, and an unreadable folder. Icons are a symbol, never a real
+    /// application's.
+    @Test(arguments: Snapshot.Look.allCases)
+    func resultsApps(_ look: Snapshot.Look) async {
+        let model = AppModel(
+            scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(),
+            databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(), fileCleaner: FakeFileCleaner(),
+            appScanner: FakeAppScanner(AppFixture.report(skipped: [Fixture.url("Applications/Broken.app")])),
+            appCleaner: FakeAppCleaner(), appQuitter: FakeAppQuitter(), openURL: { _ in },
+            freeSpace: { 50_000_000_000 }, environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev"],
+            home: URL(filePath: Fixture.root))
+        await model.scan()
+        model.toggleApp(AppFixture.sample.id)
+        model.toggleLeftover(AppFixture.support.id)
+        await check("results-apps", look: look, size: CGSize(width: 640, height: 560)) {
+            AppsCardView(model: model, expandedApps: [AppFixture.sample.id])
+                .environment(\.appIcon, { _ in Self.symbolIcon })
+                .padding(32)
+                .frame(maxHeight: .infinity, alignment: .top)
+        }
+    }
+
+    private static var symbolIcon: NSImage {
+        NSImage(systemSymbolName: "app.dashed", accessibilityDescription: nil)!
+    }
+
+    /// One application removed with its leftovers (one of them failed), one Finder did not move (its files were kept),
+    /// one that was launched again before the cleanup.
+    @Test(arguments: Snapshot.Look.allCases)
+    func cleanupApps(_ look: Snapshot.Look) async {
+        let sample = AppFixture.sample, editor = AppFixture.editor, player = AppFixture.player
+        let apps = AppCleanupReport(
+            results: [
+                AppCleanupResult(
+                    id: sample.id, name: sample.info.name, trashedTo: Fixture.url(".Trash/Sample.app"),
+                    leftovers: [
+                        FileCleanupResult(
+                            id: AppFixture.cache.id, title: AppFixture.cache.item.title,
+                            outcome: FileOutcome(trashedTo: Fixture.url(".Trash/com.example.sample"))),
+                        FileCleanupResult(
+                            id: AppFixture.preferences.id, title: AppFixture.preferences.item.title, error: .inUse),
+                    ]),
+                AppCleanupResult(
+                    id: editor.id, name: editor.info.name, error: .recycleFailed("User canceled."),
+                    leftovers: editor.leftovers.map { FileCleanupResult(id: $0.id, title: $0.item.title) }),
+                AppCleanupResult(id: player.id, name: player.info.name, error: .running),
+            ], freeBefore: 50_000_000_000, freeAfter: 50_004_000_000, trashedBytes: 630_000_000)
+        await checkResult(
+            "result-apps", CleanupSummary(databases: nil, apps: apps, worktrees: nil), look: look, height: 330)
     }
 
     @Test(arguments: Snapshot.Look.allCases)
@@ -282,6 +336,7 @@ import Testing
         let model = AppModel(
             scanner: FakeScanner(report), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(databases),
             databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(), fileCleaner: FakeFileCleaner(),
+            appScanner: FakeAppScanner(), appCleaner: FakeAppCleaner(), appQuitter: FakeAppQuitter(),
             freeSpace: { 50_000_000_000 }, environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev:\(Fixture.root)/Projects"],
             home: URL(filePath: Fixture.root))
         await model.scan()

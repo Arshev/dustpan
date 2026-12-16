@@ -20,6 +20,12 @@ enum SettingsKey {
     /// The Junk and Development sections.
     var fileReport: FileScanReport? { didSet { refreshTotals() } }
     var fileSelection: Set<URL> = []
+    /// The Apps section.
+    var appReport: AppScanReport?
+    /// Selected application packages.
+    var appSelection: Set<URL> = []
+    /// Selected leftovers; they count only while their application is selected.
+    var appLeftoverSelection: Set<URL> = []
     var freeBytes: Int64 = 0
     /// The last cleanup; stays visible through the automatic rescan until the next manual scan.
     var cleanupSummary: CleanupSummary?
@@ -32,6 +38,9 @@ enum SettingsKey {
     var pendingFiles: [FileItem] = []
     /// The whole worktree selection as it was when the sheet opened: exactly this is cleaned on confirmation.
     private var pendingChosen: [WorktreeItem] = []
+    /// The applications and their leftovers selected when the sheet opened: they go with the rest, unasked.
+    private var pendingApps: [AppItem] = []
+    private var pendingLeftovers: [URL: [AppLeftover]] = [:]
     /// Items as they were when cleaned: the rescan drops the removed ones, the result still names them.
     private(set) var cleanedItems: [URL: WorktreeItem] = [:]
     /// File items as they were when cleaned: the result counts them by action.
@@ -48,6 +57,9 @@ enum SettingsKey {
     private let databaseCleaner: any DatabaseCleaning
     private let fileScanner: any FileScanning
     private let fileCleaner: any FileCleaning
+    private let appScanner: any AppScanning
+    private let appCleaner: any AppCleaning
+    private let appQuitter: any AppQuitting
     private let openURL: @MainActor (URL) -> Void
     private let freeSpace: @MainActor () -> Int64?
 
@@ -61,6 +73,9 @@ enum SettingsKey {
         databaseCleaner: any DatabaseCleaning = LiveDatabaseCleaner(home: .homeDirectory),
         fileScanner: any FileScanning = LiveFileScanner(),
         fileCleaner: any FileCleaning = LiveFileCleaner(home: .homeDirectory),
+        appScanner: any AppScanning = LiveAppScanner(),
+        appCleaner: any AppCleaning = LiveAppCleaner(home: .homeDirectory),
+        appQuitter: any AppQuitting = WorkspaceQuitter(),
         openURL: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) },
         freeSpace: @escaping @MainActor () -> Int64? = { try? FreeSpace.available(at: .homeDirectory) },
         environment: [String: String] = ProcessInfo.processInfo.environment,
@@ -72,6 +87,9 @@ enum SettingsKey {
         self.databaseCleaner = databaseCleaner
         self.fileScanner = fileScanner
         self.fileCleaner = fileCleaner
+        self.appScanner = appScanner
+        self.appCleaner = appCleaner
+        self.appQuitter = appQuitter
         self.openURL = openURL
         self.freeSpace = freeSpace
         self.environment = environment
@@ -83,11 +101,14 @@ enum SettingsKey {
     var isConfirming: Bool { !pendingConfirmation.isEmpty || !pendingDatabases.isEmpty || !pendingFiles.isEmpty }
 
     /// Something is selected in any section.
-    var hasSelection: Bool { !selection.isEmpty || !selectedDatabases.isEmpty || !selectedFiles.isEmpty }
+    var hasSelection: Bool {
+        !selection.isEmpty || !selectedDatabases.isEmpty || !selectedFiles.isEmpty || !selectedApps.isEmpty
+    }
 
     private var items: [WorktreeItem] { report?.items ?? [] }
     private var databases: [DatabaseItem] { databaseReport?.items ?? [] }
     private var files: [FileItem] { fileReport?.items ?? [] }
+    private var apps: [AppItem] { appReport?.items ?? [] }
 
     /// Selected databases the rules allow to drop, in the scan's order.
     private var selectedDatabases: [DatabaseItem] {
@@ -97,13 +118,34 @@ enum SettingsKey {
     /// Selected file items that may be cleaned, in the scan's order.
     private var selectedFiles: [FileItem] { files.filter { fileSelection.contains($0.id) && $0.selectable } }
 
+    /// Selected applications that may be removed, in the scan's order.
+    private var selectedApps: [AppItem] { apps.filter { appSelection.contains($0.id) && $0.selectable } }
+
+    /// The chosen leftovers of a selected application, in the scan's order.
+    private func selectedLeftovers(of app: AppItem) -> [AppLeftover] {
+        app.leftovers.filter { appLeftoverSelection.contains($0.id) && $0.item.selectable }
+    }
+
+    /// The selected packages and their chosen leftovers, as paths with sizes.
+    private var selectedAppPaths: [(URL, Int64)] {
+        selectedApps.flatMap { app in
+            [(app.id, app.bundleSize)] + selectedLeftovers(of: app).map { ($0.id, $0.item.size) }
+        }
+    }
+
     /// Sum of the selected items of all sections. A path inside another selected path (a `node_modules` inside a
-    /// selected worktree, a cache inside a selected cache) is counted once; databases are not paths. Recomputed on
-    /// every change of the selection, in O(n log n).
+    /// selected worktree, a cache selected both in Junk and as a leftover) is counted once; databases are not paths.
+    /// Recomputed on every change of the selection, in O(n log n).
     var selectedBytes: Int64 {
-        Self.outermostSize(items.filter { selection.contains($0.id) }, selectedFiles)
+        outermostTotal(
+            items.filter { selection.contains($0.id) }.map { ($0.id, $0.size) }
+                + selectedFiles.map { ($0.id, $0.size) } + selectedAppPaths)
             + Self.total(selectedDatabases)
     }
+
+    /// The selected packages with their chosen leftovers: what the Apps card shows. Ruling 14: applications count
+    /// only here and in "Clean N", never in "found" or "can free up to".
+    var selectedAppBytes: Int64 { outermostTotal(selectedAppPaths) }
 
     /// Everything the rules allow to clean in all sections, whether selected or not.
     var freeableBytes: Int64 { totals.freeable }
@@ -196,7 +238,7 @@ enum SettingsKey {
         await runScan(keepSelection: false)
     }
 
-    /// Both sections at once.
+    /// All four sections at once.
     private func runScan(keepSelection: Bool) async {
         phase = .scanning
         let roots = roots
@@ -204,13 +246,16 @@ enum SettingsKey {
         let scanner = scanner
         let databaseScanner = databaseScanner
         let fileScanner = fileScanner
+        let appScanner = appScanner
         async let worktrees = scanner.scan(roots: roots)
         async let databases = databaseScanner.scan(roots: roots)
         async let files = fileScanner.scan(roots: roots)
-        let (report, databaseReport, fileReport) = await (worktrees, databases, files)
+        async let apps = appScanner.scan()
+        let (report, databaseReport, fileReport, appReport) = await (worktrees, databases, files, apps)
         self.report = report
         self.databaseReport = databaseReport
         self.fileReport = fileReport
+        self.appReport = appReport
         selection =
             keepSelection
             ? WorktreeSelection.reconcile(selection, with: report.items)
@@ -225,8 +270,23 @@ enum SettingsKey {
             keepSelection
             ? fileSelection.intersection(selectableFiles.map(\.id))
             : Set(selectableFiles.filter(\.preselected).map(\.id))
+        // Applications are never preselected: removing one is always the user's own decision.
+        if keepSelection {
+            reconcileAppSelection()
+        } else {
+            appSelection = []
+            appLeftoverSelection = []
+        }
         refreshFreeSpace()
         phase = .results
+    }
+
+    /// After a rescan: what is still there and selectable stays selected, leftovers only with their application.
+    private func reconcileAppSelection() {
+        let kept = apps.filter { appSelection.contains($0.id) && $0.selectable }
+        appSelection = Set(kept.map(\.id))
+        appLeftoverSelection = appLeftoverSelection.intersection(
+            kept.flatMap { $0.leftovers.filter(\.item.selectable).map(\.id) })
     }
 
     /// Cleans the selection. Asks first when something cannot be undone (a database, a simulator, a log emptied in
@@ -237,16 +297,25 @@ enum SettingsKey {
         let chosen = items.filter { selection.contains($0.id) }
         let databases = selectedDatabases
         let files = selectedFiles
-        guard !chosen.isEmpty || !databases.isEmpty || !files.isEmpty else { return }
+        let apps = selectedApps
+        guard !chosen.isEmpty || !databases.isEmpty || !files.isEmpty || !apps.isEmpty else { return }
         let needConfirmation = chosen.filter(\.verdict.requiresConfirmation)
+        // Applications never ask: the package and its leftovers go to the Trash.
         if !needConfirmation.isEmpty || !databases.isEmpty || files.contains(where: Self.cannotBeUndone) {
             pendingChosen = chosen
             pendingConfirmation = needConfirmation
             pendingDatabases = databases
             pendingFiles = files
+            pendingApps = apps
+            pendingLeftovers = chosenLeftovers(of: apps)
             return
         }
-        await perform(chosen, confirmed: [], databases: [], files: files)
+        await perform(
+            chosen, confirmed: [], databases: [], files: files, apps: apps, leftovers: chosenLeftovers(of: apps))
+    }
+
+    private func chosenLeftovers(of apps: [AppItem]) -> [URL: [AppLeftover]] {
+        Dictionary(apps.map { ($0.id, selectedLeftovers(of: $0)) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// A simulator is deleted for good and a log is emptied in place: neither goes to the Trash.
@@ -260,9 +329,12 @@ enum SettingsKey {
         let chosen = pendingChosen
         let databases = pendingDatabases
         let files = pendingFiles
+        let apps = pendingApps
+        let leftovers = pendingLeftovers
         cancelClean()
         guard phase == .results else { return }
-        await perform(chosen, confirmed: confirmed, databases: databases, files: files)
+        await perform(
+            chosen, confirmed: confirmed, databases: databases, files: files, apps: apps, leftovers: leftovers)
     }
 
     /// Nothing at all is removed.
@@ -271,27 +343,40 @@ enum SettingsKey {
         pendingChosen = []
         pendingDatabases = []
         pendingFiles = []
+        pendingApps = []
+        pendingLeftovers = [:]
     }
 
     /// Databases first (ruling 8: removing a worktree cannot make a database "more alive", and the databases are
-    /// checked again against the very state the user saw), then files, then worktrees (ruling 11). A file item inside
-    /// a worktree that goes to the Trash goes with it and is not touched on its own.
+    /// checked again against the very state the user saw), then files, then applications, then worktrees (ruling 11;
+    /// apps ruling 13). A file item inside a worktree that goes to the Trash goes with it and is not touched on its
+    /// own; a leftover that already went with a file item, or lies in a tree that goes, is not touched either.
     private func perform(
-        _ chosen: [WorktreeItem], confirmed: Set<URL>, databases: [DatabaseItem], files: [FileItem]
+        _ chosen: [WorktreeItem], confirmed: Set<URL>, databases: [DatabaseItem], files: [FileItem],
+        apps: [AppItem] = [], leftovers: [URL: [AppLeftover]] = [:]
     ) async {
         phase = .cleaning
         let databaseResult = databases.isEmpty ? nil : await databaseCleaner.clean(databases, roots: roots)
         let trashedTrees = chosen.filter { $0.verdict.action == .trashAndPrune || $0.verdict.action == .trashOnly }
         let fileResult = files.isEmpty ? nil : await fileCleaner.clean(files, alsoRemoved: trashedTrees.map(\.id))
+        let fileActions = Dictionary(files.map { ($0.id, $0.action) }, uniquingKeysWith: { first, _ in first })
+        // Only what really went to the Trash: a failed item stays, a log emptied in place keeps its file.
+        let trashedFiles = (fileResult?.results ?? []).filter { $0.outcome != nil && fileActions[$0.id] == .trash }
+        let appResult =
+            apps.isEmpty
+            ? nil
+            : await appCleaner.clean(
+                apps, leftovers: leftovers, alsoRemoved: trashedFiles.map(\.id) + trashedTrees.map(\.id))
         let worktreeResult =
             chosen.isEmpty
             ? nil
             : await cleaner.clean(
                 chosen, confirmed: confirmed,
-                freeBytes: fileResult?.freeAfter ?? databaseResult?.freeAfter ?? freeBytes)
+                freeBytes: appResult?.freeAfter ?? fileResult?.freeAfter ?? databaseResult?.freeAfter ?? freeBytes)
         cleanedItems = Dictionary(chosen.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         cleanedFiles = Dictionary(files.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        cleanupSummary = CleanupSummary(databases: databaseResult, files: fileResult, worktrees: worktreeResult)
+        cleanupSummary = CleanupSummary(
+            databases: databaseResult, files: fileResult, apps: appResult, worktrees: worktreeResult)
         await runScan(keepSelection: true)
     }
 
@@ -336,6 +421,52 @@ enum SettingsKey {
         }
     }
 
+    /// An application that may not be removed (running, in use, or the probe failed) cannot be selected. Selecting
+    /// one chooses its package and the leftovers chosen with it (ruling 10); deselecting it drops its leftovers too.
+    func toggleApp(_ id: URL) {
+        guard phase != .scanning, phase != .cleaning,
+            let app = apps.first(where: { $0.id == id && $0.selectable })
+        else { return }
+        if appSelection.contains(id) {
+            appSelection.remove(id)
+            // A leftover another selected application also lists stays with that one.
+            let others = Set(apps.filter { appSelection.contains($0.id) }.flatMap { $0.leftovers.map(\.id) })
+            appLeftoverSelection.subtract(app.leftovers.map(\.id).filter { !others.contains($0) })
+        } else {
+            appSelection.insert(id)
+            appLeftoverSelection.formUnion(app.leftovers.filter { $0.preselected && $0.item.selectable }.map(\.id))
+        }
+    }
+
+    /// A leftover has its own checkbox only while its application is selected: a leftover is never removed without
+    /// its application (ruling 11).
+    func toggleLeftover(_ id: URL) {
+        guard phase != .scanning, phase != .cleaning,
+            apps.contains(where: { app in
+                appSelection.contains(app.id) && app.selectable
+                    && app.leftovers.contains { $0.id == id && $0.item.selectable }
+            })
+        else { return }
+        if appLeftoverSelection.contains(id) {
+            appLeftoverSelection.remove(id)
+        } else {
+            appLeftoverSelection.insert(id)
+        }
+    }
+
+    /// Asks a running application to quit (politely: unsaved work stays the user's call), then reads the
+    /// applications again; the other sections are left as they are.
+    func quitApp(_ id: URL) async {
+        guard phase == .results, !isConfirming,
+            let app = apps.first(where: { $0.id == id && $0.badges.contains(.running) })
+        else { return }
+        phase = .scanning
+        await appQuitter.quit(app)
+        appReport = await appScanner.scan()
+        reconcileAppSelection()
+        phase = .results
+    }
+
     /// System Settings at Full Disk Access: without it some caches cannot be read.
     func openFullDiskAccessSettings() { openURL(fullDiskAccessSettingsURL) }
 
@@ -348,33 +479,38 @@ enum SettingsKey {
 struct CleanupSummary: Equatable {
     var databases: DatabaseCleanupReport?
     var files: FileCleanupReport?
+    var apps: AppCleanupReport?
     var worktrees: CleanupReport?
     var freeBefore: Int64
     var freeAfter: Int64
     var freedBytes: Int64 { max(0, freeAfter - freeBefore) }
-    /// Worktrees, file items and dumps: they take space until the Trash is emptied.
+    /// Worktrees, file items, applications with their leftovers, and dumps: they take space until the Trash is
+    /// emptied.
     var trashedBytes: Int64
 }
 
 extension CleanupSummary {
-    /// The sections run databases, files, worktrees: the free space before comes from the first that measured,
+    /// The sections run databases, files, applications, worktrees: the free space before comes from the first that measured,
     /// the free space after from the last. A section that did not run, or could not measure, gives way to the
     /// others. The executors report 0 before and 0 after only when neither reading worked (one working reading is
     /// used for both), so that pair means "unknown", never "the whole disk was freed".
-    init(databases: DatabaseCleanupReport?, files: FileCleanupReport? = nil, worktrees: CleanupReport?) {
+    init(
+        databases: DatabaseCleanupReport?, files: FileCleanupReport? = nil, apps: AppCleanupReport? = nil,
+        worktrees: CleanupReport?
+    ) {
         func measured(_ before: Int64?, _ after: Int64?) -> (before: Int64, after: Int64)? {
             guard let before, let after, before != 0 || after != 0 else { return nil }
             return (before, after)
         }
         let readings = [
             measured(databases?.freeBefore, databases?.freeAfter), measured(files?.freeBefore, files?.freeAfter),
-            measured(worktrees?.freeBefore, worktrees?.freeAfter),
+            measured(apps?.freeBefore, apps?.freeAfter), measured(worktrees?.freeBefore, worktrees?.freeAfter),
         ].compactMap { $0 }
         let before = readings.first?.before ?? 0
         self.init(
-            databases: databases, files: files, worktrees: worktrees, freeBefore: before,
+            databases: databases, files: files, apps: apps, worktrees: worktrees, freeBefore: before,
             freeAfter: readings.last?.after ?? before,
-            trashedBytes: (worktrees?.trashedBytes ?? 0) + (files?.trashedBytes ?? 0)
+            trashedBytes: (worktrees?.trashedBytes ?? 0) + (files?.trashedBytes ?? 0) + (apps?.trashedBytes ?? 0)
                 + (databases?.dumpsTrashedBytes ?? 0))
     }
 }

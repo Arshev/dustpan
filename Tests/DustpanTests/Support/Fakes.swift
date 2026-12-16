@@ -203,3 +203,58 @@ actor FakeFileCleaner: FileCleaning {
         return answer?(items) ?? FileFixture.cleanedAll(items)
     }
 }
+
+/// Answers each application scan with the next queued report (the last one repeats). Can hold a scan until released.
+actor FakeAppScanner: AppScanning {
+    private var reports: [AppScanReport]
+    private(set) var callCount = 0
+    private let hold = Hold()
+
+    init(_ reports: AppScanReport...) { self.reports = reports.isEmpty ? [AppScanReport()] : reports }
+
+    func holdNextScan() async { await hold.arm() }
+    func waitUntilHeld() async { await hold.waitUntilHeld() }
+    func release() async { await hold.release() }
+    func enqueue(_ report: AppScanReport) { reports.append(report) }
+
+    func scan() async -> AppScanReport {
+        callCount += 1
+        await hold.passOrWait()
+        return reports.count > 1 ? reports.removeFirst() : reports[0]
+    }
+}
+
+/// Records what the model asked to remove and answers with `answer` (every application and leftover removed by
+/// default).
+actor FakeAppCleaner: AppCleaning {
+    struct Call: Equatable {
+        var apps: [AppItem]
+        var leftovers: [URL: [AppLeftover]]
+        var alsoRemoved: [URL]
+    }
+
+    private(set) var calls: [Call] = []
+    private let answer: (@Sendable ([AppItem], [URL: [AppLeftover]]) -> AppCleanupReport)?
+    private let journal: CallJournal?
+
+    init(
+        answer: (@Sendable ([AppItem], [URL: [AppLeftover]]) -> AppCleanupReport)? = nil,
+        journal: CallJournal? = nil
+    ) {
+        self.answer = answer
+        self.journal = journal
+    }
+
+    func clean(_ apps: [AppItem], leftovers: [URL: [AppLeftover]], alsoRemoved: [URL]) async -> AppCleanupReport {
+        calls.append(Call(apps: apps, leftovers: leftovers, alsoRemoved: alsoRemoved))
+        await journal?.record("apps")
+        return answer?(apps, leftovers) ?? AppFixture.removedAll(apps, leftovers: leftovers)
+    }
+}
+
+/// Records which applications the model asked to quit. Never touches a real process.
+actor FakeAppQuitter: AppQuitting {
+    private(set) var calls: [AppItem] = []
+
+    func quit(_ app: AppItem) async { calls.append(app) }
+}

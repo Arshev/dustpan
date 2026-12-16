@@ -278,3 +278,100 @@ enum FileFixture {
             trashedBytes: items.filter { $0.action == .trash }.reduce(0) { $0 + $1.size })
     }
 }
+
+/// Synthetic applications with leftovers of every kind. Paths are never touched.
+enum AppFixture {
+    static let library = "\(FileFixture.home)/Library"
+    static let applications = "\(Fixture.root)/Applications"
+
+    static func leftover(
+        _ relative: String, size: Int64, badges: Set<LeftoverBadge> = [], preselected: Bool = false,
+        inUse: Bool = false
+    ) -> AppLeftover {
+        AppLeftover(
+            item: FileItem(
+                id: URL(filePath: "\(library)/\(relative)", directoryHint: .notDirectory), group: .appLeftovers,
+                title: relative, size: size, action: .trash, allowedRoot: URL(filePath: library),
+                badges: inUse ? [.inUse] : [], selectable: !inUse),
+            badges: badges, preselected: preselected && !inUse)
+    }
+
+    static func app(
+        _ name: String, bundleID: String, version: String? = "1.0", size: Int64, leftovers: [AppLeftover] = [],
+        lastUsedDaysAgo: Double? = nil, badges: Set<AppBadge> = [], selectable: Bool = true
+    ) -> AppItem {
+        AppItem(
+            id: URL(filePath: "\(applications)/\(name).app", directoryHint: .notDirectory),
+            root: URL(filePath: applications, directoryHint: .notDirectory),
+            info: AppBundleInfo(bundleID: bundleID, name: name, bundleName: name, fileName: name, version: version),
+            bundleSize: size, leftovers: leftovers,
+            lastUsed: lastUsedDaysAgo.map { Fixture.now.addingTimeInterval(-$0 * 86_400) }, badges: badges,
+            selectable: selectable)
+    }
+
+    // MARK: Sample's leftovers, one of each kind
+
+    /// By identifier: chosen with the application. The same path is also a Junk app cache (`junkCache`).
+    static let cache = leftover("Caches/com.example.sample", size: 220_000_000, preselected: true)
+    static let preferences = leftover("Preferences/com.example.sample.plist", size: 8_192, preselected: true)
+    /// By name, and another application has that name: shown, not chosen.
+    static let support = leftover(
+        "Application Support/Sample", size: 48_000_000, badges: [.mayBelongToAnotherApp])
+    /// A group container: shown, not chosen.
+    static let group = leftover(
+        "Group Containers/group.com.example.sample", size: 12_000_000, badges: [.mayBeShared])
+    /// A running program keeps it open: never selectable.
+    static let savedState = leftover(
+        "Saved Application State/com.example.sample.savedState", size: 2_000_000, preselected: true, inUse: true)
+
+    static let sample = app(
+        "Sample", bundleID: "com.example.sample", version: "2.4.1", size: 410_000_000,
+        leftovers: [cache, preferences, support, group, savedState], lastUsedDaysAgo: 40)
+    /// Running: cannot be selected; the row offers to quit it.
+    static let player = app(
+        "Sample Player", bundleID: "com.example.player", version: "5.0", size: 260_000_000,
+        leftovers: [leftover("Caches/com.example.player", size: 30_000_000, preselected: true)],
+        lastUsedDaysAgo: 0, badges: [.running], selectable: false)
+    /// The same application after it quit.
+    static let playerQuit = app(
+        "Sample Player", bundleID: "com.example.player", version: "5.0", size: 260_000_000,
+        leftovers: [leftover("Caches/com.example.player", size: 30_000_000, preselected: true)],
+        lastUsedDaysAgo: 0)
+    /// Its folder is not writable for the user: Finder will ask for a password.
+    static let editor = app(
+        "Sample Editor", bundleID: "com.example.editor", version: nil, size: 95_000_000,
+        leftovers: [leftover("Caches/com.example.editor", size: 6_000_000, preselected: true)],
+        badges: [.needsAdmin])
+
+    static let representative = [sample, player, editor]
+
+    /// The Junk item at the path of `cache`.
+    static let junkCache = FileFixture.item(
+        "\(library)/Caches/com.example.sample", group: .appCaches, size: 220_000_000, preselected: true)
+
+    static func report(_ items: [AppItem] = representative, skipped: [URL] = [], probeFailed: Bool = false)
+        -> AppScanReport
+    {
+        AppScanReport(items: items, skipped: skipped, probeFailed: probeFailed)
+    }
+
+    /// Every application and every given leftover moved to the Trash.
+    static func removedAll(
+        _ apps: [AppItem], leftovers: [URL: [AppLeftover]], freeBefore: Int64 = 20_000_000_000
+    ) -> AppCleanupReport {
+        let results = apps.map { app in
+            AppCleanupResult(
+                id: app.id, name: app.info.name, trashedTo: Fixture.url(".Trash/\(app.id.lastPathComponent)"),
+                leftovers: (leftovers[app.id] ?? []).map {
+                    FileCleanupResult(
+                        id: $0.id, title: $0.item.title,
+                        outcome: FileOutcome(trashedTo: Fixture.url(".Trash/\($0.id.lastPathComponent)")))
+                })
+        }
+        let bytes = apps.reduce(Int64(0)) { sum, app in
+            sum + app.bundleSize + (leftovers[app.id] ?? []).reduce(0) { $0 + $1.item.size }
+        }
+        return AppCleanupReport(
+            results: results, freeBefore: freeBefore, freeAfter: freeBefore + 3_000_000, trashedBytes: bytes)
+    }
+}
