@@ -144,6 +144,22 @@ private struct FakeTrashLocator: TrashLocating {
         #expect(!exists(good))
     }
 
+    /// `removeItem` blocks: it runs on a dispatch queue, never on a cooperative-pool thread.
+    @Test func removalRunsOffTheCooperativePool() async throws {
+        let (home, _, locator) = try setUp()
+        let item = try home.make(".Trash/item.bin")
+        let rec = try record(item, locator)
+        let labels = Labels()
+        let report = await purger(home, locator) { url in
+            labels.append(String(cString: __dispatch_queue_get_label(nil)))
+            try FileManager.default.removeItem(at: url)
+        }.purge([rec])
+        #expect(report.results.map(\.error) == [nil])
+        let seen = labels.all
+        #expect(seen.count == 1)
+        #expect(seen.allSatisfy { !$0.contains("cooperative") }, "\(seen)")
+    }
+
     @Test func reportsFreeSpaceAround() async throws {
         let (home, _, locator) = try setUp()
         let item = try home.make(".Trash/x.bin")
@@ -229,4 +245,12 @@ private struct FakeTrashLocator: TrashLocating {
         let report = await TrashPurger(trash: locator, freeSpaceAt: missing).purge([])
         #expect(report.freeBefore == 0 && report.freeAfter == 0 && report.freedBytes == 0)
     }
+}
+
+/// Queue labels seen by the remove closure, from whatever thread it runs on.
+private final class Labels: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String] = []
+    func append(_ value: String) { lock.withLock { values.append(value) } }
+    var all: [String] { lock.withLock { values } }
 }

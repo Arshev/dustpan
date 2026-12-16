@@ -102,7 +102,13 @@ public struct TrashPurger: TrashPurging {
         self.remove = remove
     }
 
+    /// The checks, `removeItem` and the free-space readings block: they run off the cooperative pool (`offPool`).
     public func purge(_ records: [TrashRecord]) async -> TrashPurgeReport {
+        let purger = self
+        return await offPool { purger.purgeNow(records) }
+    }
+
+    private func purgeNow(_ records: [TrashRecord]) -> TrashPurgeReport {
         let before = try? FreeSpace.available(at: freeSpaceAt)
         let results = records.map { PurgeResult(record: $0, error: purgeOne($0)) }
         let after = try? FreeSpace.available(at: freeSpaceAt)

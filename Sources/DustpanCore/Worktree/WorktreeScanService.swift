@@ -230,11 +230,4 @@ public struct WorktreeScanService: Sendable {
         let sizer = sizer
         return await offPool { (try? sizer.measure(url)) ?? TreeSize(bytes: 0, isUpperBound: false) }
     }
-
-    /// Runs blocking synchronous work on a dispatch queue, bridged with a continuation.
-    private func offPool<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async { continuation.resume(returning: work()) }
-        }
-    }
 }
