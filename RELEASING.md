@@ -7,6 +7,7 @@ pushes, never creates a tag and never publishes. The app is shipped as a zip, no
 
 ## Once
 
+0. Install Xcode 27 or newer and a local Postgres for the tests (Postgres.app, or `brew install postgresql@17`).
 1. Create a `Developer ID Application` certificate in your Apple Developer account and install it in the login
    keychain.
 2. Store the notarization credentials in the keychain. The command asks for the app-specific password itself:
@@ -31,11 +32,14 @@ The script takes no passwords or keys, only these two names; the secrets stay in
 2. Add a `## <version>` section to `CHANGELOG.md`. Its text becomes the notes of the draft.
 3. Commit, open a PR and merge it into `main`. Then `git checkout main && git pull`: the script refuses unless the
    tree is clean, the branch is `main` and `HEAD` equals `origin/main`.
-4. Rehearse (ad-hoc signature, no notarization, no GitHub; checks only warn):
+4. Rehearse (ad-hoc signature, no notarization, no GitHub):
 
    ```sh
    scripts/release.sh --dry-run
    ```
+
+   Only the branch, origin and CHANGELOG checks warn; a dirty tree or a bad `VERSION` still refuse. The zip is named
+   `dustpan-<VERSION>-dryrun.zip`: it is a rehearsal, never upload it.
 
 5. Release:
 
@@ -51,6 +55,8 @@ The script takes no passwords or keys, only these two names; the secrets stay in
 
 `--skip-tests` is only for debugging the script: it still notarizes but never creates a draft.
 
+If a draft for this version already exists (a failed or abandoned run), delete the draft in GitHub, then rerun.
+
 ## If notarization is rejected
 
 The script stops with exit code 1, prints the submission id and no draft is created. Read Apple's log:
@@ -64,4 +70,12 @@ Fix what it names, commit, merge and run the release again.
 ## If something else stops it
 
 Every refusal is one line starting with `release:`. A failed run leaves nothing published; `build/release/` is
-recreated on the next run.
+recreated on the next run. The usual causes:
+
+- signing identity not found: check `DUSTPAN_SIGN_IDENTITY` against `security find-identity -v -p codesigning` (the
+  quoted name or the 40-hex hash both work);
+- `gh is not installed`, or `gh release view failed` (not logged in, no network): install it or run `gh auth login`;
+- a GitHub release or the tag `v<VERSION>` already exists: delete the draft, or bump `VERSION`;
+- `notarytool returned no status`: usually the network or a missing keychain profile; rerun;
+- `working tree is not clean` or `HEAD changed` during the run: something edited the repository while it ran; commit
+  or revert and rerun. `stapler` is retried 3 times before it gives up.

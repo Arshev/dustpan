@@ -73,8 +73,11 @@ Requires macOS 14 or newer, on Apple Silicon or Intel.
 1. Download `dustpan-<version>.zip` and `dustpan-<version>.zip.sha256` from
    [Releases](https://github.com/Arshev/dustpan/releases).
 2. Check the download: `shasum -a 256 -c dustpan-<version>.zip.sha256` in the folder with both files should print `OK`.
-3. Unzip it (Finder does it on a double click) and drag `dustpan.app` to Applications. The app is signed and notarized
-   by Apple, so it opens without warnings.
+3. Unzip it (Finder does it on a double click) and drag `dustpan.app` to Applications. The app is signed with the
+   author's Developer ID and notarized by Apple; macOS asks once whether to open an app downloaded from the Internet.
+
+Safari's "Open safe files after downloading" unzips the archive and removes the zip, so there is nothing left to
+check: turn that setting off, or check the checksum before opening.
 
 On the first scan dustpan may ask for Full Disk Access: macOS hides the caches inside app containers from programs
 that lack it. Grant it in System Settings, Privacy & Security, Full Disk Access (the note in dustpan has a button that
