@@ -12,6 +12,9 @@ struct BulkEntry: Equatable, Sendable {
     var allocated: Int64
     var cloneID: UInt64?
     var cloneRefcount: UInt32?
+    /// `ATTR_CMN_ERROR`: non-zero when the file system could not read this entry's attributes. The other fields are
+    /// then whatever it managed to return, if anything; the entry must not be counted.
+    var error: UInt32 = 0
 }
 
 /// Reads whole directories with `getattrlistbulk(2)`: one call returns the name, type, inode, link count, allocated
@@ -24,6 +27,7 @@ enum BulkDirectoryReader {
     static let cmnObjType = attrgroup_t(truncatingIfNeeded: ATTR_CMN_OBJTYPE)
     static let cmnFileID = attrgroup_t(truncatingIfNeeded: ATTR_CMN_FILEID)
     static let cmnReturnedAttrs = attrgroup_t(truncatingIfNeeded: ATTR_CMN_RETURNED_ATTRS)
+    static let cmnError = attrgroup_t(truncatingIfNeeded: ATTR_CMN_ERROR)
     static let fileLinkCount = attrgroup_t(truncatingIfNeeded: ATTR_FILE_LINKCOUNT)
     static let fileAllocSize = attrgroup_t(truncatingIfNeeded: ATTR_FILE_ALLOCSIZE)
     static let cmnExtCloneID = attrgroup_t(truncatingIfNeeded: ATTR_CMNEXT_CLONEID)
@@ -32,10 +36,13 @@ enum BulkDirectoryReader {
     private static let options = UInt32(truncatingIfNeeded: FSOPT_ATTR_CMN_EXTENDED)
     private static let noFollow = UInt32(truncatingIfNeeded: FSOPT_NOFOLLOW)
 
-    private static func request() -> attrlist {
+    /// - Parameter bulk: also asks for `ATTR_CMN_ERROR`. Without it one entry whose attributes cannot be read can fail
+    ///   the whole `getattrlistbulk` call, and the walk would drop the directory; with it that entry alone reports
+    ///   its error. `getattrlist(2)` does not document the attribute, so `readItem` does not ask for it.
+    static func request(bulk: Bool) -> attrlist {
         var list = attrlist()
         list.bitmapcount = u_short(truncatingIfNeeded: ATTR_BIT_MAP_COUNT)
-        list.commonattr = cmnName | cmnObjType | cmnFileID | cmnReturnedAttrs
+        list.commonattr = cmnName | cmnObjType | cmnFileID | cmnReturnedAttrs | (bulk ? cmnError : 0)
         list.fileattr = fileLinkCount | fileAllocSize
         // With FSOPT_ATTR_CMN_EXTENDED the forkattr field carries ATTR_CMNEXT_* attributes.
         list.forkattr = cmnExtCloneID | cmnExtCloneRefcount
@@ -55,7 +62,7 @@ enum BulkDirectoryReader {
 
     /// Every entry of the open directory `fd`: all `getattrlistbulk` batches until it reports the end.
     static func read(fd: Int32) throws -> [BulkEntry] {
-        var list = request()
+        var list = request(bulk: true)
         let buffer = UnsafeMutableRawPointer.allocate(byteCount: bufferSize, alignment: 8)
         defer { buffer.deallocate() }
         var entries: [BulkEntry] = []
@@ -79,7 +86,7 @@ enum BulkDirectoryReader {
 
     /// The same facts for one non-directory item at `path`, read with `getattrlist(2)` without following a symlink.
     static func readItem(atPath path: String) throws -> BulkEntry {
-        var list = request()
+        var list = request(bulk: false)
         let buffer = UnsafeMutableRawPointer.allocate(byteCount: 4096, alignment: 8)
         defer { buffer.deallocate() }
         while getattrlist(path, &list, buffer, 4096, options | noFollow) != 0 {
@@ -89,9 +96,11 @@ enum BulkDirectoryReader {
         return try parse(UnsafeRawBufferPointer(start: buffer, count: length))
     }
 
-    /// Decodes one record: u_int32 length, the returned `attribute_set_t`, then each returned attribute in bit order
-    /// within its group (common, file, then extended common). Only returned attributes are packed: a directory gets
-    /// no file attributes at all. Throws `EBADMSG` when the record is shorter than its attributes or its name.
+    /// Decodes one record: u_int32 length, the returned `attribute_set_t`, then `ATTR_CMN_ERROR` when returned (it
+    /// comes right after the attribute set, ahead of the name: `man getattrlistbulk`), then each other returned
+    /// attribute in bit order within its group (common, file, then extended common). Only returned attributes are
+    /// packed: a directory gets no file attributes at all. Throws `EBADMSG` when the record is shorter than its
+    /// attributes or its name.
     static func parse(_ record: UnsafeRawBufferPointer) throws -> BulkEntry {
         var cursor = MemoryLayout<UInt32>.size
         func take<T>(_: T.Type) throws -> T {
@@ -104,6 +113,7 @@ enum BulkDirectoryReader {
             name: "", type: fsobj_type_t(VNON.rawValue), fileID: 0, linkCount: 1, allocated: 0, cloneID: nil,
             cloneRefcount: nil)
 
+        if returned.commonattr & cmnError != 0 { entry.error = try take(UInt32.self) }
         if returned.commonattr & cmnName != 0 {
             let start = cursor
             let reference = try take(attrreference_t.self)

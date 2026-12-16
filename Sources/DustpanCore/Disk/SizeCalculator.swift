@@ -48,6 +48,14 @@ public struct SizeCalculator: Sendable {
     /// Allocated bytes under `url` (its `realpath`). A hard-linked file is counted once per call; a subdirectory that
     /// cannot be opened or read, or that lies on another device, is skipped; directories themselves count 0. Throws
     /// only when `url` itself cannot be read.
+    ///
+    /// An entry whose attributes the file system could not read (`ATTR_CMN_ERROR` non-zero) is skipped on its own,
+    /// and a directory so reported is not walked; the rest of its directory still counts. Such a skip does not make
+    /// the size an upper bound: "up to" says the real figure may be lower, while a skipped entry can only make it
+    /// higher, as an unreadable subdirectory does. The figure stays on the side of promising less.
+    ///
+    /// Subdirectories are opened by their full path: one whose path is longer than `PATH_MAX` fails to open
+    /// (`ENAMETOOLONG`) and is skipped like any unreadable subdirectory, so very deep trees are counted short.
     public func measure(_ url: URL) throws -> TreeSize {
         guard let root = canonicalURL(url) else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .ENOENT) }
         let rootPath = root.path(percentEncoded: false)
@@ -77,7 +85,7 @@ public struct SizeCalculator: Sendable {
                 read = try readEntries(path)
                 rootDevice = read.device
             }
-            for entry in read.entries {
+            for entry in read.entries where entry.error == 0 {
                 guard entry.type == fsobj_type_t(VDIR.rawValue) else {
                     tally.add(entry)
                     continue

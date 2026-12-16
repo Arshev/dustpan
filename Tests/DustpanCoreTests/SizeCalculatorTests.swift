@@ -244,6 +244,38 @@ struct SizeCalculatorTests {
         #expect(try sizer.measure(tmp) == TreeSize(bytes: 107, isUpperBound: false))
     }
 
+    /// `ATTR_CMN_ERROR`: a file whose attributes could not be read is skipped, a folder so reported is not walked,
+    /// the rest of the directory still counts, and the size is not called an upper bound.
+    @Test func entryWithErrorIsSkippedAlone() throws {
+        let tmp = try makeTemp()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let root = try #require(canonicalURL(tmp)).path(percentEncoded: false)
+        func file(_ id: UInt64, _ bytes: Int64, error: Int32 = 0) -> BulkEntry {
+            BulkEntry(
+                name: "f\(id)", type: fsobj_type_t(VREG.rawValue), fileID: id, linkCount: 1, allocated: bytes,
+                cloneID: id, cloneRefcount: 1, error: UInt32(error))
+        }
+        var locked = BulkEntry(
+            name: "locked", type: fsobj_type_t(VDIR.rawValue), fileID: 9, linkCount: 1, allocated: 0, cloneID: nil,
+            cloneRefcount: nil)
+        locked.error = UInt32(EACCES)
+        // An entry with only its name and the error: no type, no size, no clone facts.
+        let bare = BulkEntry(
+            name: "bare", type: fsobj_type_t(VNON.rawValue), fileID: 0, linkCount: 1, allocated: 0, cloneID: nil,
+            cloneRefcount: nil, error: UInt32(EIO))
+        let tree: [String: (device: UInt64, entries: [BulkEntry])] = [
+            root: (1, [file(1, 100), file(2, 5000, error: EIO), locked, bare, file(3, 7)]),
+            root + "/locked": (1, [file(4, 900)]),
+        ]
+        let sizer = SizeCalculator(
+            volumeSupportsCloning: { _ in true },
+            readEntries: { path in
+                guard let read = tree[path] else { throw POSIXError(.ENOENT) }
+                return read
+            })
+        #expect(try sizer.measure(tmp) == TreeSize(bytes: 107, isUpperBound: false))
+    }
+
     @Test func deepTreeKeepsOneDescriptorOpen() throws {
         let tmp = try makeTemp()
         defer { try? FileManager.default.removeItem(at: tmp) }

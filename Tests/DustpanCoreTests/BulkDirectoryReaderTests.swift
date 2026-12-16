@@ -16,6 +16,8 @@ struct BulkDirectoryReaderTests {
         var allocated: Int64? = 1_048_576
         var cloneID: UInt64? = 0x0102_0304_0506_0708
         var cloneRefcount: UInt32? = 2
+        /// `ATTR_CMN_ERROR`: packed right after the attribute set, ahead of the name, when not nil.
+        var error: UInt32? = nil
     }
 
     private func record(_ fields: Fields) -> [UInt8] {
@@ -25,7 +27,8 @@ struct BulkDirectoryReaderTests {
         var body: [UInt8] = []
         func put<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { body += $0 } }
 
-        // The attrreference to the name sits first after the attribute set; its offset is patched below.
+        if let error = fields.error { common |= Reader.cmnError; put(error) }
+        // The attrreference to the name comes next; its offset is patched below.
         var nameReferenceAt: Int?
         if fields.name != nil {
             common |= Reader.cmnName
@@ -67,10 +70,19 @@ struct BulkDirectoryReaderTests {
         #expect(Reader.cmnObjType == 0x0000_0008)
         #expect(Reader.cmnFileID == 0x0200_0000)
         #expect(Reader.cmnReturnedAttrs == 0x8000_0000)
+        #expect(Reader.cmnError == 0x2000_0000)
         #expect(Reader.fileLinkCount == 0x0000_0001)
         #expect(Reader.fileAllocSize == 0x0000_0004)
         #expect(Reader.cmnExtCloneID == 0x0000_0100)
         #expect(Reader.cmnExtCloneRefcount == 0x0000_1000)
+    }
+
+    /// Directory reads ask for `ATTR_CMN_ERROR`, so one unreadable entry cannot fail the whole batch; the single-item
+    /// read through `getattrlist(2)`, which does not document it, does not.
+    @Test func bulkRequestAsksForEntryErrors() {
+        #expect(Reader.request(bulk: true).commonattr & Reader.cmnError != 0)
+        #expect(Reader.request(bulk: false).commonattr & Reader.cmnError == 0)
+        #expect(Reader.request(bulk: true).commonattr & ~Reader.cmnError == Reader.request(bulk: false).commonattr)
     }
 
     @Test func fullFileRecord() throws {
@@ -126,6 +138,54 @@ struct BulkDirectoryReaderTests {
         #expect(second.allocated == 1_048_576)
         #expect(second.cloneID == nil)
         #expect(second.cloneRefcount == 2)
+    }
+
+    /// An entry the file system could not read: the error word sits between the attribute set and the name, and
+    /// whatever else came back is still read in place.
+    @Test func recordWithErrorKeepsLaterFieldsAligned() throws {
+        var failing = Fields()
+        failing.error = UInt32(EACCES)
+        failing.linkCount = nil
+        failing.allocated = nil
+        failing.cloneID = nil
+        failing.cloneRefcount = nil
+        #expect(
+            try parse(record(failing))
+                == BulkEntry(
+                    name: "entry", type: fsobj_type_t(VREG.rawValue), fileID: 0x1122_3344_5566_7788, linkCount: 1,
+                    allocated: 0, cloneID: nil, cloneRefcount: nil, error: UInt32(EACCES)))
+
+        var nameOnly = Fields()
+        nameOnly.name = "locked"
+        nameOnly.error = UInt32(EIO)
+        nameOnly.type = nil
+        nameOnly.fileID = nil
+        nameOnly.linkCount = nil
+        nameOnly.allocated = nil
+        nameOnly.cloneID = nil
+        nameOnly.cloneRefcount = nil
+        let entry = try parse(record(nameOnly))
+        #expect(entry.name == "locked")
+        #expect(entry.error == UInt32(EIO))
+
+        var fine = Fields()
+        fine.error = 0
+        let ok = try parse(record(fine))
+        #expect(ok.error == 0)
+        #expect(ok.name == "entry")
+        #expect(ok.cloneRefcount == 2)
+    }
+
+    /// A record as `getattrlistbulk` packs it for an unreadable entry (32-bit little-endian words): the returned set
+    /// holds RETURNED_ATTRS, ERROR and NAME; EACCES, then the name reference, then the name.
+    @Test func errorRecordLayoutFromTheManPage() throws {
+        let words: [UInt32] = [0x28, 0xA000_0001, 0, 0, 0, 0, UInt32(EACCES), 8, 2, 0x78]
+        let bytes = words.flatMap { word in withUnsafeBytes(of: word.littleEndian) { Array($0) } }
+        #expect(
+            try parse(bytes)
+                == BulkEntry(
+                    name: "x", type: fsobj_type_t(VNON.rawValue), fileID: 0, linkCount: 1, allocated: 0, cloneID: nil,
+                    cloneRefcount: nil, error: UInt32(EACCES)))
     }
 
     @Test func truncatedOrMalformedRecordThrows() throws {
