@@ -5,9 +5,16 @@ import SwiftUI
 /// action's `Task` runs, and the model refuses to purge unless its window is still open. A sheet's buttons do not
 /// dismiss it; the model closes it.
 struct ConfirmPurgeSheet: View {
-    let count: Int
+    /// Taken when the sheet opens: the model's own count shrinks once the purge ran, while the sheet still fades out.
+    @State private var count: Int
     let confirm: () -> Void
     let cancel: () -> Void
+
+    init(count: Int, confirm: @escaping () -> Void, cancel: @escaping () -> Void) {
+        _count = State(initialValue: count)
+        self.confirm = confirm
+        self.cancel = cancel
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

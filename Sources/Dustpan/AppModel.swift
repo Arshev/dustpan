@@ -591,6 +591,8 @@ struct CleanupSummary: Equatable {
     /// Worktrees, file items, applications with their leftovers, and dumps: they take space until the Trash is
     /// emptied.
     var trashedBytes: Int64
+    /// What of `trashedBytes` is still in the Trash: what a purge removed is not.
+    var stillInTrashBytes: Int64 { max(0, trashedBytes - (purge?.purgedBytes ?? 0)) }
     /// The removal of dustpan's own objects from the Trash after this cleanup, once the user asked for it.
     var purge: TrashPurgeReport? = nil
     /// What should have come back at once (ruling 9): emptied logs, deleted simulators, dropped databases, and what

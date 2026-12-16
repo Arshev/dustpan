@@ -2185,3 +2185,23 @@ extension WorktreeItem {
         return facts
     }
 }
+
+@Suite struct CleanupSummaryTrashTests {
+    private func record(_ name: String, bytes: Int64) -> TrashRecord {
+        TrashRecord(path: URL(filePath: "/tmp/.Trash/\(name)"), device: 1, inode: 1, bytes: bytes, title: name)
+    }
+
+    @Test func purgedBytesLeaveTheStillInTheTrashFigure() {
+        var summary = CleanupSummary(
+            databases: nil, files: nil, apps: nil, worktrees: nil, freeBefore: 0, freeAfter: 0, trashedBytes: 500)
+        #expect(summary.stillInTrashBytes == 500)
+        summary.purge = TrashPurgeReport(
+            results: [
+                PurgeResult(record: record("a", bytes: 200)),
+                PurgeResult(record: record("b", bytes: 100), error: .removeFailed("x")),
+            ], freeBefore: 0, freeAfter: 0)
+        #expect(summary.stillInTrashBytes == 300)
+        summary.purge = TrashPurgeReport(results: [PurgeResult(record: record("c", bytes: 900))], freeBefore: 0, freeAfter: 0)
+        #expect(summary.stillInTrashBytes == 0)
+    }
+}

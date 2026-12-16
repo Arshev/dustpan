@@ -73,8 +73,8 @@ struct CleanupResultView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
-            if summary.trashedBytes > 0 {
-                line("trash", Text("\(formattedBytes(summary.trashedBytes)) in Trash — space returns after you empty it", bundle: .module))
+            if summary.stillInTrashBytes > 0 {
+                line("trash", Text("\(formattedBytes(summary.stillInTrashBytes)) in Trash — space returns after you empty it", bundle: .module))
             }
             trashPurgeLines
             snapshotLines

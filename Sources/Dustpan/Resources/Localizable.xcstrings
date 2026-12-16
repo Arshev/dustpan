@@ -665,7 +665,7 @@
               "few": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld объектов уже не было в Корзине"
+                  "value": "%lld объекта уже не было в Корзине"
                 }
               },
               "many": {
@@ -677,7 +677,7 @@
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld объектов уже не было в Корзине"
+                  "value": "%lld объекта уже не было в Корзине"
                 }
               }
             }
