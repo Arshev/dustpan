@@ -30,10 +30,12 @@ struct CleanupTrashLedger {
             guard let outcome = result.outcome, !result.skippedAsNested else { continue }
             let item = fileItems[result.id]
             expectedImmediateBytes += outcome.freedByTruncate
-            switch item?.action {
-            case .trash: trashed(outcome.trashedTo, bytes: item?.size ?? 0, title: result.title)
-            case .simctlDelete: expectedImmediateBytes += item?.size ?? 0
-            default: if outcome.trashedTo != nil { trashed(outcome.trashedTo, bytes: 0, title: result.title) }
+            if case .simctlDelete = item?.action { expectedImmediateBytes += item?.size ?? 0 }
+            // Ruling 6 records only the `.trash` action; anything else that names a Trash place is only counted.
+            if item?.action == .trash {
+                trashed(outcome.trashedTo, bytes: item?.size ?? 0, title: result.title)
+            } else if outcome.trashedTo != nil {
+                untracked += 1
             }
         }
         let appItems = Dictionary(apps.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })

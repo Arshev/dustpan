@@ -68,7 +68,8 @@ enum SettingsKey {
     private let snapshots: any SnapshotListing
 
     /// What the cleanups since the last manual scan moved to the Trash and could record (ruling 6): only these may
-    /// be removed from it. Kept in memory until the next manual scan or quit (ruling 8).
+    /// be removed from it. Kept in memory until the next manual scan or quit (ruling 8); a purge drops all but the
+    /// records whose removal failed (ruling T6b).
     private(set) var trashRecords: [TrashRecord] = []
     /// The "remove for good" window is open.
     private(set) var isConfirmingPurge = false
@@ -528,16 +529,19 @@ enum SettingsKey {
     func cancelPurge() { isConfirmingPurge = false }
 
     /// The user agreed in the "remove for good" window: removes the recorded objects from the Trash, each checked
-    /// again by the purger (ruling 7). The window may already be closed when this runs (SwiftUI closes it before an
-    /// asynchronous action starts), so only the phase and the records are required. The report joins the cleanup
-    /// summary (ruling 10).
+    /// again by the purger (ruling 7). Nothing happens unless the window is open (`askToPurgeTrash()`); it closes
+    /// here, at once, as `confirmClean()` closes its sheet. The report joins the cleanup summary (ruling 10).
+    ///
+    /// Afterwards only records whose removal failed (`.removeFailed`) stay: another try may succeed. Records that
+    /// are gone, changed or no longer in the Trash are dropped (ruling T6b): no try could remove them, and they are
+    /// no longer dustpan's own.
     func purgeTrash() async {
+        guard isConfirmingPurge else { return }
         isConfirmingPurge = false
         guard phase == .results, !isConfirming, !trashRecords.isEmpty else { return }
         phase = .cleaning
         let records = trashRecords
         let report = await trashPurger.purge(records)
-        // Only a failed removal may succeed on another try: what is gone, moved or replaced is no longer dustpan's.
         let retry = report.results.filter { if case .removeFailed = $0.error { true } else { false } }.map(\.record)
         trashRecords = trashRecords.filter { retry.contains($0) }
         if var summary = cleanupSummary {
@@ -555,14 +559,16 @@ enum SettingsKey {
         phase = .results
     }
 
-    /// A second purge retries what failed the first time: its results replace those records' earlier ones.
+    /// A second purge retries what failed the first time: its results replace those records' earlier ones. A
+    /// reading of 0 and 0 means "not measured": the other purge's reading is used.
     private static func joined(_ earlier: TrashPurgeReport?, _ report: TrashPurgeReport) -> TrashPurgeReport {
         guard let earlier else { return report }
+        func measured(_ report: TrashPurgeReport) -> Bool { report.freeBefore != 0 || report.freeAfter != 0 }
         let retried = report.results.map(\.record)
         return TrashPurgeReport(
             results: earlier.results.filter { !retried.contains($0.record) } + report.results,
-            freeBefore: earlier.freeBefore,
-            freeAfter: report.freeBefore != 0 || report.freeAfter != 0 ? report.freeAfter : earlier.freeAfter)
+            freeBefore: measured(earlier) ? earlier.freeBefore : report.freeBefore,
+            freeAfter: measured(report) ? report.freeAfter : earlier.freeAfter)
     }
 
     /// System Settings at Full Disk Access: without it some caches cannot be read.

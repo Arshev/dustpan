@@ -1675,6 +1675,8 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
     /// emptied log and the deleted simulator leave nothing in the Trash; the dump stays unrecorded, only counted.
     @Test func cleanupRecordsTrashedItems() async throws {
         let trash = try TempTrash()
+        // The temp Trash and its files must outlive every use of the model, not just the last use of `trash`.
+        defer { withExtendedLifetime(trash) {} }
         let (model, _) = try await Self.cleanedEverywhere(trash)
         let summary = try #require(model.cleanupSummary)
         let app = Self.sampleWithCache
@@ -1705,6 +1707,8 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
     /// counted, never offered for removal.
     @Test func unknownTrashPlaceIsCountedNotRecorded() async throws {
         let trash = try TempTrash()
+        // The temp Trash and its files must outlive every use of the model, not just the last use of `trash`.
+        defer { withExtendedLifetime(trash) {} }
         let elsewhere = try trash.outside("org.example.app")
         let files = [FileFixture.appCache, FileFixture.uvCache]
         let fileCleaner = FakeFileCleaner(answer: { items in
@@ -1729,6 +1733,8 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
 
     @Test func purgeNeedsConfirmation() async throws {
         let trash = try TempTrash()
+        // The temp Trash and its files must outlive every use of the model, not just the last use of `trash`.
+        defer { withExtendedLifetime(trash) {} }
         let purger = FakeTrashPurger()
         let (model, files) = try await Self.cleanedToTrash(trash, purger: purger)
         #expect(!model.isConfirmingPurge)
@@ -1746,6 +1752,125 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         #expect(model.trashRecords.count == 4)
         #expect(model.cleanupSummary?.purge == nil)
         #expect(model.phase == .results)
+    }
+
+    /// The removal is for good: without the window open it removes nothing, whoever calls it.
+    @Test func purgeWithoutAskingRemovesNothing() async throws {
+        let trash = try TempTrash()
+        defer { withExtendedLifetime(trash) {} }
+        let purger = FakeTrashPurger()
+        let (model, _) = try await Self.cleanedToTrash(trash, purger: purger)
+        let records = model.trashRecords
+        #expect(records.count == 4)
+        await model.purgeTrash()
+        #expect(await purger.calls.isEmpty)
+        #expect(model.trashRecords == records)
+        #expect(model.cleanupSummary?.purge == nil)
+        #expect(model.phase == .results)
+        // Asked and cancelled: still nothing.
+        model.askToPurgeTrash()
+        model.cancelPurge()
+        await model.purgeTrash()
+        #expect(await purger.calls.isEmpty)
+        #expect(model.trashRecords == records)
+    }
+
+    /// The first purge could not measure, the retry could: the joined report reads the retry's before and after,
+    /// never a 0 before against a real after.
+    @Test func joinedPurgeTakesTheMeasuredReading() async throws {
+        let trash = try TempTrash()
+        defer { withExtendedLifetime(trash) {} }
+        let purger = FakeTrashPurger(answer: { records in
+            let first = records.count == 4
+            return TrashPurgeReport(
+                results: records.map {
+                    PurgeResult(
+                        record: $0,
+                        error: first && $0.path.lastPathComponent == "Sample.app" ? .removeFailed("busy") : nil)
+                }, freeBefore: first ? 0 : 10_100_000_000, freeAfter: first ? 0 : 10_500_000_000)
+        })
+        let (model, _) = try await Self.cleanedToTrash(trash, purger: purger)
+        model.askToPurgeTrash()
+        await model.purgeTrash()
+        model.askToPurgeTrash()
+        await model.purgeTrash()
+        let report = try #require(model.cleanupSummary?.purge)
+        #expect(report.freeBefore == 10_100_000_000 && report.freeAfter == 10_500_000_000)
+        #expect(report.freedBytes == 400_000_000)
+    }
+
+    /// Only what really went to the Trash as a `.trash` item is recorded, and only what really came back is expected
+    /// at once: a nested file or leftover (even if a report wrongly gives it a place), a log that names a Trash
+    /// place, a failed simulator, a database whose DROP failed after its dump, an application that stayed.
+    @Test func ledgerSkipsWhatDidNotGoOrFailed() async throws {
+        let trash = try TempTrash()
+        defer { withExtendedLifetime(trash) {} }
+        let nestedFile = try trash.put("nested-file")
+        let logPlace = try trash.put("development.log")
+        let package = try trash.put("Sample.app")
+        let nestedLeftover = try trash.put("nested-leftover")
+        let dump = try trash.put("shop_dev_ft404.dump")
+        let other = AppFixture.app("Other", bundleID: "com.example.other", size: 70_000_000)
+        let fileCleaner = FakeFileCleaner(answer: { items in
+            FileCleanupReport(
+                results: items.map { item in
+                    switch item.id {
+                    case FileFixture.appCache.id:
+                        FileCleanupResult(
+                            id: item.id, title: item.title, outcome: FileOutcome(trashedTo: nestedFile),
+                            skippedAsNested: true)
+                    case FileFixture.bigLog.id:
+                        FileCleanupResult(
+                            id: item.id, title: item.title,
+                            outcome: FileOutcome(trashedTo: logPlace, freedByTruncate: item.size))
+                    default:
+                        FileCleanupResult(id: item.id, title: item.title, error: .simulatorFailed("Invalid device state"))
+                    }
+                }, freeBefore: 1_000, freeAfter: 1_000, trashedBytes: 0)
+        })
+        let appCleaner = FakeAppCleaner(answer: { apps, _ in
+            AppCleanupReport(
+                results: apps.map { app in
+                    app.id == other.id
+                        ? AppCleanupResult(id: app.id, name: app.info.name, error: .running)
+                        : AppCleanupResult(
+                            id: app.id, name: app.info.name, trashedTo: package,
+                            leftovers: [
+                                FileCleanupResult(
+                                    id: AppFixture.cache.id, title: AppFixture.cache.item.title,
+                                    outcome: FileOutcome(trashedTo: nestedLeftover), skippedAsNested: true)
+                            ])
+                }, freeBefore: 1_000, freeAfter: 1_000, trashedBytes: 0)
+        })
+        let databaseCleaner = FakeDatabaseCleaner(answer: { items in
+            DatabaseCleanupReport(
+                results: items.map {
+                    $0.id == DatabaseFixture.orphanDump.id
+                        ? DatabaseCleanupResult(
+                            id: $0.id, name: $0.name, outcome: DatabaseRemovalOutcome(dumpTrashedTo: dump, dumpBytes: 9_000),
+                            error: .failed("ERROR: database is being accessed by other users"))
+                        : DatabaseCleanupResult(id: $0.id, name: $0.name, outcome: DatabaseRemovalOutcome())
+                }, freeBefore: 1_000, freeAfter: 1_000, dumpsTrashedBytes: 9_000)
+        })
+        let model = makeModel(
+            FakeScanner(Fixture.report([])),
+            databases: FakeDatabaseScanner(
+                DatabaseFixture.report([DatabaseFixture.orphanDump, DatabaseFixture.orphan])),
+            databaseCleaner: databaseCleaner,
+            files: FakeFileScanner(
+                FileFixture.report([FileFixture.appCache, FileFixture.bigLog, FileFixture.simulator])),
+            fileCleaner: fileCleaner, apps: FakeAppScanner(AppFixture.report([Self.sampleWithCache, other])),
+            appCleaner: appCleaner, trash: trash.locator)
+        await model.scan()
+        model.toggleApp(Self.sampleWithCache.id)
+        model.toggleApp(other.id)
+        await model.clean()
+        await model.confirmClean()
+        let summary = try #require(model.cleanupSummary)
+        #expect(model.trashRecords.map(\.path.lastPathComponent) == ["Sample.app"])
+        #expect(summary.untrackedTrashCount == 1, "the log that named a Trash place")
+        #expect(summary.expectedImmediateBytes == FileFixture.bigLog.size + DatabaseFixture.orphan.size)
+        #expect(summary.dumpsInTrash == 1)
     }
 
     /// Nothing to remove, or a scan or cleanup running: no window.
@@ -1767,6 +1892,8 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
     /// snapshots read again. Records removed or gone are dropped; one that failed to remove stays.
     @Test func purgeUpdatesSummary() async throws {
         let trash = try TempTrash()
+        // The temp Trash and its files must outlive every use of the model, not just the last use of `trash`.
+        defer { withExtendedLifetime(trash) {} }
         let purger = FakeTrashPurger(answer: { records in
             let byName = Dictionary(uniqueKeysWithValues: records.map { ($0.path.lastPathComponent, $0) })
             return TrashPurgeReport(
@@ -1806,6 +1933,8 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
     /// The removal runs in the cleaning phase: no scan, cleanup or second removal meanwhile.
     @Test func purgeRunsInTheCleaningPhase() async throws {
         let trash = try TempTrash()
+        // The temp Trash and its files must outlive every use of the model, not just the last use of `trash`.
+        defer { withExtendedLifetime(trash) {} }
         let purger = FakeTrashPurger()
         let (model, _) = try await Self.cleanedToTrash(trash, purger: purger)
         let before = try #require(model.cleanupSummary)
@@ -1832,6 +1961,8 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
     /// first one's reading before.
     @Test func secondPurgeRetriesWhatFailed() async throws {
         let trash = try TempTrash()
+        // The temp Trash and its files must outlive every use of the model, not just the last use of `trash`.
+        defer { withExtendedLifetime(trash) {} }
         let purger = FakeTrashPurger(answer: { records in
             // The first purge gets all four records, the retry only the one that failed.
             let first = records.count == 4
@@ -1861,6 +1992,8 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
 
     @Test func manualScanForgetsRecords() async throws {
         let trash = try TempTrash()
+        // The temp Trash and its files must outlive every use of the model, not just the last use of `trash`.
+        defer { withExtendedLifetime(trash) {} }
         let (model, _) = try await Self.cleanedToTrash(trash)
         #expect(!model.trashRecords.isEmpty)
         model.askToPurgeTrash()
@@ -1873,6 +2006,8 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
     /// A later cleanup before any manual scan adds to the records: they all are still dustpan's own.
     @Test func recordsAccumulateUntilManualScan() async throws {
         let trash = try TempTrash()
+        // The temp Trash and its files must outlive every use of the model, not just the last use of `trash`.
+        defer { withExtendedLifetime(trash) {} }
         let places = [
             FileFixture.appCache.id: try trash.put("org.example.app"),
             FileFixture.installer.id: try trash.put("Example-2.1.dmg"),
