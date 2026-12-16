@@ -35,14 +35,16 @@ public enum LeftoverMatcher {
     private static let minimumNameLength = 3
 
     /// `otherNames`: names (file without `.app`, and `CFBundleName`) of all OTHER applications, including
-    /// the ones left out of the list. Ordered by `relativePath`, without repeats.
+    /// the ones left out of the list. `otherIDs`: bundle identifiers and embedded identifiers of all OTHER
+    /// applications (an identifier shared with one is not preselected). Ordered by `relativePath`, without repeats.
     public static func candidates(
-        for app: AppBundleInfo, in listing: LibraryListing, otherNames: Set<String>
+        for app: AppBundleInfo, in listing: LibraryListing, otherNames: Set<String>, otherIDs: Set<String>
     ) -> [LeftoverCandidate] {
-        let identifiers = Set(([app.bundleID].compactMap { $0 } + app.embeddedIDs).filter(usable).map(apfsFolded))
+        let identifiers = Set(([app.bundleID].compactMap { $0 } + app.embeddedIDs).filter(usableIdentifier).map(apfsFolded))
         let names = Set([app.fileName, app.bundleName].compactMap { $0 }
             .filter { usable($0) && $0.count >= minimumNameLength }.map(apfsFolded))
         let others = Set(otherNames.map(apfsFolded))
+        let otherIdentifiers = Set(otherIDs.map(apfsFolded))
 
         var found: [String: LeftoverCandidate] = [:]
         func add(_ candidate: LeftoverCandidate) {
@@ -53,13 +55,17 @@ public enum LeftoverMatcher {
         for folder in folders {
             for entry in listing.entries[folder] ?? [] {
                 let key = apfsFolded(entry)
-                guard identifiers.contains(where: { matches(folder: folder, entry: entry, key: key, identifier: $0) })
-                else { continue }
+                let matched = identifiers.filter { matches(folder: folder, entry: entry, key: key, identifier: $0) }
+                guard !matched.isEmpty else { continue }
                 let shared = folder == "Group Containers" || folder == "LaunchAgents"
+                // Claimed only when every identifier that matched it is also an identifier of another app.
+                let claimed = matched.isSubset(of: otherIdentifiers)
+                var badges = Set<LeftoverBadge>()
+                if shared { badges.insert(.mayBeShared) }
+                if claimed { badges.insert(.mayBelongToAnotherApp) }
                 add(
                     LeftoverCandidate(
-                        relativePath: folder + "/" + entry, preselected: !shared,
-                        badges: shared ? [.mayBeShared] : []))
+                        relativePath: folder + "/" + entry, preselected: !shared && !claimed, badges: badges))
             }
         }
         for folder in nameFolders {
@@ -70,7 +76,7 @@ public enum LeftoverMatcher {
                 add(
                     LeftoverCandidate(
                         relativePath: folder + "/" + entry, preselected: !claimed,
-                        badges: claimed ? [.nameMayBelongToAnotherApp] : []))
+                        badges: claimed ? [.mayBelongToAnotherApp] : []))
             }
         }
         return found.values.sorted { $0.relativePath < $1.relativePath }
@@ -79,6 +85,12 @@ public enum LeftoverMatcher {
     /// Empty, hidden and path-like names never count: `AppBundleReader` takes helper file names verbatim.
     private static func usable(_ name: String) -> Bool {
         !name.isEmpty && !name.hasPrefix(".") && !name.contains("/")
+    }
+
+    /// An identifier has at least two non-empty dot-separated segments: `sample` or `a..b` are too loose.
+    private static func usableIdentifier(_ id: String) -> Bool {
+        usable(id) && id.split(separator: ".", omittingEmptySubsequences: false).count >= 2
+            && !id.split(separator: ".", omittingEmptySubsequences: false).contains("")
     }
 
     /// `identifier` is already folded; `key` is the folded entry.
@@ -91,7 +103,9 @@ public enum LeftoverMatcher {
         case "Preferences": return key == identifier + ".plist"
         case "Preferences/ByHost":
             let head = identifier + ".", tail = ".plist"
-            return key.hasPrefix(head) && key.hasSuffix(tail) && key.count > head.count + tail.count
+            guard key.hasPrefix(head), key.hasSuffix(tail), key.count > head.count + tail.count else { return false }
+            // Exactly one host segment: `I.pro.<host>.plist` belongs to the identifier `I.pro`.
+            return !key.dropFirst(head.count).dropLast(tail.count).contains(".")
         case "Saved Application State": return key == identifier + ".savedstate"
         case "LaunchAgents": return key == identifier + ".plist"
         case "Group Containers":

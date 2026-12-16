@@ -30,7 +30,7 @@ public struct AppBundleInfo: Equatable, Sendable {
 
 public enum AppBadge: Hashable, Sendable { case running, inUse, needsAdmin }
 
-public enum LeftoverBadge: Hashable, Sendable { case mayBeShared, nameMayBelongToAnotherApp }
+public enum LeftoverBadge: Hashable, Sendable { case mayBeShared, mayBelongToAnotherApp }
 
 /// A file of an application left in `~/Library`. Removed to the Trash, never before its application.
 public struct AppLeftover: Identifiable, Equatable, Sendable {
