@@ -77,6 +77,9 @@ order:
 
 Run it on the signed, notarized build from the draft, before you publish:
 
+- [ ] Before turning the warning on (fresh install, never enabled), open Settings: the toggle is off and there is no
+      status row, in particular no "Not available in this build" (macOS reads a never-registered agent as
+      `notFound`; the app treats that as off). Check again after turning the toggle on and off.
 - [ ] Turn "Warn when disk space is low" on: the system shows a notice about a background item and the notification
       permission prompt. The toggle stays on while the permission prompt is open.
 - [ ] Raise the threshold above the current free space, then turn the toggle off and on again: within a minute
