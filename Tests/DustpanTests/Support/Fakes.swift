@@ -419,6 +419,8 @@ final class FakeNotificationPermission: NotificationPermission, @unchecked Senda
     private let lock = NSLock()
     private var _status: NotificationAuthorization
     private var _requests = 0, _opened = 0
+    /// Runs inside `request()`, before it answers: lets a test look at the model while the prompt is open.
+    var onRequest: (@Sendable () async -> Void)?
 
     init(_ status: NotificationAuthorization = .allowed) { _status = status }
 
@@ -427,7 +429,8 @@ final class FakeNotificationPermission: NotificationPermission, @unchecked Senda
 
     func status() async -> NotificationAuthorization { lock.withLock { _status } }
     func request() async -> Bool {
-        lock.withLock {
+        await onRequest?()
+        return lock.withLock {
             _requests += 1
             _status = .allowed
             return true

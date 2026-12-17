@@ -121,6 +121,8 @@ struct LiveNotificationPermission: NotificationPermission {
                 problem = .unavailable
                 return
             }
+            // On while the system prompt is open, so the toggle does not snap back; `refresh()` settles the rest.
+            isOn = true
             if await permission.status() == .notDetermined { _ = await permission.request() }
             await refresh()
         } else {

@@ -43,6 +43,16 @@ private final class Suite {
         #expect(model.isOn)
     }
 
+    @Test func toggleStaysOnWhileThePromptIsOpen() async {
+        let agent = FakeSpaceWatchAgent()
+        let permission = FakeNotificationPermission(.notDetermined)
+        let model = makeModel(agent, Suite(), permission: permission)
+        let seen = Seen()
+        permission.onRequest = { await seen.record(model.isOn) }
+        await model.setOn(true)
+        #expect(await seen.value == true)
+    }
+
     @Test func allowedPermissionIsNotAskedAgain() async {
         let agent = FakeSpaceWatchAgent(status: .enabled)
         let permission = FakeNotificationPermission(.allowed)
@@ -146,4 +156,9 @@ private final class Suite {
         model.openSystemSettings(for: .notificationsOff)
         #expect(agent.opened == 1 && permission.opened == 1)
     }
+}
+
+private actor Seen {
+    private(set) var value: Bool?
+    func record(_ v: Bool) { value = v }
 }
