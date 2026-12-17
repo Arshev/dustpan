@@ -69,9 +69,29 @@ order:
    signed app, notarizes (`--wait`), staples, checks Gatekeeper (`source=Notarized Developer ID`), writes
    `build/release/dustpan-<VERSION>.zip` with `dustpan-<VERSION>.zip.sha256` and creates the draft with both files.
 6. Open the link the script prints, check the notes and the files, and publish the draft.
-7. Point the Homebrew cask at the published release (for the first release, the one-time setup already did this): if the screenshots changed, first re-run `scripts/site-images.sh`
+7. Point the Homebrew cask at the published release (for the first release, the one-time setup already did this). If this release first ships the space watch, first copy `packaging/homebrew/dustpan.rb` over the tap's `Casks/dustpan.rb` (`bump-cask.sh` only rewrites `version` and `sha256`, so the new `uninstall launchctl:` line would not reach the tap otherwise). If the screenshots changed, first re-run `scripts/site-images.sh`
    and commit the result; then `scripts/bump-cask.sh <path to the tap clone>`, and run the `git commit` and
    `git push` it prints in the tap clone.
+
+### Manual checklist before publishing (space watch)
+
+Run it on the signed, notarized build from the draft, before you publish:
+
+- [ ] Turn "Warn when disk space is low" on: the system shows a notice about a background item and the notification
+      permission prompt. The toggle stays on while the permission prompt is open.
+- [ ] Raise the threshold above the current free space, then turn the toggle off and on again: within a minute
+      (`RunAtLoad`) a dustpan notification arrives, without sound.
+- [ ] Click the notification: dustpan opens and scans.
+- [ ] Click while dustpan is not running: it launches and scans. Click during a scan or a cleanup: the window only
+      comes forward, no second scan. Click with the main window minimized (also with Settings open): the main window
+      is restored. Dismiss the notification without clicking it: nothing starts.
+- [ ] Turn the toggle off: `launchctl print gui/$(id -u)/io.github.arshev.dustpan.space-watch` finds nothing.
+- [ ] Turn it on, then delete the app and empty the Trash: no dustpan process, no notifications.
+- [ ] Upgrade with the warning on: install the previous release, turn the toggle on, upgrade to the new build
+      (replace the app), then check that `launchctl print gui/$(id -u)/io.github.arshev.dustpan.space-watch` shows
+      the job and that its last exit is not a code-signing kill. A probe showed that launchd caches the program's
+      signature per label, and an ad-hoc build whose binary changed under a registered label was killed with
+      `OS_REASON_CODESIGNING`. Developer ID builds should keep a stable requirement, but this must be seen once.
 
 `--skip-tests` is only for debugging the script: it still notarizes but never creates a draft.
 

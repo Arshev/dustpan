@@ -186,6 +186,9 @@ check_universal() {
 
 sign() {
     step "Sign ($identity)"
+    # No --deep: the helper is signed first, then the app, whose seal covers the helper.
+    "${codesign_cmd[@]}" --force --options runtime --timestamp --sign "$identity" "$app/Contents/MacOS/dustpan-space-watch" \
+        || fail "codesign failed for the space watch helper"
     "${codesign_cmd[@]}" --force --options runtime --timestamp --sign "$identity" "$app" || fail "codesign failed"
     "${codesign_cmd[@]}" --verify --strict --verbose=2 "$app" || fail "signature does not verify"
 }
