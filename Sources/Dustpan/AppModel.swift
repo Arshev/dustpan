@@ -8,6 +8,11 @@ import SwiftUI
 enum SettingsKey {
     static let staleAfterDays = "staleAfterDays"
     static let checkPullRequests = "checkPullRequests"
+    static let checkForUpdates = "checkForUpdates"  // Bool, default true
+    static let lastUpdateCheck = "lastUpdateCheck"  // Date of the last successful check
+    static let hiddenUpdateVersion = "hiddenUpdateVersion"  // "X.Y.Z"
+    static let foundUpdateVersion = "foundUpdateVersion"  // "X.Y.Z", the newer release last found
+    static let foundUpdatePage = "foundUpdatePage"  // its page, absolute URL string
 }
 
 @MainActor @Observable final class AppModel {
