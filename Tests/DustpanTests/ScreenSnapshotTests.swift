@@ -53,7 +53,7 @@ import Testing
     func settings(_ look: Snapshot.Look) async {
         // A store nothing was written to: the settings show their defaults, whatever this Mac has saved.
         let store = UserDefaults(suiteName: "dustpan-snapshot-\(UUID().uuidString)")!
-        await check("settings", look: look, size: CGSize(width: 420, height: 140)) {
+        await check("settings", look: look, size: CGSize(width: 420, height: 200)) {
             SettingsView().defaultAppStorage(store)
         }
     }
@@ -192,6 +192,33 @@ import Testing
         await model.scan()
         await check("app-data-pending-header", look: look, size: CGSize(width: 640, height: 360)) {
             HeaderView(model: model)
+                .padding(32)
+                .frame(maxHeight: .infinity, alignment: .top)
+        }
+    }
+
+    /// A newer release was found: the header says so under the free space, with Download and Hide.
+    @Test(arguments: Snapshot.Look.allCases)
+    func updateBannerHeader(_ look: Snapshot.Look) async {
+        let model = AppModel(
+            scanner: FakeScanner(Fixture.report([])), cleaner: FakeCleaner(), databaseScanner: FakeDatabaseScanner(),
+            databaseCleaner: FakeDatabaseCleaner(), fileScanner: FakeFileScanner(FileFixture.report()), fileCleaner: FakeFileCleaner(),
+            appScanner: FakeAppScanner(), appCleaner: FakeAppCleaner(), appQuitter: FakeAppQuitter(),
+            openURL: { _ in }, freeSpace: { 50_000_000_000 },
+            trashLocator: FakeTrashLocator.nowhere, trashPurger: FakeTrashPurger(), snapshots: FakeSnapshots(),
+            environment: ["DUSTPAN_ROOTS": "\(Fixture.root)/dev"],
+            home: URL(filePath: Fixture.root))
+        await model.scan()
+        let suiteName = "dustpan-snapshot-\(UUID().uuidString)"
+        let store = UserDefaults(suiteName: suiteName)!
+        defer { store.removePersistentDomain(forName: suiteName) }
+        let updates = UpdateModel(
+            fetcher: FakeUpdateFetcher.release("v0.2.0"), defaults: store, currentVersion: "0.1.0",
+            now: { Date(timeIntervalSince1970: 1_800_000_000) }, openURL: { _ in })
+        await updates.checkNow()
+        #expect(updates.banner != nil)
+        await check("update-banner-header", look: look, size: CGSize(width: 640, height: 360)) {
+            HeaderView(model: model, updates: updates)
                 .padding(32)
                 .frame(maxHeight: .infinity, alignment: .top)
         }

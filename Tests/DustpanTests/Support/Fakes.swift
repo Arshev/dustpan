@@ -339,3 +339,39 @@ actor FakeTrashPurger: TrashPurging {
             ?? TrashPurgeReport(results: records.map { PurgeResult(record: $0) }, freeBefore: 0, freeAfter: 0)
     }
 }
+
+/// Answers every update request with one canned answer; can hold a fetch open to observe the model while it waits.
+actor FakeUpdateFetcher: UpdateFetching {
+    enum Answer: Sendable {
+        case answer(status: Int, body: Data)
+        case failure(any Error)
+    }
+
+    private let answer: Answer
+    private(set) var calls = 0
+    private(set) var lastRequest: URLRequest?
+    private let hold = Hold()
+
+    init(_ answer: Answer) { self.answer = answer }
+
+    /// The latest-release JSON for `tag`, answered with 200.
+    static func release(_ tag: String) -> FakeUpdateFetcher {
+        let object: [String: Any] = ["tag_name": tag, "prerelease": false, "draft": false, "assets": [Any]()]
+        return FakeUpdateFetcher(.answer(status: 200, body: try! JSONSerialization.data(withJSONObject: object)))
+    }
+
+    func holdNextFetch() async { await hold.arm() }
+    /// Returns once a fetch is waiting in the held state.
+    func waitUntilHeld() async { await hold.waitUntilHeld() }
+    func releaseHeld() async { await hold.release() }
+
+    func fetch(_ request: URLRequest) async throws -> (status: Int, body: Data) {
+        calls += 1
+        lastRequest = request
+        await hold.passOrWait()
+        switch answer {
+        case .answer(let status, let body): return (status, body)
+        case .failure(let error): throw error
+        }
+    }
+}

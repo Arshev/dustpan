@@ -26,6 +26,23 @@ pushes, never creates a tag and never publishes. The app is shipped as a zip, no
 
 The script takes no passwords or keys, only these two names; the secrets stay in the keychain.
 
+### Homebrew tap and site
+
+Do this only after a release that contains the update check is published: the site advertises Homebrew and the update
+check, so they must exist first. The README advertises the tap, the site and the update check from the moment this
+work is merged, so merge it right before cutting the release and then set up the tap and Pages without delay. In this
+order:
+
+5. Publish that release (see "Every release").
+6. Create the public repo `Arshev/homebrew-tap` (MIT), copy `packaging/homebrew/dustpan.rb` there as
+   `Casks/dustpan.rb`, then run `scripts/bump-cask.sh <path to the tap clone>` so the cask points at that release, and
+   run `git -C <tap clone> add Casks/dustpan.rb` (the file is new, and the printed `commit -am` skips untracked
+   files), then commit and push the tap with the commands it prints.
+7. Enable Pages: Settings, Pages, Source: GitHub Actions. Then run the workflow once: `gh workflow run pages.yml`
+   (or Actions, Pages, Run workflow). The Pages run triggered by the merge commit is expected to fail until Pages is
+   enabled, and enabling it re-runs nothing, so this first manual run is what publishes the site. From then on a push
+   to `main` that touches `site/**` publishes it (`.github/workflows/pages.yml`).
+
 ## Every release
 
 1. Set the new version in `VERSION` (one line, `MAJOR.MINOR.PATCH`).
@@ -52,6 +69,9 @@ The script takes no passwords or keys, only these two names; the secrets stay in
    signed app, notarizes (`--wait`), staples, checks Gatekeeper (`source=Notarized Developer ID`), writes
    `build/release/dustpan-<VERSION>.zip` with `dustpan-<VERSION>.zip.sha256` and creates the draft with both files.
 6. Open the link the script prints, check the notes and the files, and publish the draft.
+7. Point the Homebrew cask at the published release (for the first release, the one-time setup already did this): if the screenshots changed, first re-run `scripts/site-images.sh`
+   and commit the result; then `scripts/bump-cask.sh <path to the tap clone>`, and run the `git commit` and
+   `git push` it prints in the tap clone.
 
 `--skip-tests` is only for debugging the script: it still notarizes but never creates a draft.
 

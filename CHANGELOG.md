@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Update check:** at launch, at most once a day after a successful check (a failed one is retried at the next launch), dustpan asks GitHub for the latest release; "Check for updates automatically"
+  in Settings turns it off, "Check for Updates…" in the app menu checks on demand. A newer version shows a banner with
+  Download and Hide. Only the request is sent: GitHub sees the IP address and `User-Agent: dustpan/<version>`; the other headers are fixed (`Accept`, `Accept-Language: en`) and identify nothing.
+- **Homebrew:** `brew install --cask arshev/tap/dustpan`.
+- **Site:** https://arshev.github.io/dustpan/ (English and Russian).
+
 ## 0.1.0
 
 The first version.

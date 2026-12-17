@@ -1,7 +1,9 @@
+import DustpanCore
 import SwiftUI
 
 struct HeaderView: View {
     let model: AppModel
+    var updates: UpdateModel?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isScanning: Bool { model.phase == .scanning }
@@ -12,6 +14,7 @@ struct HeaderView: View {
         VStack(spacing: 22) {
             VStack(alignment: .trailing, spacing: 8) {
                 topBar
+                if let release = updates?.banner, let updates { updateBanner(release, updates) }
                 if model.appDataPending { appDataPendingNote }
             }
 
@@ -71,6 +74,25 @@ struct HeaderView: View {
             .padding(.leading, 6)
         }
     }
+
+    /// A newer release exists. The tooltip names the command for people who installed with Homebrew.
+    private func updateBanner(_ release: LatestRelease, _ updates: UpdateModel) -> some View {
+        HStack(spacing: 10) {
+            Label {
+                Text("dustpan \(release.version.description) is out", bundle: .module)
+            } icon: {
+                Image(systemName: "arrow.down.circle").accessibilityHidden(true)
+            }
+            Button { updates.download() } label: { Text("Download", bundle: .module) }
+                .buttonStyle(.link)
+            Button { updates.hide() } label: { Text("Hide", bundle: .module) }
+                .buttonStyle(.borderless)
+        }
+        .font(.callout)
+        .help(Self.brewCommand)
+    }
+
+    private static let brewCommand: String = "brew upgrade --cask dustpan"
 
     /// Reads inside other apps' folders wait for the user's answer to macOS, so the scan left them out.
     private var appDataPendingNote: some View {
