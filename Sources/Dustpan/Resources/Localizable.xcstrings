@@ -1131,6 +1131,16 @@
         }
       }
     },
+    "Allow dustpan in System Settings → Login Items": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разрешите dustpan в Системных настройках → Объекты входа"
+          }
+        }
+      }
+    },
     "and %lld more": {
       "localizations": {
         "en": {
@@ -1239,6 +1249,58 @@
           "stringUnit": {
             "state": "translated",
             "value": "При запуске, не чаще раза в сутки, dustpan спрашивает у GitHub последнюю версию. Больше ничего не отправляется."
+          }
+        }
+      }
+    },
+    "Below %lld GB": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Below %lld GB"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Below %lld GB"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Меньше %lld ГБ"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Меньше %lld ГБ"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Меньше %lld ГБ"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Меньше %lld ГБ"
+                }
+              }
+            }
           }
         }
       }
@@ -2317,6 +2379,16 @@
         }
       }
     },
+    "Not available in this build": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Недоступно в этой сборке"
+          }
+        }
+      }
+    },
     "not enough free space for the dump": {
       "localizations": {
         "ru": {
@@ -2337,12 +2409,42 @@
         }
       }
     },
+    "Notifications for dustpan are off in System Settings": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Уведомления dustpan выключены в Системных настройках"
+          }
+        }
+      }
+    },
+    "Once an hour, a small helper checks free space on your home volume and notifies you. It deletes nothing and sends nothing.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Раз в час маленький помощник проверяет свободное место на томе с домашней папкой и присылает уведомление. Он ничего не удаляет и ничего не отправляет."
+          }
+        }
+      }
+    },
     "Open Settings": {
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
             "value": "Открыть настройки"
+          }
+        }
+      }
+    },
+    "Open System Settings": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть Системные настройки"
           }
         }
       }
@@ -3069,6 +3171,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Версия %@"
+          }
+        }
+      }
+    },
+    "Warn when disk space is low": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Предупреждать, когда мало места"
           }
         }
       }

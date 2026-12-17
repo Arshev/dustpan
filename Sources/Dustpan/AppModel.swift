@@ -13,6 +13,8 @@ enum SettingsKey {
     static let hiddenUpdateVersion = "hiddenUpdateVersion"  // "X.Y.Z"
     static let foundUpdateVersion = "foundUpdateVersion"  // "X.Y.Z", the newer release last found
     static let foundUpdatePage = "foundUpdatePage"  // its page, absolute URL string
+    static let spaceWatchEnabled = SpaceWatchKey.enabled  // Bool, default false
+    static let spaceWatchThresholdGB = SpaceWatchKey.thresholdGB  // Int, default 20
 }
 
 @MainActor @Observable final class AppModel {
