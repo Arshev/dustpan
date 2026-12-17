@@ -1,5 +1,6 @@
 import DustpanCore
 import Foundation
+import ServiceManagement
 import Testing
 
 @testable import Dustpan
@@ -28,6 +29,15 @@ private final class Suite {
         #expect(!model.isOn)
         #expect(model.problem == nil)
         #expect(agent.registers == 0 && agent.unregisters == 0 && permission.requests == 0)
+    }
+
+    @Test func systemStatusMapping() {
+        // Never-registered agents read notFound in a bundled app: that is "off", not "unavailable".
+        #expect(LiveSpaceWatchAgent.map(.notFound, bundled: true) == .notRegistered)
+        #expect(LiveSpaceWatchAgent.map(.notFound, bundled: false) == .notFound)
+        #expect(LiveSpaceWatchAgent.map(.notRegistered, bundled: true) == .notRegistered)
+        #expect(LiveSpaceWatchAgent.map(.enabled, bundled: true) == .enabled)
+        #expect(LiveSpaceWatchAgent.map(.requiresApproval, bundled: true) == .requiresApproval)
     }
 
     @Test func notFoundAgentShowsUnavailable() async {

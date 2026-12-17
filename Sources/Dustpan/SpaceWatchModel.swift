@@ -31,12 +31,16 @@ struct LiveSpaceWatchAgent: SpaceWatchAgent {
 
     private var service: SMAppService { SMAppService.agent(plistName: Self.plistName) }
 
-    func status() -> AgentStatus {
-        switch service.status {
+    func status() -> AgentStatus { Self.map(service.status, bundled: LiveNotificationPermission.hasBundle) }
+
+    /// The system reads `.notFound` for an agent that is in the bundle but was never registered, so in a bundled app
+    /// that means "off". `.notFound` stays only for a build that is not an app bundle (`swift run`).
+    static func map(_ status: SMAppService.Status, bundled: Bool) -> AgentStatus {
+        switch status {
         case .notRegistered: .notRegistered
         case .enabled: .enabled
         case .requiresApproval: .requiresApproval
-        case .notFound: .notFound
+        case .notFound: bundled ? .notRegistered : .notFound
         @unknown default: .notFound
         }
     }
