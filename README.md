@@ -97,7 +97,8 @@ opens it). Without it dustpan still works with what it can see and says how many
 
 ## Updates and privacy
 
-Once a day at launch dustpan asks GitHub for the latest release (one `GET` to `api.github.com`). If a newer version is
+At launch, at most once a day after a successful check, dustpan asks GitHub for the latest release (one `GET` to
+`api.github.com`); a failed check is retried at the next launch. If a newer version is
 out, a banner under "Free: N" says so, with Download and Hide. Only the request itself is sent: GitHub sees your IP
 address and `User-Agent: dustpan/<version>`; no install ID, nothing about your disk. Turn it off with "Check for updates
 automatically" in Settings (on by default); "Check for Updates…" in the app menu checks on demand. dustpan never
