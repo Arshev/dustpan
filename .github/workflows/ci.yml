@@ -100,7 +100,9 @@ jobs:
           git commit -q -m "coverage badge for ${GITHUB_SHA}"
           # `badges` is an orphan branch holding only generated badge data, so it is rewritten on every run
           # (force push) instead of accumulating history. Never do this to any other branch.
-          auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64)
+          # One line: GNU base64 wraps at 76 characters, and a wrapped value both breaks the header (libcurl
+          # "bad argument") and escapes ::add-mask::, which masks a single line only.
+          auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)
           echo "::add-mask::${auth}"
           git -c "http.extraheader=AUTHORIZATION: basic ${auth}" \
             push --force "https://github.com/${REPO}.git" badges
