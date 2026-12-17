@@ -20,7 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
     func userNotificationCenter(
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
-        guard response.notification.request.identifier == Self.spaceWatchIdentifier else { return }
+        guard response.notification.request.identifier == Self.spaceWatchIdentifier,
+            response.actionIdentifier == UNNotificationDefaultActionIdentifier
+        else { return }
         handleSpaceWatchClick()
     }
 
@@ -33,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
     private func handleSpaceWatchClick() {
         NSApp.activate(ignoringOtherApps: true)
         for window in NSApp.windows where window.canBecomeMain {
+            if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
             break
         }

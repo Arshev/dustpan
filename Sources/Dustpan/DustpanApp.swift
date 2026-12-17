@@ -4,6 +4,7 @@ import SwiftUI
 @main
 struct DustpanApp: App {
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
+    @Environment(\.openWindow) private var openWindow
     @State private var model = AppModel()
     @State private var updates = UpdateModel()
     @State private var spaceWatch = SpaceWatchModel(
@@ -37,7 +38,11 @@ struct DustpanApp: App {
         Window(Text("dustpan", bundle: .module), id: "main") {
             ContentView(model: model, updates: updates)
                 .task {
-                    appDelegate.onSpaceWatchClick = { [model] in Task { await model.scanFromNotification() } }
+                    // openWindow brings the main window forward, or opens it again if the user closed it.
+                    appDelegate.onSpaceWatchClick = { [model, openWindow] in
+                        openWindow(id: "main")
+                        Task { await model.scanFromNotification() }
+                    }
                     await updates.checkAtLaunch()
                 }
                 .onChange(of: updates.notice) { _, new in if let new { presentedNotice = new } }
