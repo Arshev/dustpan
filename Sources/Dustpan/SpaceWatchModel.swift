@@ -55,8 +55,12 @@ struct LiveSpaceWatchAgent: SpaceWatchAgent {
 }
 
 struct LiveNotificationPermission: NotificationPermission {
+    /// `UNUserNotificationCenter.current()` raises outside an app bundle (`swift run`).
+    static var hasBundle: Bool { Bundle.main.bundleIdentifier != nil }
+
     func status() async -> NotificationAuthorization {
-        switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
+        guard Self.hasBundle else { return .notDetermined }
+        return switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
         case .notDetermined: .notDetermined
         case .denied: .denied
         default: .allowed
@@ -64,10 +68,12 @@ struct LiveNotificationPermission: NotificationPermission {
     }
 
     func request() async -> Bool {
-        (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])) ?? false
+        guard Self.hasBundle else { return false }
+        return (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])) ?? false
     }
 
     func openSettings() {
+        guard Self.hasBundle else { return }
         if let url = URL(
             string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=io.github.arshev.dustpan")
         {
@@ -86,7 +92,7 @@ struct LiveNotificationPermission: NotificationPermission {
     var thresholdGB: Int {
         get { threshold }
         set {
-            threshold = Self.snapped(newValue)
+            threshold = SpaceWatchThreshold.effectiveGB(newValue)
             defaults.set(threshold, forKey: SpaceWatchKey.thresholdGB)
         }
     }
@@ -100,14 +106,7 @@ struct LiveNotificationPermission: NotificationPermission {
         self.agent = agent
         self.permission = permission
         self.defaults = defaults
-        threshold = Self.snapped(SpaceWatchThreshold.clampedGB(defaults.object(forKey: SpaceWatchKey.thresholdGB)))
-    }
-
-    /// Clamped to the range, then rounded down to the step.
-    private static func snapped(_ gb: Int) -> Int {
-        let clamped = SpaceWatchThreshold.clampedGB(gb)
-        let step = SpaceWatchThreshold.step
-        return max(SpaceWatchThreshold.range.lowerBound, clamped / step * step)
+        threshold = SpaceWatchThreshold.effectiveGB(defaults.object(forKey: SpaceWatchKey.thresholdGB))
     }
 
     func setOn(_ on: Bool) async {
@@ -143,7 +142,8 @@ struct LiveNotificationPermission: NotificationPermission {
         if flag && !registered { defaults.set(false, forKey: SpaceWatchKey.enabled) }
         isOn = flag && registered
         guard isOn else {
-            if problem != .unavailable { problem = nil }
+            // `.notFound`: the system does not know the agent, e.g. a build that is not an app bundle.
+            if status == .notFound { problem = .unavailable } else if problem != .unavailable { problem = nil }
             return
         }
         if status == .requiresApproval {

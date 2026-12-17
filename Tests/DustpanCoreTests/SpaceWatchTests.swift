@@ -88,6 +88,34 @@ private func withDefaults(_ body: (UserDefaults) async throws -> Void) async ret
         #expect(SpaceWatchThreshold.bytes(gb: 20) == 20 * GB)
     }
 
+    @Test func effectiveThresholdSnapsDownToTheStep() {
+        #expect(SpaceWatchThreshold.effectiveGB(37) == 35)
+        #expect(SpaceWatchThreshold.effectiveGB(35) == 35)
+        #expect(SpaceWatchThreshold.effectiveGB(7) == 5)
+        #expect(SpaceWatchThreshold.effectiveGB(0) == 5)
+        #expect(SpaceWatchThreshold.effectiveGB(10_000) == 500)
+        #expect(SpaceWatchThreshold.effectiveGB(nil) == 20)
+        #expect(SpaceWatchThreshold.effectiveGB("37") == 20)
+    }
+
+    @Test func helperUsesTheSnappedThreshold() async {
+        await withDefaults { defaults in
+            defaults.set(true, forKey: SpaceWatchKey.enabled)
+            defaults.set(37, forKey: SpaceWatchKey.thresholdGB)
+            let notifier = FakeNotifier()
+            let outcome = await SpaceWatch.run(defaults: defaults, freeSpace: { 36 * GB }, notifier: notifier, now: t0)
+            #expect(outcome == .enough)
+            #expect(await notifier.posts.isEmpty)
+            let low = await SpaceWatch.run(defaults: defaults, freeSpace: { 34 * GB }, notifier: notifier, now: t0)
+            #expect(low == .notified)
+            #expect(await notifier.posts.first?.threshold == 35 * GB)
+        }
+    }
+
+    @Test func notificationIdentifierIsShared() {
+        #expect(SpaceWatchKey.notificationIdentifier == "space-watch.low")
+    }
+
     @Test(arguments: [false, true]) func disabledExitsBeforeMeasuring(explicitFalse: Bool) async {
         await withDefaults { defaults in
             if explicitFalse { defaults.set(false, forKey: SpaceWatchKey.enabled) }

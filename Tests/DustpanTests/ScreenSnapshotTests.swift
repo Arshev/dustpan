@@ -79,8 +79,14 @@ import Testing
         _ name: String, look: Snapshot.Look, enabled: Bool = false, agent status: AgentStatus = .notRegistered,
         permission: NotificationAuthorization = .allowed, registerFails: Bool = false
     ) async {
-        let store = UserDefaults(suiteName: "dustpan-snapshot-\(UUID().uuidString)")!
-        let watchStore = UserDefaults(suiteName: "dustpan-snapshot-\(UUID().uuidString)")!
+        let storeName = "dustpan-snapshot-\(UUID().uuidString)"
+        let watchStoreName = "dustpan-snapshot-\(UUID().uuidString)"
+        let store = UserDefaults(suiteName: storeName)!
+        let watchStore = UserDefaults(suiteName: watchStoreName)!
+        defer {
+            store.removePersistentDomain(forName: storeName)
+            watchStore.removePersistentDomain(forName: watchStoreName)
+        }
         watchStore.set(enabled, forKey: SpaceWatchKey.enabled)
         let model = SpaceWatchModel(
             agent: FakeSpaceWatchAgent(status: status, registerFails: registerFails),

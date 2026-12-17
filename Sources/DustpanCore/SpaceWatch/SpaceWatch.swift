@@ -6,6 +6,8 @@ public enum SpaceWatchKey {
     public static let thresholdGB = "spaceWatchThresholdGB"
     public static let lastNotified = "spaceWatchLastNotified"
     public static let wasLow = "spaceWatchWasLow"
+    /// The one notification identifier: the helper posts it, the app recognises the click by it.
+    public static let notificationIdentifier = "space-watch.low"
 }
 
 public enum SpaceWatchThreshold {
@@ -23,6 +25,11 @@ public enum SpaceWatchThreshold {
             return defaultGB
         }
         return min(max(value, range.lowerBound), range.upperBound)
+    }
+
+    /// The threshold both the helper and Settings use: clamped, then rounded down to `step` (37 becomes 35).
+    public static func effectiveGB(_ stored: Any?) -> Int {
+        max(range.lowerBound, clampedGB(stored) / step * step)
     }
 
     public static func bytes(gb: Int) -> Int64 { Int64(gb) * 1_000_000_000 }
@@ -73,7 +80,7 @@ public enum SpaceWatch {
         guard defaults.bool(forKey: SpaceWatchKey.enabled) else { return .disabled }
         guard let free = try? freeSpace() else { return .unreadable }
 
-        let threshold = SpaceWatchThreshold.bytes(gb: SpaceWatchThreshold.clampedGB(defaults.object(forKey: SpaceWatchKey.thresholdGB)))
+        let threshold = SpaceWatchThreshold.bytes(gb: SpaceWatchThreshold.effectiveGB(defaults.object(forKey: SpaceWatchKey.thresholdGB)))
         let state = SpaceWatchState(wasLow: defaults.bool(forKey: SpaceWatchKey.wasLow),
                                     lastNotified: defaults.object(forKey: SpaceWatchKey.lastNotified) as? Date)
         let decision = SpaceWatchRule.decide(free: free, threshold: threshold, state: state, now: now)

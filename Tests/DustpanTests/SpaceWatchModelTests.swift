@@ -30,6 +30,14 @@ private final class Suite {
         #expect(agent.registers == 0 && agent.unregisters == 0 && permission.requests == 0)
     }
 
+    @Test func notFoundAgentShowsUnavailable() async {
+        let suite = Suite()
+        let model = makeModel(FakeSpaceWatchAgent(status: .notFound), suite)
+        await model.refresh()
+        #expect(!model.isOn)
+        #expect(model.problem == .unavailable)
+    }
+
     @Test func turningOnRegistersThenAsks() async {
         let agent = FakeSpaceWatchAgent()
         let permission = FakeNotificationPermission(.notDetermined)

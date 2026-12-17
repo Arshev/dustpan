@@ -81,10 +81,21 @@ Run it on the signed, notarized build from the draft, before you publish:
       permission prompt. The toggle stays on while the permission prompt is open.
 - [ ] Raise the threshold above the current free space, then turn the toggle off and on again: within a minute
       (`RunAtLoad`) a dustpan notification arrives, without sound.
+- [ ] If free space is above 500 GB (the stepper's cap), the step above cannot be done with the stepper: fill the disk
+      with real data in a scratch folder (for example `mkfile 100g ~/scratch/fill-1`, repeated) until free space is
+      below the threshold, run the check, then delete the folder.
+- [ ] The notification shows the dustpan icon, the title "Low disk space" and the body "Free: …, less than …. Open
+      dustpan to see what you can free.", no sound. Repeat with the system language set to Russian: «Мало места на
+      диске» and the Russian body.
 - [ ] Click the notification: dustpan opens and scans.
 - [ ] Click while dustpan is not running: it launches and scans. Click during a scan or a cleanup: the window only
       comes forward, no second scan. Click with the main window minimized (also with Settings open): the main window
       is restored. Dismiss the notification without clicking it: nothing starts.
+- [ ] With the warning on, switch dustpan off in System Settings → Login Items, then return to dustpan: Settings
+      shows the toggle on with the row "Allow dustpan in System Settings → Login Items" (macOS reports
+      `requiresApproval`). Switch it back on there: the row goes away.
+- [ ] With the warning on, turn dustpan's notifications off in System Settings → Notifications: Settings shows the row
+      "Notifications for dustpan are off in System Settings". Turn them back on: the row goes away.
 - [ ] Turn the toggle off: `launchctl print gui/$(id -u)/io.github.arshev.dustpan.space-watch` finds nothing.
 - [ ] Turn it on, then delete the app and empty the Trash: no dustpan process, no notifications.
 - [ ] With the toggle on, run `brew uninstall --cask dustpan` (from a local install of the new cask):
