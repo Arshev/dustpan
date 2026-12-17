@@ -14,13 +14,13 @@ failures=0
 readonly NEW_SHA="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 readonly TEMPLATE="$root/packaging/homebrew/dustpan.rb"
 
-# setup <case> [stubbed program…]: repo, fake tap, stubs answering as on a healthy machine.
+# setup <case> [--no-brew]: repo, fake tap (its path holds a space), stubs answering as on a healthy machine.
 # Sets: dir repo tap cask log stubs bin.
 setup() {
-    local name=$1
-    shift
+    local name=$1 with_brew=yes
+    [[ "${2-}" == "--no-brew" ]] && with_brew=no
     dir="$tmp/$name"
-    repo="$dir/repo" tap="$dir/tap" log="$dir/calls.log" stubs="$dir/stubs" bin="$dir/bin"
+    repo="$dir/repo" tap="$dir/tap dir" log="$dir/calls.log" stubs="$dir/stubs" bin="$dir/bin"
     cask="$tap/Casks/dustpan.rb"
     mkdir -p "$repo/scripts/lib" "$tap/Casks" "$stubs" "$bin"
     : > "$log"
@@ -30,7 +30,8 @@ setup() {
     cp "$TEMPLATE" "$cask"
 
     local program
-    for program in gh git "${@:-brew}"; do ln -sf "$root/scripts/test-support/stub.sh" "$bin/$program"; done
+    for program in gh git; do ln -s "$root/scripts/test-support/stub.sh" "$bin/$program"; done
+    if [[ "$with_brew" == yes ]]; then ln -s "$root/scripts/test-support/stub.sh" "$bin/brew"; fi
     echo "false false" > "$stubs/gh_release_view.out"
     cat > "$stubs/download.sh" <<'DL'
 #!/bin/bash
@@ -47,6 +48,15 @@ DL
     mkdir -p "$dir/brewrepo/Library/Taps/arshev"
     ln -s "$tap" "$dir/brewrepo/Library/Taps/arshev/homebrew-tap"
     echo "$dir/brewrepo" > "$stubs/brew_--repository.out"
+}
+
+# run_bump_from <cwd> [args…]: as run_bump, from another working directory.
+run_bump_from() {
+    local cwd=$1
+    shift
+    status=0
+    out=$(cd "$cwd" && env PATH="$bin:/usr/bin:/bin" STUB_LOG="$log" STUB_DIR="$stubs" \
+        DOWNLOADED_SHA="${DOWNLOADED_SHA-$NEW_SHA}" "$repo/scripts/bump-cask.sh" "$@" 2>&1) || status=$?
 }
 
 # run_bump [args…]: runs the copied script with the stubs. Sets: out status.
@@ -67,8 +77,11 @@ expect_status() { [[ "$status" == "$1" ]] || fail "exit $status, expected $1; ou
 expect_out() { [[ "$out" == *"$1"* ]] || fail "output lacks '$1'; output:"$'\n'"$out"; }
 expect_not_out() { [[ "$out" != *"$1"* ]] || fail "output has '$1'; output:"$'\n'"$out"; }
 logged() { grep -qF -- "$1" "$log"; }
+logged_at_start() { grep -q -- "^$1" "$log"; }
 expect_logged() { logged "$1" || fail "not called: $1"; }
 expect_not_logged() { if logged "$1"; then fail "called: $(grep -F -- "$1" "$log" | head -1)"; fi; }
+expect_logged_at_start() { logged_at_start "$1" || fail "no call starting with: $1"; }
+expect_not_logged_at_start() { if logged_at_start "$1"; then fail "called: $(grep -- "^$1" "$log" | head -1)"; fi; }
 expect_cask_untouched() { cmp -s "$cask" "$TEMPLATE" || fail "cask changed"; }
 
 begin template_values
@@ -87,9 +100,13 @@ changed=$(diff "$TEMPLATE" "$cask" | grep -c '^[<>]' || true)
 [[ "$changed" == 4 ]] || fail "diff shows $changed changed lines, expected 2 removed + 2 added"
 expect_out "git -C"
 expect_out "push"
-expect_not_logged "git"
-expect_logged "brew style $cask"
+expect_not_logged_at_start "git"
+tap_real=$(cd "$tap" && pwd -P)
+expect_logged "brew style $tap_real/Casks/dustpan.rb"
 expect_logged "brew audit --cask --strict arshev/tap/dustpan"
+expect_logged_at_start "gh release view v0.2.0 --repo Arshev/dustpan"
+expect_logged_at_start "gh release download v0.2.0 --repo Arshev/dustpan --pattern dustpan-0.2.0.zip.sha256 --dir"
+expect_out "git -C ${tap_real// /\\ } commit"
 end
 
 begin draft
@@ -99,7 +116,7 @@ run_bump "$tap"
 expect_status 1
 expect_out "draft"
 expect_cask_untouched
-expect_not_logged "gh release download"
+expect_not_logged_at_start "gh release download"
 end
 
 begin prerelease
@@ -109,14 +126,76 @@ run_bump "$tap"
 expect_status 1
 expect_out "prerelease"
 expect_cask_untouched
-expect_not_logged "gh release download"
+expect_not_logged_at_start "gh release download"
 end
 
 begin bad_sha
 setup bad_sha
 DOWNLOADED_SHA=nothex run_bump "$tap"
 expect_status 1
+expect_out "64-character"
 expect_cask_untouched
+end
+
+begin short_sha
+setup short_sha
+DOWNLOADED_SHA=${NEW_SHA:1} run_bump "$tap"
+expect_status 1
+expect_out "64-character"
+expect_cask_untouched
+end
+
+begin uppercase_sha
+setup uppercase_sha
+DOWNLOADED_SHA=$(tr a-f A-F <<< "$NEW_SHA") run_bump "$tap"
+expect_status 1
+expect_out "64-character"
+expect_cask_untouched
+end
+
+begin download_fails
+setup download_fails
+rm "$stubs/gh_release_download.real"
+echo 1 > "$stubs/gh_release_download.status"
+run_bump "$tap"
+expect_status 1
+expect_out "cannot download"
+expect_cask_untouched
+end
+
+begin two_version_lines
+setup two_version_lines
+printf '  version "0.0.9"\n' >> "$cask"
+cp "$cask" "$dir/before.rb"
+run_bump "$tap"
+expect_status 1
+expect_out "exactly one"
+cmp -s "$cask" "$dir/before.rb" || fail "cask changed"
+end
+
+begin relative_tap
+setup relative_tap
+run_bump_from "$dir" "tap dir"
+expect_status 0
+grep -qxF '  version "0.2.0"' "$cask" || fail "cask lacks version 0.2.0"
+end
+
+begin tap_not_a_directory
+setup tap_not_a_directory
+run_bump "$dir/nowhere"
+expect_status 1
+expect_out "not a directory"
+expect_not_logged_at_start "gh"
+end
+
+begin brew_repository_fails
+setup brew_repository_fails
+echo 1 > "$stubs/brew_--repository.status"
+rm "$stubs/brew_--repository.out"
+run_bump "$tap"
+expect_status 0
+expect_out "audit skipped"
+expect_not_logged_at_start "brew audit"
 end
 
 begin no_cask
@@ -125,7 +204,7 @@ rm "$cask"
 run_bump "$tap"
 expect_status 1
 expect_out "Casks/dustpan.rb"
-expect_not_logged "gh"
+expect_not_logged_at_start "gh"
 end
 
 begin usage
@@ -145,12 +224,11 @@ expect_out "already at 0.2.0"
 end
 
 begin no_brew
-setup no_brew gh
-rm -f "$bin/brew"
+setup no_brew --no-brew
 run_bump "$tap"
 expect_status 0
 expect_not_out "audit failed"
-expect_not_logged "brew"
+expect_not_logged_at_start "brew"
 grep -qxF '  version "0.2.0"' "$cask" || fail "cask lacks version 0.2.0"
 end
 
@@ -160,7 +238,7 @@ echo 1 > "$stubs/brew_style.status"
 run_bump "$tap"
 expect_status 1
 expect_out "rewritten"
-expect_not_logged "brew audit"
+expect_not_logged_at_start "brew audit"
 end
 
 begin audit_fails
@@ -179,7 +257,7 @@ run_bump "$tap"
 expect_status 0
 expect_out "audit skipped"
 expect_out "brew audit --cask --strict arshev/tap/dustpan"
-expect_not_logged "brew audit"
+expect_not_logged_at_start "brew audit"
 end
 
 if [ "$failures" -ne 0 ]; then

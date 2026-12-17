@@ -4,9 +4,6 @@
 # Rewrites <tap>/Casks/dustpan.rb (version and sha256), checks it with brew when brew is installed, then
 # prints the commit and push commands. It never runs git: the tap is committed and pushed by hand.
 set -euo pipefail
-cd "$(dirname "$0")/.."
-# shellcheck source=lib/bundle.sh
-source scripts/lib/bundle.sh
 
 die() {
     echo "$*" >&2
@@ -14,7 +11,11 @@ die() {
 }
 
 [[ $# -eq 1 ]] || die "usage: scripts/bump-cask.sh <tap clone path>"
-tap=$1
+# Resolve the tap before changing directory: a relative path means relative to where the user stands.
+tap=$(cd "$1" 2>/dev/null && pwd -P) || die "$1 is not a directory: pass a clone of Arshev/homebrew-tap"
+cd "$(dirname "$0")/.."
+# shellcheck source=lib/bundle.sh
+source scripts/lib/bundle.sh
 cask="$tap/Casks/dustpan.rb"
 [[ -f "$cask" ]] || die "$cask not found: pass a clone of Arshev/homebrew-tap"
 
@@ -48,22 +49,23 @@ awk -v v="$version" -v s="$sha" '
     /^  version "[^"]*"$/ { print "  version \"" v "\""; next }
     /^  sha256 "[^"]*"$/ { print "  sha256 \"" s "\""; next }
     { print }
-' "$cask" > "$work/dustpan.rb"
-mv "$work/dustpan.rb" "$cask"
+' "$cask" > "$cask.new"
+mv "$cask.new" "$cask"
 echo "Casks/dustpan.rb rewritten to $version"
 
 if command -v brew >/dev/null 2>&1; then
     brew style "$cask" || die "brew style failed: Casks/dustpan.rb was rewritten to $version, fix the findings before committing"
-    tapped="$(brew --repository)/Library/Taps/arshev/homebrew-tap"
-    if [[ -d "$tapped" && "$(cd "$tapped" && pwd -P)" == "$(cd "$tap" && pwd -P)" ]]; then
+    brew_repo=$(brew --repository) || brew_repo=""
+    tapped="$brew_repo/Library/Taps/arshev/homebrew-tap"
+    if [[ -n "$brew_repo" && -d "$tapped" && "$(cd "$tapped" && pwd -P)" == "$(cd "$tap" && pwd -P)" ]]; then
         brew audit --cask --strict arshev/tap/dustpan \
             || die "brew audit failed: Casks/dustpan.rb was rewritten to $version, fix the findings before committing"
     else
-        echo "warning: brew audit skipped: $tap is not what brew has tapped as arshev/tap." >&2
-        echo "Run it yourself: brew audit --cask --strict arshev/tap/dustpan (after brew tap arshev/tap $tap)" >&2
+        echo "warning: brew audit skipped: $tap is not what brew has tapped as arshev/tap (or brew --repository failed)." >&2
+        printf 'Run it yourself: brew audit --cask --strict arshev/tap/dustpan (after brew tap arshev/tap %q)\n' "$tap" >&2
     fi
 fi
 
 echo "Next, in the tap:"
-echo "  git -C $tap commit -am \"dustpan $version\""
-echo "  git -C $tap push"
+printf '  git -C %q commit -am "dustpan %s"\n' "$tap" "$version"
+printf '  git -C %q push\n' "$tap"
