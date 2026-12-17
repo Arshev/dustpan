@@ -125,7 +125,7 @@ It should print <code>OK</code>. Safari's “Open safe files after downloading�
 <p>Two things, and each can be turned off in Settings:</p>
 <ul>
 <li><strong>Pull request status, through <code>gh</code>.</strong> During a scan you start, dustpan runs the GitHub CLI to read the status of your worktree branches' pull requests, if <code>gh</code> is installed and signed in. Settings: “Check pull requests with gh”.</li>
-<li><strong>The update check.</strong> Once a day at launch, dustpan asks the GitHub API for the latest release; “Check for Updates…” in the dustpan menu does the same when you choose it. Only the request itself is sent: GitHub sees your IP address and <code>User-Agent: dustpan/&lt;version&gt;</code>. Settings: “Check for updates automatically”.</li>
+<li><strong>The update check.</strong> At launch, at most once a day after a successful check (a failed one is retried at the next launch), dustpan asks the GitHub API for the latest release; “Check for Updates…” in the dustpan menu does the same when you choose it. Only the request itself is sent: GitHub sees your IP address and <code>User-Agent: dustpan/&lt;version&gt;</code>; the other headers are fixed (<code>Accept</code>, <code>Accept-Language: en</code>) and identify nothing. Settings: “Check for updates automatically”.</li>
 </ul>
 <p>Nothing else: no analytics, no telemetry. Postgres is reached only through local unix sockets, and dustpan never runs <code>git fetch</code>. This site loads nothing from other servers either.</p>
 </section>

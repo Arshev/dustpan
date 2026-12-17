@@ -99,7 +99,9 @@ private let fallbackPage = URL(string: "https://github.com/Arshev/dustpan/releas
         #expect(request.httpMethod == "GET")
         #expect(request.timeoutInterval == 10)
         #expect(request.cachePolicy == .reloadIgnoringLocalCacheData)
-        #expect(request.allHTTPHeaderFields == ["Accept": "application/vnd.github+json", "User-Agent": "dustpan/0.1.0"])
+        #expect(request.allHTTPHeaderFields == [
+            "Accept": "application/vnd.github+json", "Accept-Language": "en", "User-Agent": "dustpan/0.1.0",
+        ])
         #expect(request.httpShouldHandleCookies == false)
     }
 

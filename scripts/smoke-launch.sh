@@ -18,7 +18,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-DUSTPAN_ROOTS="$roots" "$binary" >/dev/null 2>&1 &
+# -checkForUpdates '<false/>' (argument domain, plist syntax) keeps the smoke run off the network and out of the
+# real defaults; a plain NO would be a string and fall back to the default (on).
+DUSTPAN_ROOTS="$roots" "$binary" -checkForUpdates '<false/>' >/dev/null 2>&1 &
 pid=$!
 
 sleep "$WAIT_SECONDS"

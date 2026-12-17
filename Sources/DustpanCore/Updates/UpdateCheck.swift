@@ -55,6 +55,8 @@ public enum UpdateCheck {
         request.httpMethod = "GET"
         request.httpShouldHandleCookies = false
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        // Fixed on purpose: otherwise CFNetwork adds the user's preferred languages on the wire.
+        request.setValue("en", forHTTPHeaderField: "Accept-Language")
         request.setValue("dustpan/\(appVersion)", forHTTPHeaderField: "User-Agent")
         return request
     }

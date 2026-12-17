@@ -4,6 +4,8 @@ import SwiftUI
 struct DustpanApp: App {
     @State private var model = AppModel()
     @State private var updates = UpdateModel()
+    /// The notice the alert shows. It outlives `updates.notice` (reset on dismissal) so the closing alert keeps its text.
+    @State private var presentedNotice: UpdateModel.Notice?
 
     private var noticeShown: Binding<Bool> {
         Binding(get: { updates.notice != nil }, set: { if !$0 { updates.notice = nil } })
@@ -12,7 +14,8 @@ struct DustpanApp: App {
     private static func title(of notice: UpdateModel.Notice?) -> Text {
         switch notice {
         case .upToDate: Text("You're up to date", bundle: .module)
-        case .failed, nil: Text("Couldn't check for updates", bundle: .module)
+        case .failed: Text("Couldn't check for updates", bundle: .module)
+        case nil: Text(verbatim: "")  // never shown: the alert is presented only with a notice
         }
     }
 
@@ -30,8 +33,9 @@ struct DustpanApp: App {
         Window(Text("dustpan", bundle: .module), id: "main") {
             ContentView(model: model, updates: updates)
                 .task { await updates.checkAtLaunch() }
+                .onChange(of: updates.notice) { _, new in if let new { presentedNotice = new } }
                 .alert(
-                    Self.title(of: updates.notice), isPresented: noticeShown, presenting: updates.notice,
+                    Self.title(of: presentedNotice), isPresented: noticeShown, presenting: presentedNotice,
                     actions: { _ in }, message: { Self.message(of: $0) })
         }
         .commands {
@@ -127,7 +131,7 @@ struct SettingsView: View {
             Toggle(isOn: $checkForUpdates) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Check for updates automatically", bundle: .module)
-                    Text("Once a day at launch, dustpan asks GitHub for the latest version. Nothing else is sent.", bundle: .module)
+                    Text("At launch, at most once a day, dustpan asks GitHub for the latest version. Nothing else is sent.", bundle: .module)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

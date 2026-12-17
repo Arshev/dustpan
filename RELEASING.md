@@ -29,15 +29,19 @@ The script takes no passwords or keys, only these two names; the secrets stay in
 ### Homebrew tap and site
 
 Do this only after a release that contains the update check is published: the site advertises Homebrew and the update
-check, so they must exist first. In this order:
+check, so they must exist first. The README advertises the tap, the site and the update check from the moment this
+work is merged, so merge it right before cutting the release and then set up the tap and Pages without delay. In this
+order:
 
 5. Publish that release (see "Every release").
 6. Create the public repo `Arshev/homebrew-tap` (MIT), copy `packaging/homebrew/dustpan.rb` there as
    `Casks/dustpan.rb`, then run `scripts/bump-cask.sh <path to the tap clone>` so the cask points at that release, and
    run `git -C <tap clone> add Casks/dustpan.rb` (the file is new, and the printed `commit -am` skips untracked
    files), then commit and push the tap with the commands it prints.
-7. Enable Pages: Settings, Pages, Source: GitHub Actions. From then on a push to `main` that touches `site/**`
-   publishes the site (`.github/workflows/pages.yml`).
+7. Enable Pages: Settings, Pages, Source: GitHub Actions. Then run the workflow once: `gh workflow run pages.yml`
+   (or Actions, Pages, Run workflow). The Pages run triggered by the merge commit is expected to fail until Pages is
+   enabled, and enabling it re-runs nothing, so this first manual run is what publishes the site. From then on a push
+   to `main` that touches `site/**` publishes it (`.github/workflows/pages.yml`).
 
 ## Every release
 

@@ -1233,6 +1233,16 @@
         }
       }
     },
+    "At launch, at most once a day, dustpan asks GitHub for the latest version. Nothing else is sent.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "При запуске, не чаще раза в сутки, dustpan спрашивает у GitHub последнюю версию. Больше ничего не отправляется."
+          }
+        }
+      }
+    },
     "Branch kept: %@": {
       "localizations": {
         "ru": {
@@ -2323,16 +2333,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ничего не удалено"
-          }
-        }
-      }
-    },
-    "Once a day at launch, dustpan asks GitHub for the latest version. Nothing else is sent.": {
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Раз в сутки при запуске dustpan спрашивает у GitHub последнюю версию. Больше ничего не отправляется."
           }
         }
       }

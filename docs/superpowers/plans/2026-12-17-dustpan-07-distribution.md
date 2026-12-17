@@ -15,7 +15,7 @@
 - macOS 14 minimum, Swift 6 language mode, no third-party dependencies (no Sparkle).
 - Every UI string goes through the String Catalog with `bundle: .module` (`Text("…", bundle: .module)`), with a Russian translation; `scripts/check-localization.sh` and `LocalizationKeysTests` must pass.
 - `DustpanCore` never touches the network: it may build a `URLRequest`, never send one.
-- Update request: `GET https://api.github.com/repos/Arshev/dustpan/releases/latest`, `URLSession` with `.ephemeral` configuration, headers `Accept: application/vnd.github+json` and `User-Agent: dustpan/<version>`, timeout 10 s, no authorization. Nothing else is sent: no install id, no disk data.
+- Update request: `GET https://api.github.com/repos/Arshev/dustpan/releases/latest`, `URLSession` with `.ephemeral` configuration, headers `Accept: application/vnd.github+json`, a fixed `Accept-Language: en` and `User-Agent: dustpan/<version>` (`Accept-Encoding` is added by the system and identifies nothing), timeout 10 s, no authorization. Nothing else is sent: no install id, no disk data.
 - Version rule: a tag is comparable only in the exact form `vX.Y.Z` (three non-negative integers); anything else means "no newer version". Compared with `CFBundleShortVersionString` component by component. The same rule holds for the cask script.
 - A release page link is trusted only when scheme is `https`, host is `github.com`, and the path starts with `/Arshev/dustpan/releases/`; otherwise the app builds `https://github.com/Arshev/dustpan/releases/tag/v<X.Y.Z>` itself.
 - Automatic check: at launch, only when the toggle "Check for updates automatically" is on (default on) and more than 24 hours passed since the last successful check. Errors are silent. The manual menu item "Check for Updates…" always works.
@@ -143,7 +143,7 @@ func untrustedPagesFallBack(_ link: String) throws {
     #expect(request.url == URL(string: "https://api.github.com/repos/Arshev/dustpan/releases/latest")!)
     #expect(request.httpMethod == "GET")
     #expect(request.timeoutInterval == 10)
-    #expect(request.allHTTPHeaderFields == ["Accept": "application/vnd.github+json", "User-Agent": "dustpan/0.1.0"])
+    #expect(request.allHTTPHeaderFields == ["Accept": "application/vnd.github+json", "Accept-Language": "en", "User-Agent": "dustpan/0.1.0"])
     #expect(request.httpShouldHandleCookies == false)
 }
 
@@ -335,7 +335,7 @@ Copy (English key → Russian), exact:
 | reason | `This build has no version number.` | `У этой сборки нет номера версии.` |
 | reason | network: `error.localizedDescription` shown verbatim | — |
 | settings toggle | `Check for updates automatically` | `Проверять обновления автоматически` |
-| settings caption | `Once a day at launch, dustpan asks GitHub for the latest version. Nothing else is sent.` | `Раз в сутки при запуске dustpan спрашивает у GitHub последнюю версию. Больше ничего не отправляется.` |
+| settings caption | `At launch, at most once a day, dustpan asks GitHub for the latest version. Nothing else is sent.` | `При запуске, не чаще раза в сутки, dustpan спрашивает у GitHub последнюю версию. Больше ничего не отправляется.` |
 
 Layout:
 - Banner: inside the existing `VStack(alignment: .trailing, spacing: 8)` right after `topBar` and before `appDataPendingNote`. A `Label` with `arrow.down.circle` (accessibility-hidden), the text, then `Download` (`.buttonStyle(.link)`) and `Hide` (`.buttonStyle(.borderless)`), `.font(.callout)`, the whole row `.help("brew upgrade --cask dustpan")`.
