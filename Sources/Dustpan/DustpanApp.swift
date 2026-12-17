@@ -3,10 +3,42 @@ import SwiftUI
 @main
 struct DustpanApp: App {
     @State private var model = AppModel()
+    @State private var updates = UpdateModel()
+
+    private var noticeShown: Binding<Bool> {
+        Binding(get: { updates.notice != nil }, set: { if !$0 { updates.notice = nil } })
+    }
+
+    private static func title(of notice: UpdateModel.Notice?) -> Text {
+        switch notice {
+        case .upToDate: Text("You're up to date", bundle: .module)
+        case .failed, nil: Text("Couldn't check for updates", bundle: .module)
+        }
+    }
+
+    private static func message(of notice: UpdateModel.Notice) -> Text {
+        switch notice {
+        case .upToDate(let version): Text("dustpan \(version) is the latest version.", bundle: .module)
+        case .failed(.network(let reason)): Text(verbatim: reason)
+        case .failed(.httpStatus(let status)): Text("GitHub answered with HTTP \(status).", bundle: .module)
+        case .failed(.unreadable): Text("GitHub's answer could not be read.", bundle: .module)
+        case .failed(.unknownVersion): Text("This build has no version number.", bundle: .module)
+        }
+    }
 
     var body: some Scene {
         Window(Text("dustpan", bundle: .module), id: "main") {
-            ContentView(model: model)
+            ContentView(model: model, updates: updates)
+                .task { await updates.checkAtLaunch() }
+                .alert(
+                    Self.title(of: updates.notice), isPresented: noticeShown, presenting: updates.notice,
+                    actions: { _ in }, message: { Self.message(of: $0) })
+        }
+        .commands {
+            CommandGroup(after: .appInfo) {
+                Button { Task { await updates.checkNow() } } label: { Text("Check for Updates…", bundle: .module) }
+                    .disabled(updates.isChecking)
+            }
         }
         .defaultSize(width: 640, height: 720)
         .windowResizability(.contentMinSize)
@@ -19,12 +51,13 @@ struct DustpanApp: App {
 
 struct ContentView: View {
     let model: AppModel
+    var updates: UpdateModel?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ScrollView {
             VStack(spacing: 32) {
-                HeaderView(model: model)
+                HeaderView(model: model, updates: updates)
                 if let summary = model.cleanupSummary {
                     CleanupResultView(
                         summary: summary, items: model.cleanedItems, files: model.cleanedFiles, home: model.home,
@@ -80,6 +113,7 @@ struct ContentView: View {
 struct SettingsView: View {
     @AppStorage(SettingsKey.staleAfterDays) private var staleAfterDays = 14
     @AppStorage(SettingsKey.checkPullRequests) private var checkPullRequests = true
+    @AppStorage(SettingsKey.checkForUpdates) private var checkForUpdates = true
 
     var body: some View {
         Form {
@@ -89,6 +123,14 @@ struct SettingsView: View {
             }
             Toggle(isOn: $checkPullRequests) {
                 Text("Check pull requests with gh", bundle: .module)
+            }
+            Toggle(isOn: $checkForUpdates) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Check for updates automatically", bundle: .module)
+                    Text("Once a day at launch, dustpan asks GitHub for the latest version. Nothing else is sent.", bundle: .module)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .formStyle(.grouped)

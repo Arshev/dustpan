@@ -1313,6 +1313,26 @@
         }
       }
     },
+    "Check for updates automatically": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверять обновления автоматически"
+          }
+        }
+      }
+    },
+    "Check for Updates…": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверить обновления…"
+          }
+        }
+      }
+    },
     "Check pull requests with gh": {
       "localizations": {
         "ru": {
@@ -1463,6 +1483,16 @@
         }
       }
     },
+    "Couldn't check for updates": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось проверить обновления"
+          }
+        }
+      }
+    },
     "Database dumps stay in the Trash: they are the way back to the deleted databases": {
       "localizations": {
         "ru": {
@@ -1573,6 +1603,16 @@
         }
       }
     },
+    "Download": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скачать"
+          }
+        }
+      }
+    },
     "Dump of %@ is in the Trash": {
       "localizations": {
         "ru": {
@@ -1599,6 +1639,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "dustpan"
+          }
+        }
+      }
+    },
+    "dustpan %@ is out": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вышел dustpan %@"
+          }
+        }
+      }
+    },
+    "dustpan %@ is the latest version.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dustpan %@ — последняя версия."
           }
         }
       }
@@ -1693,12 +1753,84 @@
         }
       }
     },
+    "GitHub answered with HTTP %lld.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "GitHub answered with HTTP %lld."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "GitHub answered with HTTP %lld."
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "GitHub ответил HTTP %lld."
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "GitHub ответил HTTP %lld."
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "GitHub ответил HTTP %lld."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "GitHub ответил HTTP %lld."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "GitHub's answer could not be read.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось разобрать ответ GitHub."
+          }
+        }
+      }
+    },
     "gone": {
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
             "value": "его больше нет"
+          }
+        }
+      }
+    },
+    "Hide": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скрыть"
           }
         }
       }
@@ -2191,6 +2323,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ничего не удалено"
+          }
+        }
+      }
+    },
+    "Once a day at launch, dustpan asks GitHub for the latest version. Nothing else is sent.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Раз в сутки при запуске dustpan спрашивает у GitHub последнюю версию. Больше ничего не отправляется."
           }
         }
       }
@@ -2841,6 +2983,16 @@
         }
       }
     },
+    "This build has no version number.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "У этой сборки нет номера версии."
+          }
+        }
+      }
+    },
     "today": {
       "localizations": {
         "ru": {
@@ -2967,6 +3119,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "вчера"
+          }
+        }
+      }
+    },
+    "You're up to date": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "У вас последняя версия"
           }
         }
       }
