@@ -105,6 +105,9 @@ nothing; no install ID, nothing about your disk. Turn it off with "Check for upd
 automatically" in Settings (on by default); "Check for Updates…" in the app menu checks on demand. dustpan never
 downloads or installs an update by itself.
 
+The low disk space warning is off by default. When you turn it on in Settings, a small helper checks free space once an
+hour; it deletes nothing and sends nothing over the network.
+
 The only other network use is `gh` for the status of a worktree's pull request, during a scan you started, with the
 switch "Check pull requests with gh" in Settings. Nothing is uploaded anywhere.
 
