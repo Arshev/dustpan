@@ -1,13 +1,24 @@
 import Foundation
 import Testing
 
-/// The String Catalog and the code agree: every localized literal in the app has a key, every key is used, Russian
-/// is complete with the right plural forms, and translations keep the format specifiers of their key.
+/// The String Catalog and the code agree, for each target that has one (the app and the space watch helper): every
+/// localized literal has a key in its target's catalog, every key is used, Russian is complete with the right plural
+/// forms, and translations keep the format specifiers of their key.
 @Suite struct LocalizationKeysTests {
     private static let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
-    private static let sources = root.appending(path: "Sources/Dustpan", directoryHint: .isDirectory)
-    private static let catalogURL = root.appending(path: "Sources/Dustpan/Resources/Localizable.xcstrings")
+
+    /// A target with its own String Catalog: where its code is, and the least number of localized literals the parser
+    /// must find there (a guard against the parser silently matching nothing).
+    struct Target: Sendable, CustomTestStringConvertible {
+        var name: String
+        var minimumLiterals: Int
+        var sources: URL { LocalizationKeysTests.root.appending(path: "Sources/\(name)", directoryHint: .isDirectory) }
+        var catalogURL: URL { sources.appending(path: "Resources/Localizable.xcstrings") }
+        var testDescription: String { name }
+    }
+
+    static let targets = [Target(name: "Dustpan", minimumLiterals: 60), Target(name: "SpaceWatch", minimumLiterals: 2)]
 
     // MARK: The code
 
@@ -26,8 +37,8 @@ import Testing
             #"(?:(?<![A-Za-z0-9_])(?:Text|Label|Button|Toggle|Stepper|Section|Picker|Window|LocalizedStringKey)\(|\.(?:help|navigationTitle)\(|String\(localized:)\s*""#
     )
 
-    static func sourceKeys() throws -> [SourceKey] {
-        let files = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)!
+    static func sourceKeys(_ target: Target) throws -> [SourceKey] {
+        let files = FileManager.default.enumerator(at: target.sources, includingPropertiesForKeys: nil)!
             .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
         var keys: [SourceKey] = []
         for file in files {
@@ -100,8 +111,8 @@ import Testing
 
     // MARK: The catalog
 
-    private static func catalog() throws -> [String: [String: Any]] {
-        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: catalogURL)) as? [String: Any]
+    private static func catalog(_ target: Target) throws -> [String: [String: Any]] {
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: target.catalogURL)) as? [String: Any]
         return try #require(json?["strings"] as? [String: [String: Any]])
     }
 
@@ -160,10 +171,10 @@ import Testing
         #expect(Self.format("100%% of %@").segments == ["100% of ", ""])
     }
 
-    @Test func everyLiteralInTheCodeHasAKeyAndEveryKeyIsUsed() throws {
-        let used = try Self.sourceKeys()
-        let keys = try Self.catalog().keys
-        #expect(used.count >= 60, "only \(used.count) localized literals found: is the parser still matching?")
+    @Test(arguments: targets) func everyLiteralInTheCodeHasAKeyAndEveryKeyIsUsed(_ target: Target) throws {
+        let used = try Self.sourceKeys(target)
+        let keys = try Self.catalog(target).keys
+        #expect(used.count >= target.minimumLiterals, "only \(used.count) localized literals found: is the parser still matching?")
 
         var matched = Set<String>()
         for literal in used {
@@ -197,9 +208,9 @@ import Testing
         #expect(Self.disambiguated(["%@ not found"], literal("tool")) == ["%@ not found"])
     }
 
-    @Test func everyLineWithTheModuleBundleIsSeenByTheParser() throws {
-        let seen = Set(try Self.sourceKeys().map(\.location))
-        let files = FileManager.default.enumerator(at: Self.sources, includingPropertiesForKeys: nil)!
+    @Test(arguments: targets) func everyLineWithTheModuleBundleIsSeenByTheParser(_ target: Target) throws {
+        let seen = Set(try Self.sourceKeys(target).map(\.location))
+        let files = FileManager.default.enumerator(at: target.sources, includingPropertiesForKeys: nil)!
             .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
         for file in files {
             let lines = try String(contentsOf: file, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: false)
@@ -209,8 +220,8 @@ import Testing
         }
     }
 
-    @Test func russianIsCompleteWithPluralForms() throws {
-        for (key, entry) in try Self.catalog().sorted(by: { $0.key < $1.key }) {
+    @Test(arguments: targets) func russianIsCompleteWithPluralForms(_ target: Target) throws {
+        for (key, entry) in try Self.catalog(target).sorted(by: { $0.key < $1.key }) {
             let localizations = entry["localizations"] as? [String: [String: Any]] ?? [:]
             guard let ru = localizations["ru"] else {
                 Issue.record("no ru for \(key)")
@@ -231,8 +242,8 @@ import Testing
         }
     }
 
-    @Test func translationsKeepTheFormatSpecifiersOfTheirKey() throws {
-        for (key, entry) in try Self.catalog().sorted(by: { $0.key < $1.key }) {
+    @Test(arguments: targets) func translationsKeepTheFormatSpecifiersOfTheirKey(_ target: Target) throws {
+        for (key, entry) in try Self.catalog(target).sorted(by: { $0.key < $1.key }) {
             let expected = Self.format(key).types
             let localizations = entry["localizations"] as? [String: [String: Any]] ?? [:]
             for (language, localization) in localizations.sorted(by: { $0.key < $1.key }) {

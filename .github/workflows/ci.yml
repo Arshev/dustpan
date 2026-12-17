@@ -53,6 +53,8 @@ jobs:
         run: scripts/coverage.sh
       - name: Bundle app
         run: scripts/bundle-app.sh
+      - name: Test bundle layout
+        run: scripts/test-bundle-layout.sh
       - name: Test bundle version
         run: scripts/test-bundle-version.sh
       - name: Smoke launch
