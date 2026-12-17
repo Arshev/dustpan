@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct DustpanApp: App {
+    @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
     @State private var model = AppModel()
     @State private var updates = UpdateModel()
     @State private var spaceWatch = SpaceWatchModel(
@@ -35,7 +36,10 @@ struct DustpanApp: App {
     var body: some Scene {
         Window(Text("dustpan", bundle: .module), id: "main") {
             ContentView(model: model, updates: updates)
-                .task { await updates.checkAtLaunch() }
+                .task {
+                    appDelegate.onSpaceWatchClick = { [model] in Task { await model.scanFromNotification() } }
+                    await updates.checkAtLaunch()
+                }
                 .onChange(of: updates.notice) { _, new in if let new { presentedNotice = new } }
                 .alert(
                     Self.title(of: presentedNotice), isPresented: noticeShown, presenting: presentedNotice,

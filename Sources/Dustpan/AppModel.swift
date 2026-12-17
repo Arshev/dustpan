@@ -278,6 +278,12 @@ enum SettingsKey {
         await runScan(keepSelection: false)
     }
 
+    /// A click on the low space notification: scan unless a scan or a cleanup is already running.
+    func scanFromNotification() async {
+        guard phase == .idle || phase == .results else { return }
+        await scan()
+    }
+
     /// All four sections at once.
     private func runScan(keepSelection: Bool) async {
         phase = .scanning

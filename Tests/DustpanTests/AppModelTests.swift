@@ -266,6 +266,43 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         await rescan.value
     }
 
+    // MARK: Low space notification click
+
+    @Test func clickWhenIdleScans() async {
+        let scanner = FakeScanner(Fixture.report([]))
+        let model = makeModel(scanner)
+        await model.scanFromNotification()
+        #expect(await scanner.callCount == 1)
+        #expect(model.phase == .results)
+    }
+
+    @Test func clickOnResultsRescans() async {
+        let (model, scanner) = await scannedModel()
+        #expect(model.phase == .results)
+        await model.scanFromNotification()
+        #expect(await scanner.callCount == 2)
+    }
+
+    @Test func clickWhileBusyDoesNotRescan() async {
+        let scanner = FakeScanner(Fixture.report([]))
+        let model = makeModel(scanner)
+        model.phase = .cleaning
+        await model.scanFromNotification()
+        #expect(await scanner.callCount == 0)
+        #expect(model.phase == .cleaning)
+
+        await scanner.holdNextScan()
+        model.phase = .idle
+        let running = Task { await model.scan() }
+        await scanner.waitUntilHeld()
+        #expect(model.phase == .scanning)
+        await model.scanFromNotification()
+        #expect(await scanner.callCount == 1)
+        await scanner.release()
+        await running.value
+        #expect(await scanner.callCount == 1)
+    }
+
     // MARK: Confirmation
 
     @Test func cleanWithAnUnsavedItemOpensTheSheetAndRemovesNothing() async {
