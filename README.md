@@ -5,6 +5,8 @@
 
 A small, no-nonsense disk cleanup tool for macOS.
 
+Site: <https://arshev.github.io/dustpan/>
+
 Scans the usual places where junk piles up — caches, logs, old installers in
 Downloads, build artifacts left by developer tools — shows you exactly what it
 found, and removes only what you select. Nothing is uploaded anywhere.
@@ -47,7 +49,8 @@ macOS hides the caches inside app containers from programs that lack it. Without
 It also lists the databases of your local Postgres servers (found by their unix sockets in `/tmp`, nothing over the
 network), guesses which worktree or branch each one belongs to from its name, and drops the ones whose work is gone.
 A database whose name has no `test` part (`test`, `tests`, `testing` or `test2`, split at anything but ASCII letters and
-digits; `latest` does not count) is dumped with `pg_dump` into the Trash first; nothing is dropped without that dump.
+digits; `latest` does not count) is dumped with `pg_dump` into the Trash first, and only after the dump reached the Trash
+is it dropped. A database with such a `test` part is dropped without a dump; no other database is.
 Only repositories under your project folders (`~/dev`, `~/Developer`, `~/Projects`, `~/code`, `~/src`) are read; the
 card names the ones it used.
 
@@ -70,6 +73,15 @@ dustpan shows what a cleanup will free, and then what it really freed: the free 
 
 Requires macOS 14 or newer, on Apple Silicon or Intel.
 
+With Homebrew:
+
+```sh
+brew install --cask arshev/tap/dustpan
+brew upgrade --cask dustpan   # later, to update
+```
+
+Or by hand:
+
 1. Download `dustpan-<version>.zip` and `dustpan-<version>.zip.sha256` from
    [Releases](https://github.com/Arshev/dustpan/releases).
 2. Check the download: `shasum -a 256 -c dustpan-<version>.zip.sha256` in the folder with both files should print `OK`.
@@ -83,6 +95,17 @@ On the first scan dustpan may ask for Full Disk Access: macOS hides the caches i
 that lack it. Grant it in System Settings, Privacy & Security, Full Disk Access (the note in dustpan has a button that
 opens it). Without it dustpan still works with what it can see and says how many folders it skipped.
 
+## Updates and privacy
+
+Once a day at launch dustpan asks GitHub for the latest release (one `GET` to `api.github.com`). If a newer version is
+out, a banner under "Free: N" says so, with Download and Hide. Only the request itself is sent: GitHub sees your IP
+address and `User-Agent: dustpan/<version>`; no install ID, nothing about your disk. Turn it off with "Check for updates
+automatically" in Settings (on by default); "Check for Updates…" in the app menu checks on demand. dustpan never
+downloads or installs an update by itself.
+
+The only other network use is `gh` for the status of a worktree's pull request, during a scan you started, with the
+switch "Check pull requests with gh" in Settings. Nothing is uploaded anywhere.
+
 ## Development
 
 Requires Xcode 27 or newer: older toolchains build the app without its translations.
@@ -94,6 +117,9 @@ scripts/coverage.sh --run-tests              # tests with coverage, gate and bui
 scripts/bundle-app.sh                        # universal build/dustpan.app
 scripts/smoke-launch.sh                      # launch the bundled app, check it stays alive, stop it
 scripts/check-localization.sh                # every UI string must use bundle: .module
+scripts/test-bump-cask.sh                    # tests of the Homebrew cask updater
+scripts/check-site.sh                        # checks the static site in site/ (--self-test: the checker itself)
+scripts/site-images.sh                       # copies the site's screenshots from the snapshot references
 DUSTPAN_RECORD_SNAPSHOTS=1 swift test        # re-record the snapshot references (review the diff)
 ```
 

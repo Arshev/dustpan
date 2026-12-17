@@ -78,7 +78,7 @@ Sparkle отложен: это первая сторонняя зависимо�
   - `url "https://github.com/Arshev/dustpan/releases/download/v#{version}/dustpan-#{version}.zip"`;
   - `name "dustpan"`, `desc`;
   - `homepage "https://arshev.github.io/dustpan/"`;
-  - `depends_on macos: ">= :sonoma"`;
+  - `depends_on macos: :sonoma` (стиль Homebrew: голый символ означает «эта версия или новее», запись `">= :sonoma"` его проверка `brew style` отвергает);
   - `app "dustpan.app"`;
   - `livecheck` по GitHub releases;
   - `zap` — пути, которые dustpan создаёт сам: `~/Library/Caches/io.github.arshev.dustpan`, `~/Library/Preferences/io.github.arshev.dustpan.plist`, `~/Library/Saved Application State/io.github.arshev.dustpan.savedState`.
