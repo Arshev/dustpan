@@ -107,6 +107,7 @@ expect_in_order \
     "lipo -archs build/dustpan.app/Contents/MacOS/Dustpan" \
     "codesign --force --options runtime --timestamp --sign $IDENTITY build/dustpan.app/Contents/MacOS/dustpan-space-watch" \
     "codesign --force --options runtime --timestamp --sign $IDENTITY build/dustpan.app" \
+    "codesign --verify --strict --verbose=2 build/dustpan.app/Contents/MacOS/dustpan-space-watch" \
     "codesign --verify --strict --verbose=2 build/dustpan.app" \
     "SMOKE_CMD" \
     "notarytool submit build/release/dustpan-notarize.zip --keychain-profile dustpan-notary --wait --output-format json" \
@@ -431,7 +432,8 @@ expect_logged "TEST_CMD"
 expect_in_order "BUNDLE_CMD" "lipo -archs" \
     "codesign --force --options runtime --timestamp --sign - build/dustpan.app/Contents/MacOS/dustpan-space-watch" \
     "codesign --force --options runtime --timestamp --sign - build/dustpan.app" \
-    "codesign --verify" "SMOKE_CMD"
+    "codesign --verify --strict --verbose=2 build/dustpan.app/Contents/MacOS/dustpan-space-watch" \
+    "codesign --verify --strict --verbose=2 build/dustpan.app" "SMOKE_CMD"
 expect_not_logged "notarytool"
 expect_not_logged "stapler"
 expect_not_logged "spctl"

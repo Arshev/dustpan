@@ -87,6 +87,9 @@ Run it on the signed, notarized build from the draft, before you publish:
       is restored. Dismiss the notification without clicking it: nothing starts.
 - [ ] Turn the toggle off: `launchctl print gui/$(id -u)/io.github.arshev.dustpan.space-watch` finds nothing.
 - [ ] Turn it on, then delete the app and empty the Trash: no dustpan process, no notifications.
+- [ ] With the toggle on, run `brew uninstall --cask dustpan` (from a local install of the new cask):
+      `launchctl print gui/$(id -u)/io.github.arshev.dustpan.space-watch` finds nothing and no dustpan process runs.
+      This is the only check that the cask's `uninstall launchctl:` unloads the job registered through `SMAppService`.
 - [ ] Upgrade with the warning on: install the previous release, turn the toggle on, upgrade to the new build
       (replace the app), then check that `launchctl print gui/$(id -u)/io.github.arshev.dustpan.space-watch` shows
       the job and that its last exit is not a code-signing kill. A probe showed that launchd caches the program's
