@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>dustpan — disk cleaner for macOS developers</title>
+<meta name="description" content="Free the disk space your dev tools quietly ate: stale git worktrees, orphan test databases, build caches. Your files never leave your Mac.">
+<link rel="icon" type="image/png" href="images/icon.png">
+<link rel="alternate" hreflang="ru" href="ru/">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav class="top">
+<a href="https://github.com/Arshev/dustpan">GitHub</a>
+<a href="ru/" hreflang="ru" lang="ru">Русский</a>
+</nav>
+
+<header id="hero" class="hero">
+<img class="icon" src="images/icon.png" width="128" height="128" alt="">
+<h1>dustpan</h1>
+<p class="tagline">Free the disk space your dev tools quietly ate: stale git worktrees, orphan test databases, build caches. Your files never leave your Mac.</p>
+<p class="muted">A free, open-source (MIT) disk cleaner for macOS 14 or newer, Apple Silicon or Intel.</p>
+<div class="actions">
+<a class="button" href="https://github.com/Arshev/dustpan/releases/latest">Download for macOS</a>
+<pre><code>brew install --cask arshev/tap/dustpan</code></pre>
+</div>
+</header>
+
+<section id="screenshot" class="shot">
+<figure>
+<picture>
+<source srcset="images/results-dark-en.png" media="(prefers-color-scheme: dark)">
+<img src="images/results-light-en.png" width="1280" height="2536" alt="The dustpan window after a scan. Worktrees are listed with their size and labels: merged, 31 days idle, unsaved work, in use, unknown to git.">
+</picture>
+<figcaption>After a scan. The merged worktree and the one idle for 31 days are preselected; the one with unsaved work and the one in use are not. The data is synthetic, from the app's snapshot tests.</figcaption>
+</figure>
+</section>
+
+<section id="finds">
+<h2>What it finds</h2>
+<p>You start a scan; dustpan lists what it found with sizes and removes only what you select. Files are preselected only when programs recreate them on their own, worktrees and databases by the rules below, apps never; everything else takes your own click.</p>
+<div class="cards">
+<div class="card">
+<h3>Worktrees</h3>
+<p>Git worktrees under your project folders (<code>~/dev</code>, <code>~/Developer</code>, <code>~/Projects</code>, <code>~/code</code>, <code>~/src</code>), each with its size, branch and:</p>
+<ul>
+<li>whether the branch is merged. Bare ancestry does not count: a fresh branch with no commits of its own is not “merged”. dustpan reads your local refs and never runs <code>git fetch</code>; the window says how old the remote data is;</li>
+<li>the pull request status (open, merged, closed) through <code>gh</code>, if it is installed and signed in. This also catches squash merges;</li>
+<li>uncommitted changes and unpushed commits;</li>
+<li>when it was last touched and whether a process is working in it.</li>
+</ul>
+<p>Preselected when the branch is merged, the pull request is merged or closed, or the worktree has been idle for 14 days (the threshold is in Settings). A worktree with unsaved work is never preselected.</p>
+</div>
+<div class="card">
+<h3>Postgres databases</h3>
+<p>Databases on your local Postgres servers, found by their unix sockets in <code>/tmp</code>; nothing goes over the network. dustpan guesses from each name which worktree or branch it belongs to and shows the guess as a guess.</p>
+<p>Orphans are preselected: databases with a known project prefix whose worktree and local branch are both gone. If a repository or a project folder could not be read, nothing counts as an orphan. Before <code>DROP DATABASE</code>, a database without a test part in its name is dumped with <code>pg_dump</code> into the Trash.</p>
+</div>
+<div class="card">
+<h3>Developer caches</h3>
+<p>Xcode DerivedData; package manager caches (npm, Yarn, pnpm, Homebrew, Gradle, CocoaPods, pip, uv, Bun, Bundler, Go modules, Cargo); unavailable simulators, preselected only when their runtime is installed nowhere.</p>
+<p>In git checkouts that have been idle, only what git ignores: <code>node_modules</code>, <code>target</code>, <code>node_modules/.cache</code>, <code>coverage</code>, <code>tmp/cache</code>, <code>test-results</code>, and <code>.log</code> files over 50 MB in <code>log/</code>, which are emptied in place rather than deleted.</p>
+<p>Xcode Archives and DeviceSupport are shown but never preselected. <code>Docker.raw</code> is only shown, with a hint to run <code>docker system prune</code>.</p>
+</div>
+<div class="card">
+<h3>Junk</h3>
+<p>App caches in <code>~/Library/Caches</code> (Apple's own are shown but not preselected), app container caches, folders in <code>~/.cache</code> (only the known recoverable ones are preselected), logs, and <code>.dmg</code>/<code>.pkg</code> installers in Downloads (preselected after 14 days). Other files in Downloads are never shown.</p>
+</div>
+<div class="card">
+<h3>Apps</h3>
+<p>The <code>.app</code> bundles in <code>/Applications</code> and <code>~/Applications</code>, removed together with the files they leave in <code>~/Library</code>, found by bundle identifier and name. Nothing is preselected, a running app cannot be selected, and everything goes to the Trash.</p>
+</div>
+</div>
+</section>
+
+<section id="never">
+<h2>What dustpan never touches</h2>
+<p>dustpan removes only what you saw in the list and selected. Files go to the Trash; what cannot go there (databases, simulators, logs to empty) is named in a confirmation first. On top of that:</p>
+<ul class="rules">
+<li><strong>Unpushed commits, without your confirmation.</strong> A worktree with uncommitted changes or unpushed commits is never preselected. Removing it takes a confirmation that lists the changed files and the commits that are not on the server; if anything new appears after you confirm, the removal is refused. An unmerged branch stays in the repository, so its commits are kept. The main worktree of a repository is never removed.</li>
+<li><strong>Anything a process is using.</strong> An item that holds a process's working directory, an open file or a path from a running program's arguments is marked “in use” and left alone. If that check cannot run, everything counts as in use and nothing is cleaned. Nothing in a checkout is touched while a program works in it.</li>
+<li><strong>Whatever a symlink points to.</strong> A symlink is never removed or counted. Items in your home folder are offered only when no symlink lies between the home folder and them, so if <code>~/Library</code> or <code>~/.cache</code> links to another volume, nothing there is offered. A worktree's <code>node_modules</code> that links to the main checkout is not counted as part of it. Each path is checked again right before it is removed.</li>
+<li><strong>System files.</strong> macOS's own caches are shown but never preselected. Apps on the read-only system volume (<code>/System/Applications</code>, Safari among them) are not listed, and dustpan does not remove itself. There is no privileged helper.</li>
+<li><strong>A database without a dump.</strong> A database whose name has no test part (<code>test</code>, <code>tests</code>, <code>testing</code>, <code>test2</code>; <code>latest</code> does not count) is dumped with <code>pg_dump</code> into the Trash before it is dropped. If the dump cannot be made (no <code>pg_dump</code> new enough for the server, not enough free space), the database stays. Databases with active connections are never dropped, and dustpan never reads Postgres passwords (<code>~/.pgpass</code>, <code>PGPASSWORD</code>).</li>
+</ul>
+<figure class="sheet">
+<picture>
+<source srcset="images/confirm-sheet-dark-en.png" media="(prefers-color-scheme: dark)">
+<img src="images/confirm-sheet-light-en.png" width="1000" height="800" alt="The “Check before deleting” sheet: a worktree's changed files and the commits not on the server, with the note that the branch and these commits stay in the repository.">
+</picture>
+<figcaption>The confirmation for worktrees with unsaved work or other repositories inside. Synthetic data.</figcaption>
+</figure>
+</section>
+
+<section id="honest">
+<h2>Honest numbers</h2>
+<p>dustpan shows what a cleanup will free, then measures the free space before and after and shows what really came back. Sizes count allocated blocks, and hard links once. Where the two numbers differ, it says why:</p>
+<ul>
+<li><strong>The Trash.</strong> Moving to the Trash frees nothing until it is emptied. After a cleanup dustpan offers to delete from the Trash only what it moved there itself, behind a “for good” question. The rest of your Trash is never read or touched. Database dumps stay in the Trash: they are the way back to a dropped database.</li>
+<li><strong>Time Machine snapshots.</strong> If little came back though much was expected and local snapshots exist, dustpan says the space returns when macOS deletes the snapshot and shows <code>tmutil deletelocalsnapshots /</code> to run yourself. dustpan never deletes snapshots.</li>
+<li><strong>APFS clones.</strong> A cloned file shares its blocks with the original, so removing one of the pair frees little. dustpan counts a group of clones once when the whole group is inside what it measures; a file whose clone lies outside counts as 0. Where it cannot tell, the figure reads “up to N GB”. Partial clones (shared blocks after an edit) are not recognized, so their size can be overstated.</li>
+</ul>
+</section>
+
+<section id="install">
+<h2>Install</h2>
+<ol class="steps">
+<li><strong>Download.</strong> Get <code>dustpan-&lt;version&gt;.zip</code> and <code>dustpan-&lt;version&gt;.zip.sha256</code> from the <a href="https://github.com/Arshev/dustpan/releases/latest">latest release</a>, check the zip (below), unzip it (Finder does it on a double click) and drag <code>dustpan.app</code> to Applications. The app is signed with the author's Developer ID and notarized by Apple; macOS asks once whether to open an app downloaded from the Internet.</li>
+<li><strong>Or Homebrew.</strong>
+<pre><code>brew install --cask arshev/tap/dustpan</code></pre>
+Later updates: <code>brew upgrade --cask dustpan</code>.</li>
+<li><strong>Requirements.</strong> macOS 14 or newer, on Apple Silicon or Intel.</li>
+<li><strong>Full Disk Access.</strong> On the first scan dustpan may ask for it: macOS hides the caches inside app containers from programs that lack it. Grant it in System Settings › Privacy &amp; Security › Full Disk Access; the note in dustpan has a button that opens it. Without it dustpan still works with what it can see and says how many folders it skipped.</li>
+<li><strong>Check the SHA-256.</strong> In the folder with both files:
+<pre><code>shasum -a 256 -c dustpan-&lt;version&gt;.zip.sha256</code></pre>
+It should print <code>OK</code>. Safari's “Open safe files after downloading” unzips the archive and removes the zip, so there is nothing left to check: turn that setting off, or check the checksum before opening.</li>
+</ol>
+</section>
+
+<section id="privacy">
+<h2>What goes to the network</h2>
+<p>Two things, and each can be turned off in Settings:</p>
+<ul>
+<li><strong>Pull request status, through <code>gh</code>.</strong> During a scan you start, dustpan runs the GitHub CLI to read the status of your worktree branches' pull requests, if <code>gh</code> is installed and signed in. Settings: “Check pull requests with gh”.</li>
+<li><strong>The update check.</strong> Once a day at launch, dustpan asks the GitHub API for the latest release; “Check for Updates…” in the dustpan menu does the same when you choose it. Only the request itself is sent: GitHub sees your IP address and <code>User-Agent: dustpan/&lt;version&gt;</code>. Settings: “Check for updates automatically”.</li>
+</ul>
+<p>Nothing else: no analytics, no telemetry. Postgres is reached only through local unix sockets, and dustpan never runs <code>git fetch</code>. This site loads nothing from other servers either.</p>
+</section>
+
+<footer id="footer">
+<p>
+<a href="https://github.com/Arshev/dustpan">Source on GitHub</a>
+<a href="https://github.com/Arshev/dustpan/blob/main/LICENSE">MIT License</a>
+<a href="https://github.com/Arshev/dustpan/blob/main/CHANGELOG.md">Changelog</a>
+<span>Made by <a href="https://github.com/Arshev">Arshev</a></span>
+<a href="ru/" hreflang="ru" lang="ru">Русский</a>
+</p>
+</footer>
+
+</div>
+</body>
+</html>

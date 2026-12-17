@@ -47,6 +47,8 @@ jobs:
         run: swift test --enable-code-coverage
       - name: Check localization
         run: scripts/check-localization.sh
+      - name: Check site
+        run: scripts/check-site.sh --self-test && scripts/check-site.sh
       - name: Coverage gate
         run: scripts/coverage.sh
       - name: Bundle app
