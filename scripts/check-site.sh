@@ -1,13 +1,16 @@
 #!/bin/bash
 # Checks the static site in site/ before GitHub Pages publishes it. Fails (exit 1), naming the file and line, when:
-# - an .html or .css file has <script, @import, a javascript: URL, an inline event handler (on...=), an external
-#   url(...) or a src/srcset/href to plain http:;
-# - a src/srcset or a <link href> points to an absolute https: (or //) URL: images, styles and fonts are local,
-#   only plain <a href="https://..."> links may leave the site;
-# - a relative src/srcset/href/url(...) target does not exist under site/ (or leaves it), or a path starts with /;
-# - src/srcset/href values are not in double quotes, or a <link> tag spans lines (the checks read one line);
+# - an .html or .css file has <script, @import, a javascript: URL, an inline event handler (on...=, also after / or
+#   a quote), an external url(...), image-set(, <base, a meta refresh, an embedding tag (<object, <embed, <iframe,
+#   <frame, <svg) or a src/srcset/poster/href to plain http:;
+# - a src/srcset/poster (any srcset entry) or a <link href> points to an absolute URL (https:, //, any scheme in
+#   srcset): images, styles and fonts are local, only plain <a href="https://..."> links may leave the site;
+# - a relative src/srcset/poster/href/url(...) target does not exist under site/ (or leaves it), or a path starts
+#   with /;
+# - src/srcset/poster/href values are not in double quotes, or a <link> tag spans lines (the checks read one line);
 # - site/index.html and site/ru/index.html do not have the same id="..." values in the same order;
-# - a page lacks <html lang="en"> / <html lang="ru">, <meta name="viewport" or a link to the other language.
+# - a page lacks <html lang="en"> / <html lang="ru">, <meta name="viewport" or a visible <a href> to the other
+#   language (a <link rel="alternate"> does not count).
 # Usage: scripts/check-site.sh             check site/
 #        scripts/check-site.sh --self-test  check the checker on temporary fixtures, one violation per rule
 set -uo pipefail
@@ -63,17 +66,23 @@ check_file() {
     flag_lines "$file" "$label" '<script' "<script> is not allowed: the site has no JavaScript"
     flag_lines "$file" "$label" 'javascript:' "javascript: URLs are not allowed"
     flag_lines "$file" "$label" '@import' "@import is not allowed"
+    flag_lines "$file" "$label" 'image-set\(' "image-set() is not allowed: use url() with a local file"
+    flag_lines "$file" "$label" '<base([[:space:]>/]|$)' "<base> is not allowed: it redirects every relative link"
+    flag_lines "$file" "$label" 'http-equiv[[:space:]]*=[[:space:]]*["'"'"']?[[:space:]]*refresh' \
+        "meta refresh is not allowed"
+    flag_lines "$file" "$label" '<(object|embed|iframe|frame|svg)([[:space:]>/]|$)' \
+        "embedded objects, frames and inline SVG are not allowed"
     flag_lines "$file" "$label" 'url\([[:space:]]*["'"'"']?[[:space:]]*(https?:|//)' \
         "url() must point to a local file"
-    flag_lines "$file" "$label" '(^|[[:space:]])on[a-z]+[[:space:]]*=' "inline event handlers are not allowed"
-    flag_lines "$file" "$label" '(src|srcset|href)[[:space:]]*=[[:space:]]*["'"'"']?[[:space:]]*http:' \
+    flag_lines "$file" "$label" '(^|[[:space:]/"'"'"'])on[a-z]+[[:space:]]*=' "inline event handlers are not allowed"
+    flag_lines "$file" "$label" '(src|srcset|poster|href)[[:space:]]*=[[:space:]]*["'"'"']?[[:space:]]*http:' \
         "plain http: is not allowed"
-    flag_lines "$file" "$label" '(^|[^a-z-])(src|srcset)[[:space:]]*=[[:space:]]*["'"'"']?[[:space:]]*(https:|//)' \
+    flag_lines "$file" "$label" '(^|[^a-z-])(src|srcset|poster)[[:space:]]*=[[:space:]]*["'"'"']?[[:space:]]*(https:|//)' \
         "external resource: images, styles and fonts must be local"
     flag_lines "$file" "$label" '<link[^>]*[[:space:]]href[[:space:]]*=[[:space:]]*["'"'"']?[[:space:]]*(https:|//)' \
         "external stylesheet or icon: <link href> must be local"
-    flag_lines "$file" "$label" '(^|[^a-z-])(src|srcset|href)[[:space:]]*=[[:space:]]*([^"[:space:]]|$)' \
-        "src, srcset and href values must be in double quotes"
+    flag_lines "$file" "$label" '(^|[^a-z-])(src|srcset|poster|href)[[:space:]]*=[[:space:]]*([^"[:space:]]|$)' \
+        "src, srcset, poster and href values must be in double quotes"
     while IFS=: read -r n _; do
         fail "$label:$n" "<link> must open and close on one line"
     done < <(grep -niE '<link' "$file" | grep -viE '<link[^>]*>')
@@ -82,15 +91,20 @@ check_file() {
         value=${match#*\"}
         value=${value%\"}
         if [[ "$match" =~ ^[^=]*[Ss][Rr][Cc][Ss][Ee][Tt] ]]; then
-            # srcset="a.png 1x, b.png 2x": every candidate's URL is a target.
+            # srcset="a.png 1x, b.png 2x": every candidate is an image the page loads, so each must be local.
             while IFS= read -r candidate; do
                 candidate=${candidate#"${candidate%%[![:space:]]*}"}
-                check_target "$root" "$file" "$label" "$n" "${candidate%%[[:space:]]*}"
+                candidate=${candidate%%[[:space:]]*}
+                if [[ "$candidate" == "//"* || "$candidate" =~ ^[A-Za-z][A-Za-z0-9+.-]*: ]]; then
+                    fail "$label:$n" "external resource: images, styles and fonts must be local (srcset \"$candidate\")"
+                    continue
+                fi
+                check_target "$root" "$file" "$label" "$n" "$candidate"
             done < <(printf '%s\n' "$value" | tr ',' '\n')
         else
             check_target "$root" "$file" "$label" "$n" "$value"
         fi
-    done < <(grep -noiE '(^|[^a-z-])(src|srcset|href)[[:space:]]*=[[:space:]]*"[^"]*"' "$file")
+    done < <(grep -noiE '(^|[^a-z-])(src|srcset|poster|href)[[:space:]]*=[[:space:]]*"[^"]*"' "$file")
 
     while IFS=: read -r n match; do
         value=${match#url(}
@@ -105,7 +119,7 @@ check_page() {
     local file=$1 label=$2 lang=$3 other=$4
     grep -qF "<html lang=\"$lang\">" "$file" || fail "$label" "no <html lang=\"$lang\">"
     grep -qF '<meta name="viewport"' "$file" || fail "$label" "no <meta name=\"viewport\">"
-    grep -qE "href=\"$other\"" "$file" || fail "$label" "no link to the other language"
+    grep -qE "<a[[:space:]][^>]*href=\"$other\"" "$file" || fail "$label" "no link to the other language"
 }
 
 # check_ids EN RU: both pages carry the same id values in the same order.
@@ -265,12 +279,37 @@ self_test() {
         'site/index.html:9: external resource'
     run_case "srcset to https:" ru/index.html 'srcset="../images/shot-dark.png"' \
         'srcset="https://example.com/a.png"' 'site/ru/index.html:9: external resource'
+    run_case "external later srcset entry" ru/index.html 'srcset="../images/shot-dark.png"' \
+        'srcset="../images/shot-dark.png 1x, https://cdn.example.com/a.png 2x"' \
+        'site/ru/index.html:9: external resource: images, styles and fonts must be local (srcset "https://cdn.example.com/a.png")'
+    run_case "protocol-relative later srcset entry" index.html 'srcset="images/shot-dark.png"' \
+        'srcset="images/shot-dark.png 1x, //cdn.example.com/a.png 2x"' \
+        'site/index.html:9: external resource: images, styles and fonts must be local (srcset "//cdn.example.com/a.png")'
+    run_case "poster to https:" index.html '<section id="finds">' \
+        '<video poster="https://example.com/p.png"></video><section id="finds">' 'site/index.html:10: external resource'
+    run_case "missing poster image" index.html '<section id="finds">' \
+        '<video poster="images/nope.png"></video><section id="finds">' 'site/index.html:10: "images/nope.png" does not exist'
+    run_case "base href" index.html '<head>' '<head><base href="https://example.com/">' \
+        'site/index.html:3: <base> is not allowed'
+    run_case "meta refresh" index.html '<head>' '<head><meta http-equiv="refresh" content="0; url=https://example.com/">' \
+        'site/index.html:3: meta refresh is not allowed'
+    run_case "handler after slash" index.html '<img src="images/shot.png"' '<img/onerror="x()" src="images/shot.png"' \
+        'site/index.html:9: inline event handlers'
+    run_case "handler after quote" index.html 'alt="">' 'alt=""onerror="x()">' 'site/index.html:9: inline event handlers'
+    run_case "object tag" index.html '<section id="finds">' \
+        '<object data="https://example.com/x.pdf"></object><section id="finds">' 'site/index.html:10: embedded objects'
+    run_case "iframe tag" ru/index.html '<section id="finds">' \
+        '<iframe title="x"></iframe><section id="finds">' 'site/ru/index.html:10: embedded objects'
+    run_case "svg image href" index.html '<section id="finds">' \
+        '<svg><image href="https://example.com/a.png"/></svg><section id="finds">' 'site/index.html:10: embedded objects'
+    run_case "image-set in css" style.css 'background: url("images/shot.png")' \
+        'background: image-set("https://example.com/a.png" 1x)' 'site/style.css:2: image-set() is not allowed'
     run_case "protocol-relative src" index.html 'src="images/shot.png"' 'src="//cdn.example.com/a.png"' \
         'site/index.html:9: external resource'
     run_case "link href to https:" index.html 'href="style.css"' 'href="https://fonts.example.com/f.css"' \
         'site/index.html:5: external stylesheet'
     run_case "unquoted src" index.html 'src="images/shot.png"' 'src=images/shot.png' \
-        'site/index.html:9: src, srcset and href values must be in double quotes'
+        'site/index.html:9: src, srcset, poster and href values must be in double quotes'
     run_case "link split over lines" index.html '<link rel="stylesheet" href="style.css">' \
         $'<link rel="stylesheet"\nhref="style.css">' 'site/index.html:5: <link> must open and close'
     run_case "missing image" index.html 'src="images/shot.png"' 'src="images/nope.png"' \
@@ -297,6 +336,8 @@ self_test() {
     run_case "no viewport (ru)" ru/index.html '<meta name="viewport"' '<meta name="x"' \
         'site/ru/index.html: no <meta name="viewport">'
     run_case "no link to ru" index.html 'href="ru/"' 'href="#hero"' 'site/index.html: no link to the other language'
+    run_case "only <link rel=alternate> to ru" index.html '<a href="ru/">Русский</a>' \
+        '<link rel="alternate" hreflang="ru" href="ru/">' 'site/index.html: no link to the other language'
     run_case "no link to en" ru/index.html 'href="../"' 'href="#hero"' \
         'site/ru/index.html: no link to the other language'
 
