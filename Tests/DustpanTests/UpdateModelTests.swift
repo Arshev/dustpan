@@ -26,6 +26,25 @@ private final class Suite {
 
 @MainActor private final class OpenedURLs { var urls: [URL] = [] }
 
+/// Found 0.3.0 and hidden 0.2.0 on disk: a banner is restored at init.
+private func seedStoredUpdate(_ suite: Suite) {
+    suite.defaults.set("0.3.0", forKey: SettingsKey.foundUpdateVersion)
+    suite.defaults.set("https://github.com/Arshev/dustpan/releases/tag/v0.3.0", forKey: SettingsKey.foundUpdatePage)
+    suite.defaults.set("0.2.0", forKey: SettingsKey.hiddenUpdateVersion)
+    suite.defaults.set(start.addingTimeInterval(-48 * hour), forKey: SettingsKey.lastUpdateCheck)
+}
+
+@MainActor private func expectStoredUpdateUntouched(_ suite: Suite, _ model: UpdateModel) {
+    #expect(suite.defaults.string(forKey: SettingsKey.foundUpdateVersion) == "0.3.0")
+    #expect(
+        suite.defaults.string(forKey: SettingsKey.foundUpdatePage)
+            == "https://github.com/Arshev/dustpan/releases/tag/v0.3.0")
+    #expect(suite.defaults.string(forKey: SettingsKey.hiddenUpdateVersion) == "0.2.0")
+    #expect(
+        suite.defaults.object(forKey: SettingsKey.lastUpdateCheck) as? Date == start.addingTimeInterval(-48 * hour))
+    #expect(model.banner?.version == ReleaseVersion("0.3.0"))
+}
+
 private func httpAnswer(_ status: Int, _ text: String = "") -> FakeUpdateFetcher {
     FakeUpdateFetcher(.answer(status: status, body: Data(text.utf8)))
 }
@@ -68,6 +87,33 @@ private func httpAnswer(_ status: Int, _ text: String = "") -> FakeUpdateFetcher
         #expect(model.banner == nil)
         #expect(suite.defaults.object(forKey: SettingsKey.lastUpdateCheck) == nil)
         #expect(!model.isChecking)
+    }
+
+    @Test func failedLaunchCheckLeavesStoredUpdateAlone() async {
+        let suite = Suite()
+        seedStoredUpdate(suite)
+        let fetcher = FakeUpdateFetcher(.failure(URLError(.notConnectedToInternet)))
+        let model = makeModel(fetcher, suite)
+        await model.checkAtLaunch()
+        #expect(await fetcher.calls == 1)
+        expectStoredUpdateUntouched(suite, model)
+    }
+
+    @Test(arguments: [500, 403]) func failedManualCheckLeavesStoredUpdateAlone(status: Int) async {
+        let suite = Suite()
+        seedStoredUpdate(suite)
+        let model = makeModel(httpAnswer(status, "{}"), suite)
+        await model.checkNow()
+        #expect(model.notice == .failed(.httpStatus(status)))
+        expectStoredUpdateUntouched(suite, model)
+    }
+
+    @Test func offlineManualCheckLeavesStoredUpdateAlone() async {
+        let suite = Suite()
+        seedStoredUpdate(suite)
+        let model = makeModel(FakeUpdateFetcher(.failure(URLError(.notConnectedToInternet))), suite)
+        await model.checkNow()
+        expectStoredUpdateUntouched(suite, model)
     }
 
     @Test func launchCheckHttpErrorIsSilent() async {
@@ -137,8 +183,10 @@ private func httpAnswer(_ status: Int, _ text: String = "") -> FakeUpdateFetcher
         #expect(first.banner == nil)
         #expect(suite.defaults.string(forKey: SettingsKey.hiddenUpdateVersion) == "0.2.0")
 
-        let same = makeModel(FakeUpdateFetcher.release("v0.2.0"), suite, at: start.addingTimeInterval(25 * hour))
+        let sameFetcher = FakeUpdateFetcher.release("v0.2.0")
+        let same = makeModel(sameFetcher, suite, at: start.addingTimeInterval(25 * hour))
         await same.checkAtLaunch()
+        #expect(await sameFetcher.calls == 1)
         #expect(same.banner == nil)
 
         let newer = makeModel(FakeUpdateFetcher.release("v0.3.0"), suite, at: start.addingTimeInterval(50 * hour))
