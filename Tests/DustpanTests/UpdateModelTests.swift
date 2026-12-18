@@ -49,7 +49,9 @@ private func httpAnswer(_ status: Int, _ text: String = "") -> FakeUpdateFetcher
     FakeUpdateFetcher(.answer(status: status, body: Data(text.utf8)))
 }
 
-@MainActor @Suite(.timeLimit(.minutes(1))) struct UpdateModelTests {
+/// Three minutes, not one: these tests share the main actor with the snapshot suites, and on a slow CI runner a test
+/// that waits for a held fake can sit behind seconds of rendering (the whole app run takes ~45 s on a normal one).
+@MainActor @Suite(.timeLimit(.minutes(3))) struct UpdateModelTests {
     @Test func launchCheckFindsNewerVersion() async {
         let suite = Suite(), fetcher = FakeUpdateFetcher.release("v0.2.0")
         let model = makeModel(fetcher, suite)

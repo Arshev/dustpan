@@ -36,7 +36,9 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
     return (model, scanner)
 }
 
-@MainActor @Suite(.timeLimit(.minutes(1))) struct AppModelTests {
+/// Three minutes, not one: these tests share the main actor with the snapshot suites, and on a slow CI runner a test
+/// that waits for a held fake can sit behind seconds of rendering (the whole app run takes ~45 s on a normal one).
+@MainActor @Suite(.timeLimit(.minutes(3))) struct AppModelTests {
     // MARK: Start and scan
 
     @Test func initialStateIsIdleAndEmpty() async {
