@@ -8,6 +8,8 @@
 - **Low disk space warning:** off by default; turn it on in Settings and a small launchd helper checks free space on the home volume once an hour and notifies you below a threshold (default 20 GB). It deletes nothing and sends nothing.
 - **Homebrew:** `brew install --cask arshev/tap/dustpan`.
 - **Site:** https://arshev.github.io/dustpan/ (English and Russian).
+- **Select all:** the Junk and Development cards have a checkbox in the header that selects everything the group
+  checkboxes would, or clears the whole section.
 
 ## 0.1.0
 

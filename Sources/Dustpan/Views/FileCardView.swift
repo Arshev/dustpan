@@ -47,50 +47,82 @@ struct FileCardView: View {
 
     private var card: RoundedRectangle { RoundedRectangle(cornerRadius: 14, style: .continuous) }
 
+    /// The chevron, the section checkbox (select all / clear all) and the rest of the row, which expands the card like
+    /// the chevron does. The checkbox is its own control, outside the expand buttons.
     private var header: some View {
-        Button {
-            withAnimation(animation) { isExpanded.toggle() }
-        } label: {
-            HStack(spacing: 12) {
+        HStack(spacing: 12) {
+            Button(action: toggleExpanded) {
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.tertiary)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                    .accessibilityHidden(true)
-                Image(systemName: section == .junk ? "trash" : "hammer")
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.white)
-                    .frame(width: 28, height: 28)
-                    .background(.tint, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .accessibilityHidden(true)
-                Group {
-                    if section == .junk {
-                        Text("Junk", bundle: .module)
-                    } else {
-                        Text("Development", bundle: .module)
-                    }
-                }
-                .font(.headline)
-                Spacer()
-                if report != nil {
-                    Text("\(model.selectedFileCount(in: section)) selected", bundle: .module)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                        .contentTransition(reduceMotion ? .opacity : .numericText())
-                    Text(verbatim: formattedBytes(model.fileFoundBytes(in: section)))
-                        .font(.body.weight(.medium))
-                        .monospacedDigit()
-                        .contentTransition(reduceMotion ? .opacity : .numericText())
-                } else {
-                    Text(verbatim: "—").foregroundStyle(.tertiary)
-                }
+                    .frame(width: 16, height: 28)
+                    .contentShape(Rectangle())
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityLabel(sectionTitle)
+            .disabled(report == nil)
+
+            Toggle(sources: sectionSources, isOn: \.self) {
+                Text("Select all", bundle: .module)
+            }
+            .toggleStyle(.checkbox)
+            .labelsHidden()
+            .help(Text("Select all", bundle: .module))
+            // Enabled while it can select something, or clear a hand-picked item.
+            .disabled(
+                report == nil || model.phase == .scanning || model.phase == .cleaning
+                    || (model.sectionSelectableIDs(in: section).isEmpty && model.selectedFileCount(in: section) == 0))
+
+            Button(action: toggleExpanded) { headerLabel }
+                .buttonStyle(.plain)
+                .disabled(report == nil)
         }
-        .buttonStyle(.plain)
-        .disabled(report == nil)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+    }
+
+    private func toggleExpanded() {
+        withAnimation(animation) { isExpanded.toggle() }
+    }
+
+    private var sectionTitle: Text {
+        section == .junk ? Text("Junk", bundle: .module) : Text("Development", bundle: .module)
+    }
+
+    /// Two bindings make the checkbox show mixed, as in a group row: "all selected" and "any selected".
+    private var sectionSources: [Binding<Bool>] {
+        let state = model.sectionState(section)
+        return [
+            Binding(get: { state == .on }, set: { _ in model.toggleSection(section) }),
+            Binding(get: { state != .off }, set: { _ in }),
+        ]
+    }
+
+    private var headerLabel: some View {
+        HStack(spacing: 12) {
+            Image(systemName: section == .junk ? "trash" : "hammer")
+                .font(.body.weight(.medium))
+                .foregroundStyle(.white)
+                .frame(width: 28, height: 28)
+                .background(.tint, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .accessibilityHidden(true)
+            sectionTitle.font(.headline)
+            Spacer()
+            if report != nil {
+                Text("\(model.selectedFileCount(in: section)) selected", bundle: .module)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .contentTransition(reduceMotion ? .opacity : .numericText())
+                Text(verbatim: formattedBytes(model.fileFoundBytes(in: section)))
+                    .font(.body.weight(.medium))
+                    .monospacedDigit()
+                    .contentTransition(reduceMotion ? .opacity : .numericText())
+            } else {
+                Text(verbatim: "—").foregroundStyle(.tertiary)
+            }
+        }
+        .contentShape(Rectangle())
     }
 
     private var rows: some View {

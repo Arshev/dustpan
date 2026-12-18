@@ -1108,6 +1108,50 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         #expect(system.fileSelection.isEmpty && system.groupState(.appCaches) == .off)
     }
 
+    /// The section checkbox (Junk, Development): selects what every group checkbox of the section would, clears the
+    /// whole section, and leaves the other section alone.
+    @Test func sectionToggleSelectsAndClearsTheWholeSection() async {
+        let model = makeModel(FakeScanner(Fixture.report([])), files: FakeFileScanner(FileFixture.report()))
+        await model.scan()
+        let junkIDs = Set(model.fileGroups(in: .junk).flatMap { model.fileItems(in: $0) }.map(\.id))
+        let autoJunk = model.fileGroups(in: .junk).reduce(into: Set<URL>()) {
+            $0.formUnion(model.groupSelectableIDs(in: $1))
+        }
+        let developer = model.fileSelection.subtracting(junkIDs)
+        #expect(!developer.isEmpty, "the fixture preselects development items")
+
+        model.fileSelection.subtract(junkIDs)
+        #expect(model.sectionState(.junk) == .off)
+
+        model.toggleSection(.junk)
+        #expect(model.fileSelection.intersection(junkIDs) == autoJunk, "what the group checkboxes would select")
+        #expect(!model.fileSelection.contains(FileFixture.systemCache.id), "a system cache needs its own click")
+        #expect(!model.fileSelection.contains(FileFixture.busyCache.id), "a busy item is never selected")
+        #expect(model.sectionState(.junk) == .on)
+        #expect(model.fileSelection.subtracting(junkIDs) == developer, "Development is untouched")
+
+        // Picked by hand, then the section switched off: everything of the section goes.
+        model.toggleFile(FileFixture.systemCache.id)
+        #expect(model.sectionState(.junk) == .on)
+        model.toggleSection(.junk)
+        #expect(model.fileSelection.isDisjoint(with: junkIDs))
+        #expect(model.sectionState(.junk) == .off)
+        #expect(model.fileSelection == developer)
+
+        // Some selected: mixed; a click selects the rest.
+        model.toggleFile(FileFixture.appCache.id)
+        #expect(model.sectionState(.junk) == .mixed)
+        model.toggleSection(.junk)
+        #expect(model.sectionState(.junk) == .on)
+
+        // A section with nothing selectable stays off and cannot be toggled on.
+        let busy = makeModel(
+            FakeScanner(Fixture.report([])), files: FakeFileScanner(FileFixture.report([FileFixture.busyCache])))
+        await busy.scan()
+        busy.toggleSection(.junk)
+        #expect(busy.fileSelection.isEmpty && busy.sectionState(.junk) == .off)
+    }
+
     @Test func fileTogglesAreRefusedWhileScanning() async {
         let files = FakeFileScanner(FileFixture.report())
         let model = makeModel(FakeScanner(Fixture.report([])), files: files)
@@ -1118,6 +1162,8 @@ private let fixtureRoots = ["DUSTPAN_ROOTS": "\(Fixture.root)/a:\(Fixture.root)/
         await files.waitUntilHeld()
         model.toggleFile(FileFixture.appCache.id)
         model.toggleGroup(.userCaches)
+        model.toggleSection(.junk)
+        model.toggleSection(.developer)
         #expect(model.fileSelection == before)
         await files.release()
         await rescan.value
