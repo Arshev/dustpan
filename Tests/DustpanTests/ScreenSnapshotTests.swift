@@ -51,10 +51,49 @@ import Testing
 
     @Test(arguments: Snapshot.Look.allCases)
     func settings(_ look: Snapshot.Look) async {
-        // A store nothing was written to: the settings show their defaults, whatever this Mac has saved.
-        let store = UserDefaults(suiteName: "dustpan-snapshot-\(UUID().uuidString)")!
-        await check("settings", look: look, size: CGSize(width: 420, height: 200)) {
-            SettingsView().defaultAppStorage(store)
+        await checkSettings("settings", look: look)
+    }
+
+    /// The one row under the low disk space toggle, for each thing that can keep the warning from working.
+    @Test(arguments: Snapshot.Look.allCases)
+    func settingsSpaceWatchNeedsApproval(_ look: Snapshot.Look) async {
+        await checkSettings(
+            "settings-space-watch-needs-approval", look: look, enabled: true, agent: .requiresApproval)
+    }
+
+    @Test(arguments: Snapshot.Look.allCases)
+    func settingsSpaceWatchNotificationsOff(_ look: Snapshot.Look) async {
+        await checkSettings(
+            "settings-space-watch-notifications-off", look: look, enabled: true, agent: .enabled,
+            permission: .denied)
+    }
+
+    @Test(arguments: Snapshot.Look.allCases)
+    func settingsSpaceWatchUnavailable(_ look: Snapshot.Look) async {
+        await checkSettings("settings-space-watch-unavailable", look: look, registerFails: true)
+    }
+
+    /// Stores nothing was written to: the settings show their defaults, whatever this Mac has saved. The model's
+    /// state is settled through the fakes before the render, so the view's own refresh answers the same.
+    private func checkSettings(
+        _ name: String, look: Snapshot.Look, enabled: Bool = false, agent status: AgentStatus = .notRegistered,
+        permission: NotificationAuthorization = .allowed, registerFails: Bool = false
+    ) async {
+        let storeName = "dustpan-snapshot-\(UUID().uuidString)"
+        let watchStoreName = "dustpan-snapshot-\(UUID().uuidString)"
+        let store = UserDefaults(suiteName: storeName)!
+        let watchStore = UserDefaults(suiteName: watchStoreName)!
+        defer {
+            store.removePersistentDomain(forName: storeName)
+            watchStore.removePersistentDomain(forName: watchStoreName)
+        }
+        watchStore.set(enabled, forKey: SpaceWatchKey.enabled)
+        let model = SpaceWatchModel(
+            agent: FakeSpaceWatchAgent(status: status, registerFails: registerFails),
+            permission: FakeNotificationPermission(permission), defaults: watchStore)
+        if registerFails { await model.setOn(true) } else { await model.refresh() }
+        await check(name, look: look, size: CGSize(width: 420, height: 380)) {
+            SettingsView(spaceWatch: model).defaultAppStorage(store)
         }
     }
 

@@ -1,9 +1,14 @@
+import DustpanCore
 import SwiftUI
 
 @main
 struct DustpanApp: App {
+    @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
+    @Environment(\.openWindow) private var openWindow
     @State private var model = AppModel()
     @State private var updates = UpdateModel()
+    @State private var spaceWatch = SpaceWatchModel(
+        agent: LiveSpaceWatchAgent(), permission: LiveNotificationPermission())
     /// The notice the alert shows. It outlives `updates.notice` (reset on dismissal) so the closing alert keeps its text.
     @State private var presentedNotice: UpdateModel.Notice?
 
@@ -32,7 +37,14 @@ struct DustpanApp: App {
     var body: some Scene {
         Window(Text("dustpan", bundle: .module), id: "main") {
             ContentView(model: model, updates: updates)
-                .task { await updates.checkAtLaunch() }
+                .task {
+                    // openWindow brings the main window forward, or opens it again if the user closed it.
+                    appDelegate.onSpaceWatchClick = { [model, openWindow] in
+                        openWindow(id: "main")
+                        Task { await model.scanFromNotification() }
+                    }
+                    await updates.checkAtLaunch()
+                }
                 .onChange(of: updates.notice) { _, new in if let new { presentedNotice = new } }
                 .alert(
                     Self.title(of: presentedNotice), isPresented: noticeShown, presenting: presentedNotice,
@@ -48,7 +60,7 @@ struct DustpanApp: App {
         .windowResizability(.contentMinSize)
 
         Settings {
-            SettingsView()
+            SettingsView(spaceWatch: spaceWatch)
         }
     }
 }
@@ -115,6 +127,7 @@ struct ContentView: View {
 }
 
 struct SettingsView: View {
+    @Bindable var spaceWatch: SpaceWatchModel
     @AppStorage(SettingsKey.staleAfterDays) private var staleAfterDays = 14
     @AppStorage(SettingsKey.checkPullRequests) private var checkPullRequests = true
     @AppStorage(SettingsKey.checkForUpdates) private var checkForUpdates = true
@@ -136,9 +149,57 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            Toggle(
+                isOn: Binding(get: { spaceWatch.isOn }, set: { on in Task { await spaceWatch.setOn(on) } })
+            ) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Warn when disk space is low", bundle: .module)
+                    Text("Once an hour, a small helper checks free space on your home volume and notifies you. It deletes nothing and sends nothing.", bundle: .module)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Stepper(value: $spaceWatch.thresholdGB, in: SpaceWatchThreshold.range, step: SpaceWatchThreshold.step) {
+                Text("Below \(spaceWatch.thresholdGB) GB", bundle: .module)
+                    .monospacedDigit()
+            }
+            .disabled(!spaceWatch.isOn)
+            if let problem = spaceWatch.problem { SpaceWatchProblemRow(problem: problem, model: spaceWatch) }
+        }
+        .task { await spaceWatch.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await spaceWatch.refresh() }
         }
         .formStyle(.grouped)
         .frame(width: 420)
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// The one thing that keeps the warning from working, with the button that opens the pane that fixes it.
+private struct SpaceWatchProblemRow: View {
+    let problem: SpaceWatchModel.Problem
+    let model: SpaceWatchModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            message
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if problem != .unavailable {
+                Button { model.openSystemSettings(for: problem) } label: {
+                    Text("Open System Settings", bundle: .module)
+                }
+                .controlSize(.small)
+            }
+        }
+    }
+
+    @ViewBuilder private var message: some View {
+        switch problem {
+        case .needsApproval: Text("Allow dustpan in System Settings → Login Items", bundle: .module)
+        case .notificationsOff: Text("Notifications for dustpan are off in System Settings", bundle: .module)
+        case .unavailable: Text("Not available in this build", bundle: .module)
+        }
     }
 }

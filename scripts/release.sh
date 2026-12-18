@@ -186,7 +186,14 @@ check_universal() {
 
 sign() {
     step "Sign ($identity)"
+    # No --deep: the helper is signed first, then the app, whose seal covers the helper.
+    "${codesign_cmd[@]}" --force --options runtime --timestamp --sign "$identity" "$app/Contents/MacOS/dustpan-space-watch" \
+        || fail "codesign failed for the space watch helper"
     "${codesign_cmd[@]}" --force --options runtime --timestamp --sign "$identity" "$app" || fail "codesign failed"
+    # Without --deep, verifying the app does not look at nested code: check the helper itself, so that a bad
+    # signature fails here and not at notarization.
+    "${codesign_cmd[@]}" --verify --strict --verbose=2 "$app/Contents/MacOS/dustpan-space-watch" \
+        || fail "space watch helper signature does not verify"
     "${codesign_cmd[@]}" --verify --strict --verbose=2 "$app" || fail "signature does not verify"
 }
 

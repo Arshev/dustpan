@@ -16,6 +16,8 @@ cask "dustpan" do
 
   app "dustpan.app"
 
+  uninstall launchctl: "io.github.arshev.dustpan.space-watch"
+
   zap trash: [
     "~/Library/Caches/io.github.arshev.dustpan",
     "~/Library/Preferences/io.github.arshev.dustpan.plist",

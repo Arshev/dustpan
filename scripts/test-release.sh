@@ -99,12 +99,15 @@ end() { echo "done $case_name"; }
 begin happy_path_creates_draft
 run_release
 expect_status 0
+expect_not_logged "--deep"
 sha=$(fgit -C "$repo" rev-parse HEAD)
 expect_in_order \
     "TEST_CMD" \
     "BUNDLE_CMD" \
     "lipo -archs build/dustpan.app/Contents/MacOS/Dustpan" \
+    "codesign --force --options runtime --timestamp --sign $IDENTITY build/dustpan.app/Contents/MacOS/dustpan-space-watch" \
     "codesign --force --options runtime --timestamp --sign $IDENTITY build/dustpan.app" \
+    "codesign --verify --strict --verbose=2 build/dustpan.app/Contents/MacOS/dustpan-space-watch" \
     "codesign --verify --strict --verbose=2 build/dustpan.app" \
     "SMOKE_CMD" \
     "notarytool submit build/release/dustpan-notarize.zip --keychain-profile dustpan-notary --wait --output-format json" \
@@ -214,6 +217,7 @@ end
 begin identity_as_hash_accepted
 SIGN_IDENTITY=0123456789abcdef0123456789abcdef01234567 run_release
 expect_status 0
+expect_logged "codesign --force --options runtime --timestamp --sign 0123456789abcdef0123456789abcdef01234567 build/dustpan.app/Contents/MacOS/dustpan-space-watch"
 expect_logged "codesign --force --options runtime --timestamp --sign 0123456789abcdef0123456789abcdef01234567 build/dustpan.app"
 end
 
@@ -425,8 +429,11 @@ begin dry_run_never_notarizes_or_publishes
 run_release --dry-run
 expect_status 0
 expect_logged "TEST_CMD"
-expect_in_order "BUNDLE_CMD" "lipo -archs" "codesign --force --options runtime --timestamp --sign - build/dustpan.app" \
-    "codesign --verify" "SMOKE_CMD"
+expect_in_order "BUNDLE_CMD" "lipo -archs" \
+    "codesign --force --options runtime --timestamp --sign - build/dustpan.app/Contents/MacOS/dustpan-space-watch" \
+    "codesign --force --options runtime --timestamp --sign - build/dustpan.app" \
+    "codesign --verify --strict --verbose=2 build/dustpan.app/Contents/MacOS/dustpan-space-watch" \
+    "codesign --verify --strict --verbose=2 build/dustpan.app" "SMOKE_CMD"
 expect_not_logged "notarytool"
 expect_not_logged "stapler"
 expect_not_logged "spctl"

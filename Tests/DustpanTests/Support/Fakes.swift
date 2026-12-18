@@ -375,3 +375,66 @@ actor FakeUpdateFetcher: UpdateFetching {
         }
     }
 }
+
+/// A launch agent that records what it was asked and answers a settable status.
+final class FakeSpaceWatchAgent: SpaceWatchAgent, @unchecked Sendable {
+    struct Failure: Error {}
+    private let lock = NSLock()
+    private var _status: AgentStatus
+    private var _registerFails: Bool
+    private var _registers = 0, _unregisters = 0, _opened = 0
+
+    init(status: AgentStatus = .notRegistered, registerFails: Bool = false) {
+        _status = status
+        _registerFails = registerFails
+    }
+
+    var currentStatus: AgentStatus {
+        get { lock.withLock { _status } }
+        set { lock.withLock { _status = newValue } }
+    }
+    var registers: Int { lock.withLock { _registers } }
+    var unregisters: Int { lock.withLock { _unregisters } }
+    var opened: Int { lock.withLock { _opened } }
+
+    func status() -> AgentStatus { lock.withLock { _status } }
+    func register() throws {
+        try lock.withLock {
+            _registers += 1
+            if _registerFails { throw Failure() }
+            if _status == .notRegistered { _status = .enabled }
+        }
+    }
+    func unregister() async throws {
+        lock.withLock {
+            _unregisters += 1
+            _status = .notRegistered
+        }
+    }
+    func openLoginItems() { lock.withLock { _opened += 1 } }
+}
+
+/// Notification permission that records requests; `request()` grants it.
+final class FakeNotificationPermission: NotificationPermission, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _status: NotificationAuthorization
+    private var _requests = 0, _opened = 0
+    /// Runs inside `request()`, before it answers: lets a test look at the model while the prompt is open.
+    var onRequest: (@Sendable () async -> Void)?
+
+    init(_ status: NotificationAuthorization = .allowed) { _status = status }
+
+    var requests: Int { lock.withLock { _requests } }
+    var opened: Int { lock.withLock { _opened } }
+
+    func status() async -> NotificationAuthorization { lock.withLock { _status } }
+    func request() async -> Bool {
+        await onRequest?()
+        return lock.withLock {
+            _requests += 1
+            _status = .allowed
+            return true
+        }
+    }
+    func openSettings() { lock.withLock { _opened += 1 } }
+}

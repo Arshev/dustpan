@@ -14,6 +14,12 @@ let package = Package(
             exclude: ["Resources/AppIcon.icns"],
             resources: [.process("Resources")]
         ),
+        // The launchd helper (low disk space warning): dustpan.app runs it hourly from Contents/Library/LaunchAgents.
+        .executableTarget(
+            name: "SpaceWatch",
+            dependencies: ["DustpanCore"],
+            resources: [.process("Resources")]
+        ),
         .testTarget(name: "DustpanCoreTests", dependencies: ["DustpanCore"]),
         .testTarget(
             name: "DustpanTests", dependencies: ["Dustpan", "DustpanCore"],

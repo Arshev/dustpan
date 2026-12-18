@@ -43,4 +43,28 @@ if kill -0 "$pid" 2>/dev/null; then
 fi
 wait "$pid" 2>/dev/null || true
 pid=""
+
+# The space watch helper: with the toggle off (argument domain, as above) it reads nothing and posts nothing, and
+# must exit 0 on its own within HELPER_TIMEOUT seconds.
+readonly HELPER_TIMEOUT=${SMOKE_HELPER_TIMEOUT:-5}
+helper=build/dustpan.app/Contents/MacOS/dustpan-space-watch
+[[ -x "$helper" ]] || { echo "smoke-launch: $helper missing; run scripts/bundle-app.sh" >&2; exit 2; }
+"$helper" -spaceWatchEnabled '<false/>' >/dev/null 2>&1 &
+pid=$!
+for ((i = 0; i < HELPER_TIMEOUT * 10; i++)); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.1
+done
+if kill -0 "$pid" 2>/dev/null; then
+    echo "smoke-launch: space watch helper still running after ${HELPER_TIMEOUT}s" >&2
+    exit 1
+fi
+status=0
+wait "$pid" || status=$?
+pid=""
+if (( status != 0 )); then
+    echo "smoke-launch: space watch helper exited with status $status" >&2
+    exit 1
+fi
+echo "smoke-launch: space watch helper ok"
 echo "smoke-launch: ok"

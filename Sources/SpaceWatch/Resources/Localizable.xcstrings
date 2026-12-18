@@ -1,0 +1,26 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Free: %@, less than %@. Open dustpan to see what you can free.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Свободно %@ — меньше %@. Откройте dustpan, чтобы увидеть, что можно освободить."
+          }
+        }
+      }
+    },
+    "Low disk space": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Мало места на диске"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
