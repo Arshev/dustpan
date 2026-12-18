@@ -7,6 +7,8 @@
   Download and Hide. Only the request is sent: GitHub sees the IP address and `User-Agent: dustpan/<version>`; the other headers are fixed (`Accept`, `Accept-Language: en`) and identify nothing.
 - **Homebrew:** `brew install --cask arshev/tap/dustpan`.
 - **Site:** https://arshev.github.io/dustpan/ (English and Russian).
+- **Select all:** the Junk and Development cards have a checkbox in the header that selects everything the group
+  checkboxes would, or clears the whole section.
 
 ## 0.1.0
 

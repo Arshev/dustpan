@@ -2823,6 +2823,16 @@
         }
       }
     },
+    "Select all": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выбрать всё"
+          }
+        }
+      }
+    },
     "Settings": {
       "localizations": {
         "ru": {

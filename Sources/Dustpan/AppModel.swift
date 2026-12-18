@@ -261,6 +261,18 @@ enum SettingsKey {
         return !ids.isEmpty && ids.isSubset(of: fileSelection) ? .on : .mixed
     }
 
+    /// What the section checkbox (Junk, Development) selects: what every group checkbox of the section would.
+    func sectionSelectableIDs(in section: FileSection) -> Set<URL> {
+        fileGroups(in: section).reduce(into: Set<URL>()) { $0.formUnion(groupSelectableIDs(in: $1)) }
+    }
+
+    /// Like `groupState`, for the whole section.
+    func sectionState(_ section: FileSection) -> GroupState {
+        if selectedFileCount(in: section) == 0 { return .off }
+        let ids = sectionSelectableIDs(in: section)
+        return !ids.isEmpty && ids.isSubset(of: fileSelection) ? .on : .mixed
+    }
+
     /// `DUSTPAN_ROOTS` (paths separated by ":", for debugging only) or the default project folders.
     var roots: [URL] {
         let custom = (environment["DUSTPAN_ROOTS"] ?? "")
@@ -473,6 +485,17 @@ enum SettingsKey {
         let ids = groupSelectableIDs(in: group)
         if groupState(group) == .on || ids.isEmpty {
             fileSelection.subtract(fileItems(in: group).map(\.id))
+        } else {
+            fileSelection.formUnion(ids)
+        }
+    }
+
+    /// The section checkbox: select all / clear all, by the same rule as `toggleGroup` across the section's groups.
+    func toggleSection(_ section: FileSection) {
+        guard phase != .scanning, phase != .cleaning else { return }
+        let ids = sectionSelectableIDs(in: section)
+        if sectionState(section) == .on || ids.isEmpty {
+            fileSelection.subtract(fileGroups(in: section).flatMap { fileItems(in: $0) }.map(\.id))
         } else {
             fileSelection.formUnion(ids)
         }
